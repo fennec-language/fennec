@@ -175,7 +175,8 @@ fn items_by_place(each: &Stmt, table: bool, cx: &mut Cx<'_>) -> Option<Vec<Stmt>
         span: here(span),
     };
     let ref_type = TypeExpr { name: REF.to_owned(), args: Vec::new(), optional: false, span: here(span) };
-    let mut looped = vec![assign(item, place, false, Some(ref_type))];
+    let turn = crate::ref_lowering::turn_for(name(item, span), span);
+    let mut looped = vec![assign(item, place, false, Some(ref_type)), turn];
     looped.extend(body.iter().cloned());
     let kind = StmtKind::For { names: vec![key.clone()], is_mut: false, iter: over, body: looped };
     written.push(Stmt { kind, span });

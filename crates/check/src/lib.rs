@@ -160,6 +160,14 @@ pub fn only_checked(stmt: &fennec_syntax::Stmt) -> bool {
     ref_lowering::stands_in(stmt)
 }
 
+/// The item a `for ref` loop's turn is for, as a place, if that's what this statement says. The
+/// checker writes a loop so whose body reads what it goes through, or that's over `.items()`: each
+/// change to the item is one to its place there.
+#[must_use]
+pub fn item_of_turn(stmt: &fennec_syntax::Stmt) -> Option<&Expr> {
+    ref_lowering::item_of_turn(stmt)
+}
+
 /// Whether code in the function `caller` reaches the top-level function or constant `name` by
 /// writing it bare: std's code reaches only std's names, and a dependency's never the program's
 /// own. `caller_std` says whether the caller is std's code, and `std` whether `name` is std's.

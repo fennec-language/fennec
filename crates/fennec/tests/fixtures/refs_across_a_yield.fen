@@ -1,4 +1,4 @@
-from std.collections import Table
+from std.collections import Id, Table
 
 struct Unit:
     hp: int
@@ -97,6 +97,20 @@ def with_a_rule() -> Iterator[int]:
         yield unit.hp
     yield tally(kept.each)
 
+## An item found by its `Id`, which waits at the `yield` too.
+def by_id(rounds: int) -> Iterator[int]:
+    mut all = Table[Unit]()
+    mut ids = list[Id[Unit]]()
+    for unit in units(8):
+        ids.append(all.add(unit))
+    for round in range(rounds):
+        for id in ids:
+            yield all[id].hp
+            all[id].tags.append(round)
+            all[id].hp += len(all[id].tags)
+    yield sum([unit.hp + sum(unit.tags) for unit in all])
+    return
+
 ## What the body has changed so far is read back out of the list.
 def reading_it() -> Iterator[int]:
     mut all = units(8)
@@ -123,7 +137,13 @@ def tired(limit: int) -> int fails Tired:
 
 def main(stdout: Stdout):
     stdout.print(sum(walked(6)), sum(in_a_field(6)), sum(nested(6)))
-    stdout.print(sum(in_a_table(6)), sum(in_a_case(60)), sum(with_a_rule()), sum(reading_it()))
+    stdout.print(
+        sum(in_a_table(6)),
+        sum(in_a_case(60)),
+        sum(with_a_rule()),
+        sum(reading_it()),
+        sum(by_id(60)),
+    )
     mut few = 0
     for got in walked(3):
         few += got

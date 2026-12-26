@@ -21,7 +21,7 @@ pub(super) fn broken_rule(owner: &str, field: &str, help: &str) -> String {
 }
 
 /// One step from a local towards what's changed. An index is worked out once, ahead of time.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) enum Step {
     Field(String),
     Index(Operand),
@@ -79,6 +79,9 @@ pub(super) enum Leaving {
     OwnItem { list: LocalId, item: LocalId, at: LocalId },
     /// A `for mut` loop over positions writes its item back to the place the position is.
     Place { place: Place, item: LocalId },
+    /// A `for ref` loop whose items are changed where they are runs the `where` rules of the fields on
+    /// the way to one, `item`, which waited for the end of its turn.
+    Rules { item: Place },
     /// A `with` block gives back the locks of the `shared` handles it holds.
     Unlock { handles: Vec<LocalId> },
     /// A loop lets go of the generator made for it, closing what that holds. A failure of its own
@@ -398,18 +401,61 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// Runs the `where` rule of every field a write to a place went through.
+    /// Starts a turn of a loop that changes `item` where it is: what it's in is whole again only
+    /// as the turn ends, so the `where` rules on the way there run then.
+    pub(super) fn start_turn(&mut self, item: &Expr) -> Lowered<()> {
+        let item = self.place_of(item)?;
+        if self.has_rule_along(item.local, &item.steps)? {
+            self.leaving.push(Leaving::Rules { item });
+        }
+        Ok(())
+    }
+
+    /// Runs the `where` rule of every field a write to a place went through, but those that wait for
+    /// the end of a loop's turn.
     pub(super) fn check_rules(&mut self, local: LocalId, steps: &[Step], span: Span) -> Lowered<()> {
+        let waiting = self.rules_waiting(local, steps);
         let mut ty = self.local_type(local);
         for (at, step) in steps.iter().enumerate() {
             let held = self.step_type(&ty, step)?;
-            if let (Step::Field(field), Type::Named(owner)) = (step, &ty) {
+            if at >= waiting
+                && let (Step::Field(field), Type::Named(owner)) = (step, &ty)
+            {
                 let reached = steps.get(..=at).unwrap_or_default();
                 self.check_rule(owner, field, (local, reached), span)?;
             }
             ty = held;
         }
         Ok(())
+    }
+
+    /// How many steps of the way to a place lead to an item whose turn it is, where it's in one.
+    fn rules_waiting(&self, local: LocalId, steps: &[Step]) -> usize {
+        let items = self.leaving.iter().filter_map(|entered| match entered {
+            Leaving::Rules { item } if item.local == local => {
+                steps.starts_with(&item.steps).then_some(item.steps.len())
+            }
+            _ => None,
+        });
+        items.max().unwrap_or(0)
+    }
+
+    /// Whether a field on the way to a place has a `where` rule.
+    fn has_rule_along(&self, local: LocalId, steps: &[Step]) -> Lowered<bool> {
+        let mut ty = self.local_type(local);
+        for step in steps {
+            let held = self.step_type(&ty, step)?;
+            if let (Step::Field(field), Type::Named(owner)) = (step, &ty) {
+                let copy = self.context.type_instance(owner);
+                let base = copy.as_ref().map_or(owner.as_str(), |copy| copy.base.as_str());
+                let rules = self.context.rules.get(base);
+                if rules.is_some_and(|rules| rules.iter().any(|(name, _)| name == field)) {
+                    return Ok(true);
+                }
+            }
+            ty = held;
+        }
+        Ok(false)
     }
 
     /// Runs the `where` rule on a field, if it has one. The rule sees only that field.
@@ -813,7 +859,9 @@ impl Lowering<'_> {
         let waiting: Vec<Leaving> = self
             .leaving
             .iter()
-            .filter(|entered| !matches!(entered, Leaving::Unlock { .. } | Leaving::Generator { .. }))
+            .filter(|entered| {
+                !matches!(entered, Leaving::Unlock { .. } | Leaving::Generator { .. } | Leaving::Rules { .. })
+            })
             .cloned()
             .collect();
         for entered in waiting.iter().rev() {
@@ -841,7 +889,7 @@ impl Lowering<'_> {
                 }
                 Leaving::OwnItem { list, item, at } => (*list, vec![Step::Index(Operand::Local(*at))], item),
                 Leaving::Place { place, item } => (place.local, place.steps.clone(), item),
-                Leaving::Unlock { .. } | Leaving::Generator { .. } => continue,
+                Leaving::Unlock { .. } | Leaving::Generator { .. } | Leaving::Rules { .. } => continue,
             };
             let (last, before) = steps.split_last().ok_or("a loop's item came from nowhere")?;
             let object = self.read_steps(root, before, span)?;
@@ -878,6 +926,10 @@ impl Lowering<'_> {
             }
             Leaving::Place { place, item } => {
                 self.store(place.local, &place.steps, Operand::Local(*item), span)
+            }
+            Leaving::Rules { item } => {
+                let (_, way) = item.steps.split_last().ok_or("a loop's item came from nowhere")?;
+                self.check_rules(item.local, way, span)
             }
             Leaving::Unlock { handles } => {
                 // A failure leaving a lock to write puts back what the block changed, as a crash

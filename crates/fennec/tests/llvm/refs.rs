@@ -2741,6 +2741,29 @@ fn a_ref_name_held_across_a_yield_isnt_copied() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A `where` rule on what a `for ref` loop goes through runs as each turn ends, however it does: by
+/// `continue`, `break`, `return`, `fail` or not at all. The body reads the list too here, or the loop
+/// is over `.items()`, so the item is changed in its place, where the rule once ran at each change
+/// and stopped a program on a value it was about to put right.
+#[test]
+fn a_rule_on_what_a_ref_loop_goes_through_runs_as_a_turn_ends() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("rules_as_a_turn_ends")?;
+    std::fs::write(
+        dir.join("rules_as_a_turn_ends.fen"),
+        include_str!("../fixtures/rules_as_a_turn_ends.fen"),
+    )?;
+    for how in [&[][..], &["--release"][..]] {
+        let (printed, counts) = printed_and_counts(&dir, "rules_as_a_turn_ends", how)?;
+        assert_eq!(printed, include_str!("../fixtures/rules_as_a_turn_ends.out"), "{how:?}");
+        assert!(counts.ends_with(" live 0"), "{how:?}: {counts}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// `ref` in a loop never copies, items that hold blocks of their own included: a dict, a list
 /// and a string. A `Table` gone through as a local, a parameter or a field, or by `enumerate`,
 /// a list in a field, an item changed through `units[id]`, and one copied out with `mut`,

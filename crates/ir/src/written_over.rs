@@ -17,7 +17,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use fennec_check::Type;
 
 use crate::costs::insts::{operands, reads, terminator_reads};
-use crate::{BinOp, Function, Inst, InstKind, Local, LocalId, Operand, Program, Terminator};
+use crate::{
+    BinOp, Block, FormatPart, Function, Inst, InstKind, Local, LocalId, Operand, Program, Terminator,
+};
 
 /// The built-in that gives a value of any type holding nothing, for a place nothing reads before
 /// it's written again. A program never comes to read one.
@@ -299,6 +301,39 @@ fn written(inst: &InstKind, kept: &HashSet<LocalId>) -> Option<(Place, LocalId)>
     }
 }
 
+/// The locals of a block that `object.field += text` goes by, whose text the backend grows where it
+/// is, and those of `object.field += "a" + b` where nothing `b` is read out of could be the text.
+fn text_grown_in_a_field(function: &Function, block: &Block) -> Vec<LocalId> {
+    let given = |part: &FormatPart| match part {
+        FormatPart::Value { value: Operand::Local(part), .. } => {
+            part.0 < function.params && !function.mut_params.contains(&part.0)
+        }
+        _ => true,
+    };
+    let grown = |read: &Inst, joined: Option<LocalId>, grow: &Inst, put: &Inst| {
+        let InstKind::GetField { dest, object: Operand::Local(from), field } = &read.kind else {
+            return None;
+        };
+        let InstKind::Binary { dest: sum, op: BinOp::Add, lhs, rhs } = &grow.kind else { return None };
+        let InstKind::SetField { object, path, value } = &put.kind else { return None };
+        let text = Operand::Local(*dest);
+        let same = sum == dest && *lhs == text && *value == text && object == from;
+        let is_text = function.locals.get(dest.0).is_some_and(|local| local.ty == Type::Str);
+        let added = joined.is_none_or(|joined| *rhs == Operand::Local(joined));
+        (same && is_text && added && *path == [field.clone()]).then_some(*dest)
+    };
+    let by_one = block.insts.windows(3).filter_map(|insts| {
+        let [read, grow, put] = insts else { return None };
+        grown(read, None, grow, put)
+    });
+    let joined = block.insts.windows(4).filter_map(|insts| {
+        let [read, join, grow, put] = insts else { return None };
+        let InstKind::Format { dest, parts } = &join.kind else { return None };
+        if parts.iter().all(given) { grown(read, Some(*dest), grow, put) } else { None }
+    });
+    by_one.chain(joined).collect()
+}
+
 /// How a place stands before an instruction, going back from what comes after.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum After {
@@ -336,6 +371,9 @@ struct Looked<'f> {
     /// Those changed by an instruction that isn't seen to write them, as a call given one by `ref`
     /// does: an index that was moved so names another item after.
     moved: HashSet<LocalId>,
+    /// Those text is read to out of a field, added to in and put straight back from, which the
+    /// backend does where the text is.
+    grown: HashSet<LocalId>,
     /// The locals a change to a place goes by, there and back (see [`crate::ChangedPlace`]), which
     /// the backend takes out and puts back together.
     together: HashSet<LocalId>,
@@ -389,6 +427,7 @@ impl<'f> Looked<'f> {
                     changed(&inst.kind, changed_by).into_iter().filter(move |local| Some(*local) != written)
                 })
                 .collect(),
+            grown: HashSet::new(),
             together: HashSet::new(),
         };
         for place in &function.places {
@@ -429,6 +468,14 @@ impl<'f> Looked<'f> {
                 looked.in_use.entry(local).or_default().insert(at);
             }
         }
+        let times =
+            |text: &LocalId| looked.named.get(text).into_iter().flat_map(BTreeMap::values).flatten().count();
+        looked.grown = function
+            .blocks
+            .iter()
+            .flat_map(|block| text_grown_in_a_field(function, block))
+            .filter(|text| times(text) == 3)
+            .collect();
         looked
     }
 
@@ -450,7 +497,8 @@ impl<'f> Looked<'f> {
         let reads: BTreeSet<LocalId> = if whole {
             BTreeSet::from([place.root])
         } else {
-            steps.iter().filter(|(_, along)| **along == far).map(|(local, _)| *local).collect()
+            let there = steps.iter().filter(|(_, along)| **along == far).map(|(local, _)| *local);
+            there.filter(|local| !self.grown.contains(local)).collect()
         };
         // One put straight back is taken out and put back by the backend, which costs less, where
         // the local it's in is given nothing else.
@@ -1071,6 +1119,19 @@ mod tests {
         );
     }
 
+    /// Text put straight back once it's added to grows where it is without this, which costs more:
+    /// `json` writes each field so. What's added may be read out of the text itself, or not.
+    #[test]
+    fn text_that_grows_in_a_field_stays() {
+        let source = |added: &str| {
+            format!(
+                "struct Page:\n    text = \"\"\n    first = True\n    def field(ref self, name: str):\n        other = self.text\n        self.text += {added}\n        self.text += \"b\"\n\ndef main(stdout: Stdout):\n    mut page = Page()\n    page.field(\"a\")\n    stdout.print(page.text)\n"
+            )
+        };
+        assert_eq!(let_go_in(&source("\"<\" + name + \">\""), "Page.field"), Vec::<String>::new());
+        assert_eq!(let_go_in(&source("\"<\" + name + str(len(name)) + \">\""), "Page.field"), ["text"]);
+    }
+
     /// An item of what an optional holds, changed where it is: the backend takes it out of the
     /// loop's name and puts it back, so that keeps what it holds. Let go of on the way, every
     /// shelf came out as `None`.
@@ -1143,7 +1204,8 @@ mod tests {
         let case = "mut mode: Mode = .Many([1])\nfor at in range(count):\n    match mode:\n        \
                     case .Many(ref held):\n            held.append(at)\n            yield len(held)\n            \
                     held.append(at)\n        case .Empty: yield 0";
-        assert_eq!(steps(case), ["local mode"]);
+        // Once before each change.
+        assert_eq!(steps(case), ["local mode", "local mode"]);
     }
 
     /// Read before it's written over, on any way there, a place keeps what it holds till then.

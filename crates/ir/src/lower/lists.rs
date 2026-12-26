@@ -971,7 +971,12 @@ impl Lowering<'_> {
         }
         let back = place.map(|place| Back { place, by_id, its_own: false });
         let over = Over { names, iter, back };
-        self.looping(over, span, |lowering| lowering.stmts(body, Tail::Drop))
+        self.looping(over, span, |lowering| {
+            let depth = lowering.leaving.len();
+            let lowered = lowering.stmts(body, Tail::Drop).and_then(|()| lowering.undo_since(depth, span));
+            lowering.leaving.truncate(depth);
+            lowered
+        })
     }
 
     /// `for at, mut item in enumerate(parallel(items))` whose rounds run in order: a count, up by one

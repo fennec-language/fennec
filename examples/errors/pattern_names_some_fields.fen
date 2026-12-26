@@ -1,0 +1,11 @@
+enum Move:
+    Walk(steps: int, north: bool)
+    Rest
+
+def main(stdout: Stdout):
+    move: Move = .Walk(steps=2, north=True)
+    match move:
+        case .Walk(steps=count, north):
+            stdout.print(count, north)
+        case .Rest:
+            stdout.print("rest")

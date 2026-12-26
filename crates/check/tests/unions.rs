@@ -382,6 +382,14 @@ def pair(at: int) -> (int, int) | int:
 def twice(count: int) -> int:
     return count * 2
 
+def three(at: int) -> Box | int | str:
+    if at > 1: return Box(size=at)
+    if at > 0: return at
+    return \"none\"
+
+def either(one: int | str):
+    assert one is int
+
 def main(stdout: Stdout):
     found = find(1)
     texts = [\"a\", \"b\"]
@@ -417,6 +425,11 @@ def main(stdout: Stdout):
         ),
         ("stdout.print(found.upper())", "narrow it first, as `if found is str:`"),
         ("stdout.print(found.missing())", "ask which of them it is first, then call a method that one has"),
+        (
+            "either(three(1))",
+            "only an int or a str goes here: give it a name first, as `held = three(1)`, then ask `if held is not Box:`",
+        ),
+        ("held = three(1)\n    either(held)", "only an int or a str goes here: ask `if held is not Box:`"),
         // What takes a union as it is keeps its own change.
         ("stdout.print(\"a\" + found)", "write it as an f-string: `f\"a{found}\"`"),
         // None of a union's types goes there, so asking which it is says nothing.
@@ -535,7 +548,23 @@ fn a_list_goes_where_a_union_does_by_a_name_with_its_type() {
     ] {
         assert_eq!(helps(&program(line)), [""], "{line}");
     }
-    // Items that don't mix are said to, and nothing of where the list goes.
+    let mixed = "kids: dict[str, int | str] | bool = {\"a\": 1, \"b\": \"c\"}\n    stdout.print(kids)";
+    assert_eq!(
+        problems(&program(mixed)),
+        ["this dict's values mix an int and a str @ {\"a\": 1, \"b\": \"c\"}"]
+    );
+    // Items that don't mix are said to, and nothing of where the list goes. What else is wrong is.
+    let two =
+        "kids: list[int | str] | bool = [1, \"a\"]\n    count: str = ones\n    stdout.print(kids, count)";
+    assert_eq!(
+        problems(&program(two)),
+        [
+            "this list mixes an int and a str @ [1, \"a\"]",
+            "`count` should be a str, but this is a list[int] @ ones"
+        ]
+    );
+    let nothing = "count: str = []\n    stdout.print(count)";
+    assert_eq!(problems(&program(nothing)).len(), 1);
     for line in [
         "kids: list[int | str] | bool = [1, \"a\"]\n    stdout.print(kids)",
         "mut kids: list[int | str] | bool = True\n    kids = [1, \"a\"]\n    stdout.print(kids)",

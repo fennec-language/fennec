@@ -149,7 +149,6 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_str_strip_chars",
     "fennec_str_join",
     "fennec_str_codes",
-    "fennec_str_char_at",
     "fennec_str_repr",
     "fennec_str_spec_text",
     "fennec_int_text",
@@ -618,7 +617,6 @@ export! {
     fennec_float_header(a0: f64) -> text::Text => text::float_header(a0);
     fennec_u64_header(a0: i64) -> text::Text => text::u64_header(a0);
     fennec_f32_header(a0: f64) -> text::Text => text::f32_header(a0);
-    fennec_str_char_at(a0: i64, a1: i64) -> i64 => strings::char_at(a0, a1);
     fennec_dict_hash_seed() -> u64 => dicts::hash_seed();
     fennec_dict_strong_step(a0: u64, a1: u64) -> u64 => dicts::strong_step(a0, a1);
     fennec_dict_new(a0: i64, a1: i64) -> i64 => dicts::new(a0, a1);

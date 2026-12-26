@@ -162,8 +162,7 @@ pub(super) fn header_is(state: &State, words: &[u64; 3], wanted: u64) -> bool {
     if block.get(2).copied() != u64::try_from(length).ok() {
         return false;
     }
-    let [first, second, last] = *words;
-    let mine = [first, second, last & (u64::MAX >> 8)];
+    let mine = inline_words(words).unwrap_or_default();
     let used = length.div_ceil(8);
     let theirs = block.get(TEXT_HEADER_WORDS..TEXT_HEADER_WORDS + used);
     mine.get(..used) == theirs
@@ -192,20 +191,6 @@ pub extern "C" fn block(a: u64, b: u64, c: u64) -> i64 {
 /// A string's block, with the owner its header had: a new one for text held in the header itself.
 pub(super) fn taken_as_block(state: &mut State, header: [u64; 3]) -> u64 {
     block_of(&header).unwrap_or_else(|| block_of_inline(state, &header).cast_unsigned())
-}
-
-/// A header's bytes where they are, as `bytes_of` gives them, and how many characters they make:
-/// a block keeps its count, and an inline header's are its bytes that don't carry on one before
-/// them, as its bytes are a string's, already UTF-8.
-pub(super) fn measured<'a>(state: &'a State, words: &'a [u64; 3]) -> (&'a [u64], usize, u64) {
-    let (bytes, length) = bytes_of(state, words);
-    let chars = if let Some(address) = block_of(words) {
-        state.heap.block(address).and_then(|block| block.get(3)).copied().unwrap_or(0)
-    } else {
-        let packed = bytes.iter().flat_map(|word| word.to_le_bytes()).take(length);
-        u64::try_from(packed.filter(|byte| byte & 0xC0 != 0x80).count()).unwrap_or(0)
-    };
-    (bytes, length, chars)
 }
 
 /// A new block owned once holding an inline header's text, its words copied across whole and its
@@ -246,6 +231,12 @@ fn block_of_inline(state: &mut State, words: &[u64; 3]) -> i64 {
     state.heap.insert(block)
 }
 
+/// An inline header's bytes as words with zeros after them, without what says how many they are.
+pub(super) fn inline_words(words: &[u64; 3]) -> Option<[u64; 3]> {
+    let [first, second, last] = *words;
+    (tag(words) & INLINE != 0).then_some([first, second, last & (u64::MAX >> 8)])
+}
+
 /// A header's bytes where they are: in its own words when it's inline, and in its block otherwise.
 pub(super) fn bytes_of<'a>(state: &'a State, words: &'a [u64; 3]) -> (&'a [u64], usize) {
     match block_of(words) {
@@ -279,13 +270,15 @@ fn bytes_vec(state: &State, words: &[u64; 3]) -> Vec<u8> {
 }
 
 /// How many characters a header's text has: a block keeps its count, and an inline header's are
-/// its bytes that don't carry on one before them, as its bytes are a string's, already UTF-8.
-fn chars_of(state: &State, words: &[u64; 3]) -> u64 {
-    if let Some(address) = block_of(words) {
-        return state.heap.block(address).and_then(|block| block.get(3)).copied().unwrap_or(0);
-    }
-    let (bytes, length) = bytes_of(state, words);
-    u64::try_from(super::strings::chars_before(bytes, length)).unwrap_or(0)
+/// its bytes that don't carry on one before them, as its bytes are a string's, already UTF-8. All
+/// of its words are counted, with no test of how many hold any, as those past its bytes are zero.
+pub(super) fn chars_of(state: &State, words: &[u64; 3]) -> u64 {
+    let Some(short) = inline_words(words) else {
+        let block = block_of(words).and_then(|address| state.heap.block(address));
+        return block.and_then(|block| block.get(3)).copied().unwrap_or(0);
+    };
+    let carry_on: u32 = short.iter().map(|word| super::strings::carried_on(*word).count_ones()).sum();
+    u64::try_from(inline_length(words)).unwrap_or(0).saturating_sub(u64::from(carry_on))
 }
 
 /// `fennec_str_append_header(text, piece)`: `text += piece` for a piece given as its header, inline

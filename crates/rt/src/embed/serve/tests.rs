@@ -1164,7 +1164,7 @@ fn a_worker_running_short_jobs_looks_at_its_poll_now_and_then() {
         assert!(answered.is_ok(), "the connection wasn't answered while the jobs ran: {answered:?}");
         assert_eq!(back, "ping\n");
         let most = took.as_nanos() / super::BETWEEN_POLLS.as_nanos() + 1;
-        assert!(polled as u128 <= most, "it looked {polled} times in {took:?}");
+        assert!(polled > 0 && polled as u128 <= most, "it looked {polled} times in {took:?}");
         goodbye(&mut stream, &mut reader);
     });
 }

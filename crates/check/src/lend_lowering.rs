@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::ref_lowering::anything_from_here;
 use fennec_syntax::sight::Binder;
 use fennec_syntax::visit::{blocks_under, line_cases, outer_cases};
 use fennec_syntax::{
@@ -39,7 +40,7 @@ pub(crate) struct Source {
     /// A `with launch(...)`'s task, written in where its placeholder is once the source's own
     /// names are hidden, so its own are the caller's.
     pub(crate) task: Option<crate::launch::Task>,
-    /// Whether the name it lends holds less than what it says it lends, so what's lent is a copy.
+    /// Whether the name it lends can hold less than what it says it lends, so what's lent is a copy.
     pub(crate) lends_copy: bool,
 }
 
@@ -1294,10 +1295,7 @@ impl Lowering<'_> {
         let given = self.value_held(&mut block, &hidden("given"), at, &mut written)?;
         if !replace_lend(&mut body, &mut |value, otherwise| {
             let mut block = block.clone();
-            let (place, binding) = match &value.kind {
-                ExprKind::Name(place) if in_place => (place.clone(), None),
-                _ => (lent_as.clone(), Some(declared_as(&declared, &lent_as, value))),
-            };
+            let (place, mut lent) = lent_through(value, in_place, &declared, &lent_as);
             given_as(&mut block, (split, names), &held.name, &place, at);
             // A generator let go at a `yield` in the block goes on once, to leave by `return`,
             // so the source's cleanup runs as it does for any other way out.
@@ -1317,7 +1315,6 @@ impl Lowering<'_> {
             caller.failed = funneled.then_some(failed.as_str());
             exits(&mut block, &mut caller, false);
             let mut block = self.on_failure(&unmarked, block, at);
-            let mut lent: Vec<Stmt> = binding.into_iter().collect();
             if let Some((made, marked, _)) = &crash {
                 lent.extend(made.iter().cloned());
                 lent.push(marked.clone());
@@ -1335,6 +1332,10 @@ impl Lowering<'_> {
             if caller.ways.failed {
                 lent.push(failing_if_held(&failed, otherwise, at));
             }
+            // Nor is what the block gave it known in the rest of the source.
+            if in_place && !always.0 {
+                lent.push(anything_from_here(&name(&place, at), written_on(&declared)));
+            }
             Some(lent)
         }) {
             return None;
@@ -1347,6 +1348,21 @@ impl Lowering<'_> {
         written.extend(left_again(always, (ways, self.returns_optional()), (&exit, &returned, &failed), at));
         written.extend(given);
         Some(written)
+    }
+}
+
+/// The name the caller's block has for what's lent, and what gives it that before the block: a name
+/// lent `in_place` is the source's own. What's known of it isn't known in the block, where it can be
+/// any of what's lent.
+fn lent_through(value: Expr, in_place: bool, declared: &Stmt, lent_as: &str) -> (String, Vec<Stmt>) {
+    match &value.kind {
+        ExprKind::Name(place) if in_place => {
+            (place.clone(), vec![anything_from_here(&value, written_on(declared))])
+        }
+        _ => {
+            let anything = anything_from_here(&name(lent_as, value.span), written_on(declared));
+            (lent_as.to_owned(), vec![declared_as(declared, lent_as, value), anything])
+        }
     }
 }
 
@@ -1462,11 +1478,15 @@ fn retype_def(def: &mut FnDef, given: &BTreeMap<String, (TypeExpr, Expr)>) {
 
 /// `value` given to `lent_as`, with the type `declared` has.
 fn declared_as(declared: &Stmt, lent_as: &str, value: Expr) -> Stmt {
-    let ty = match &declared.kind {
+    assign(lent_as, value, true, written_on(declared))
+}
+
+/// The type written on a declaration, if any.
+fn written_on(declared: &Stmt) -> Option<TypeExpr> {
+    match &declared.kind {
         StmtKind::Assign { ty, .. } => ty.clone(),
         _ => None,
-    };
-    assign(lent_as, value, true, ty)
+    }
 }
 
 /// A source's parameters and body, made the call's own copy: with its types and spans of its own.
@@ -1575,6 +1595,9 @@ fn bound(
     };
     let mut positional = args.iter().filter(|arg| arg.name.is_none());
     let (mut written, mut renamed) = (Vec::new(), Vec::new());
+    // A parameter starts as anything its type says, whatever this call is known to give it, once
+    // every argument is worked out.
+    let mut anything = Vec::new();
     for param in &def.params {
         let value = if param.is_self {
             receiver.clone()?
@@ -1587,26 +1610,43 @@ fn bound(
         };
         if param.is_mut {
             match &value.kind {
-                ExprKind::Name(place) => renamed.push((param.name.clone(), place.clone())),
+                ExprKind::Name(place) => {
+                    renamed.push((param.name.clone(), place.clone()));
+                    anything.push(anything_from_here(&value, param.ty.clone()));
+                }
                 // A field or an item, as `ref world.units[at]`: a `ref` name for it, which
                 // `ref_lowering` writes in as the place itself.
                 ExprKind::Attr { optional: false, .. } | ExprKind::Index { .. } => {
+                    let named = hidden(&param.name);
+                    renamed.push((param.name.clone(), named.clone()));
                     let ty = TypeExpr {
                         name: fennec_syntax::REF.to_owned(),
                         args: Vec::new(),
                         optional: false,
                         span: here(value.span),
                     };
-                    renamed.push((param.name.clone(), hidden(&param.name)));
-                    written.push(assign(&hidden(&param.name), value, false, Some(ty)));
+                    // Naming a field works nothing out, so it waits until what's known of it is
+                    // forgotten: its name is then of the field's own type, not what a check showed.
+                    if fennec_syntax::dotted(&value).is_some() {
+                        anything.push(anything_from_here(&value, param.ty.clone()));
+                        anything.push(assign(&named, value, false, Some(ty)));
+                    } else {
+                        anything.push(anything_from_here(&name(&named, value.span), param.ty.clone()));
+                        written.push(assign(&named, value, false, Some(ty)));
+                    }
                 }
                 _ => return None,
             }
         } else {
             renamed.push((param.name.clone(), hidden(&param.name)));
+            let span = value.span;
             written.push(assign(&hidden(&param.name), value, false, param.ty.clone()));
+            if param.ty.is_some() {
+                anything.push(anything_from_here(&name(&hidden(&param.name), span), param.ty.clone()));
+            }
         }
     }
+    written.extend(anything);
     Some((written, renamed))
 }
 

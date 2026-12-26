@@ -710,6 +710,10 @@ fn slicing_fits_what_is_sliced() {
         in_main(&program.replace('\'', "\"")),
         ["a slice position must be an int, not a str @ \"a\"", "an int can't be sliced @ 5[1:]",]
     );
+    // What can fail is said as it is before a `.` or a `[0]`.
+    let failing = "error Bad:\n    Other\n\ndef items() -> list[int] fails Bad:\n    fail .Other\n\n\
+                   def main(stdout: Stdout):\n    stdout.print(items()[1:])\n";
+    assert_eq!(problems(failing), ["this is the result of something that can fail @ items()"]);
 }
 
 #[test]

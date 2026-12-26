@@ -402,6 +402,19 @@ pub(crate) fn unhandled(expr: &fennec_syntax::Expr, ty: Option<&Type>) -> Diagno
         .with_help(crate::plain::handle_it(expr, ty))
 }
 
+/// A `with` source that can fail with `error`, and no `?` after it.
+pub(crate) fn unhandled_source(source: &fennec_syntax::Expr, error: &Type) -> Diagnostic {
+    let error = match error {
+        Type::Errors(names) => Some(names.join(" | ")),
+        other => other.source(),
+    };
+    let from = error.map_or_else(|| "`fails`".to_owned(), |error| format!("`fails {error}`"));
+    let written = fennec_syntax::short_text(source).unwrap_or_else(|| "...".to_owned());
+    Diagnostic::new(UNHANDLED, source.span).with_kind(Kind::UnhandledFailure).with_help(format!(
+        "pass the failure up with `?`, as `with {written}?`, from a function that says {from}"
+    ))
+}
+
 /// A condition that isn't a bool: Fennec has no truthiness. A bool from something that can fail,
 /// like `fs.exists(path)`, gets `?` from `fennec fix`, which passes the failure up.
 /// `counted` is whether it has a length, and `span` is `cond`, with the `not` before it.

@@ -70,7 +70,7 @@ impl FnCx<'_> {
 
     /// What's left where a `ref` was written in: from here on, `place` is known as the name was. It
     /// holds what reading it here gives, whatever another name for it was known to.
-    pub(crate) fn stands_for(&mut self, place: &Expr) {
+    fn stands_for(&mut self, place: &Expr) {
         let ty = match &place.kind {
             ExprKind::Attr { object, name, optional } => self.read_attr(object, name, *optional, place.span),
             ExprKind::Index { object, index } => self.index(object, index, place.span),
@@ -81,6 +81,27 @@ impl FnCx<'_> {
         if let Some(path) = crate::stmt::followed(place) {
             self.declare(&path, ty, true, place.span);
         }
+    }
+
+    /// What a statement left for the check alone says of `place`: that it's known from here on as a
+    /// name was, or, when it `forgets`, that it holds anything a `written` can be.
+    pub(crate) fn known_from_here(&mut self, place: &Expr, written: Option<&TypeExpr>, forgets: bool) {
+        if forgets {
+            self.anything_from_here(place, written);
+        } else {
+            self.stands_for(place);
+        }
+    }
+
+    /// From here on, `place` holds anything a `written` can be, and so does what's in it: a `with`
+    /// source's parameter where it's written in, or what it lends, which its call is known to give
+    /// less.
+    fn anything_from_here(&mut self, place: &Expr, written: Option<&TypeExpr>) {
+        let Some(path) = crate::stmt::path(place) else { return };
+        if let Some(ty) = written.and_then(|written| self.written_type(written)) {
+            self.holds_now(&path, ty, place.span);
+        }
+        self.forget_under(&path, place.span);
     }
 
     /// Checks an expression names a place that can change, and forgets what was learned of the
@@ -351,6 +372,7 @@ impl FnCx<'_> {
 
     /// `place = value` and `place += value`, for a field or an item.
     fn assign_in_place(&mut self, target: &Expr, op: Option<BinOp>, value: &Expr) {
+        let mark = self.ended.len();
         let (current, changed) = self.changed_place(target, op.is_some());
         let adds_literal = op == Some(BinOp::Add) && matches!(current, Type::LiteralStr);
         // `small += 1`: a number literal takes the size of what it changes.
@@ -376,7 +398,36 @@ impl FnCx<'_> {
             let current = self.checker.settled(&current);
             self.mismatched("this", &current, &ty, value.span);
         }
+        self.ended_on_the_way(target, op.is_some(), mark);
         self.given_in_place(target, changed, op, ty);
+    }
+
+    /// Refuses a place written through what a check showed, as `holder.shape.size` is where
+    /// `holder.shape` was checked to be a `Round`, when its index or what's given to it, worked out
+    /// since `mark`, may have put something else there: `holder.shape.size += holder.turn()`. The
+    /// place itself matters too when it's `read` first.
+    fn ended_on_the_way(&mut self, target: &Expr, read: bool, mark: usize) {
+        if self.ended.len() == mark {
+            return;
+        }
+        let mut place = if read { Some(target) } else { held_by(target) };
+        while let Some(at) = place {
+            let changed = crate::stmt::path(at).and_then(|path| Some((self.ended_at(&path, mark)?, path)));
+            if let Some((changed, path)) = changed {
+                self.error(
+                    Diagnostic::new(
+                        format!("`{path}` might have changed by the time this is assigned to"),
+                        at.span,
+                    )
+                    .with_help(format!(
+                        "what the note points at might have changed it: work that out on a line of its own first, as `given = ...`, and check `{path}` after it"
+                    ))
+                    .also_at_the(fennec_syntax::Also::Changed, changed),
+                );
+                return;
+            }
+            place = held_by(at);
+        }
     }
 
     /// What a field a check has shown isn't None holds there.
@@ -662,6 +713,7 @@ impl FnCx<'_> {
     /// `grid[at] = value` on a type with its own `def []=`. Returns the type of the value it
     /// takes.
     fn set_index(&mut self, object: &Expr, index: &Expr, given: Given<'_>) -> Type {
+        let mark = self.ended.len();
         let ty = self.expr(object);
         let Some(signature) = self.set_index_signature(&ty) else { return Type::Unknown };
         if let Some((key, _)) = ty.type_name().and_then(|name| self.checker.program.method(name, "[]=")) {
@@ -680,6 +732,7 @@ impl FnCx<'_> {
                 self.check_arg(param, &actual, span);
             }
         }
+        self.ended_on_the_way(object, true, mark);
         signature.params.get(2).map_or(Type::Unknown, |param| param.ty.clone())
     }
 
@@ -687,6 +740,14 @@ impl FnCx<'_> {
     fn set_index_signature(&mut self, ty: &Type) -> Option<Signature> {
         let (key, _) = self.checker.program.method(ty.type_name()?, "[]=")?;
         self.method_signature(ty, &key)
+    }
+}
+
+/// What a field or an item is read from.
+fn held_by(place: &Expr) -> Option<&Expr> {
+    match &place.kind {
+        ExprKind::Attr { object, .. } | ExprKind::Index { object, .. } => Some(object),
+        _ => None,
     }
 }
 

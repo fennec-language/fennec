@@ -4147,6 +4147,160 @@ fn a_failed_load_names_another_kits_type() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// What `a_name_hides_an_import_only_where_its_in_sight` imports.
+const ADDS_AND_LENDS: &str = "
+export struct Part:
+    size: int
+
+## Adds them up.
+export def total(items: list[int]) -> int:
+    return sum(items)
+
+## Lends `size`.
+export def lent(size: int) -> with int:
+    lend size
+
+## Calls `call` with 4.
+export def applied(call: (int) -> int) -> int:
+    return call(4)
+";
+
+/// A function called where a name of its caller's own has ended, or isn't given a value yet.
+const CALLED_PAST_A_NAME: &str = "
+struct Row:
+    total: int
+    items = [FN([1, 2])]
+
+    def both(self) -> int:
+        return self.total + FN(self.items)
+
+def in_a_comprehension() -> int:
+    sizes = [len(total) for total in [[1, 2], [3]]]
+    return FN(sizes)
+
+def in_an_arrow() -> int:
+    return applied(total => total + 1) + FN([5])
+
+def in_a_case() -> int:
+    match (1, 2):
+        case (total, 2) if total > 5:
+            return total
+        case (_, last):
+            return FN([last, 5])
+
+def in_a_loop() -> int:
+    mut out = FN([5])
+    for total in [FN([1]), FN([2])]:
+        out += total
+    return out + FN([7])
+
+def in_blocks(way: int) -> int:
+    mut out = 0
+    if way == 0:
+        total = 4
+        out += total
+    else:
+        out += FN([5])
+    while out < 6:
+        total = 1
+        out += total
+    return out + FN([7])
+
+def in_a_with() -> int:
+    mut out = 0
+    with lent(4) as total:
+        out += total
+    with lent(FN([5])) as held:
+        total = held
+        out += total
+    return out + FN([7])
+
+def in_a_function() -> int:
+    def inner(total: int) -> int:
+        return total + 1
+    return inner(1) + FN([5])
+
+def given_later() -> int:
+    first = FN([5])
+    total = FN([first, 1])
+    return first + total
+
+def main(stdout: Stdout):
+    stdout.print(Row(total=4).both(), in_a_comprehension(), in_an_arrow(), in_a_case(), in_a_loop())
+    stdout.print(in_blocks(0), in_blocks(1), in_a_with(), in_a_function(), given_later())
+";
+
+/// A function called in sight of a name of its caller's own.
+const CALLED_BESIDE_A_NAME: &str = r#"
+def beside(total: int) -> int:
+    mut out = total + FN([total])
+    out += sum([total + FN([total]) for total in [1, 2]])
+    out += applied(total => total + FN([total, 2]))
+    with lent(FN([4])) as total:
+        out += total + FN([1])
+    return out
+
+def main(stdout: Stdout):
+    total = Part(size=3)
+    text = f"{total.size} {FN([total.size, 1])}"
+    stdout.print(text, beside(1), FN([total.size]))
+"#;
+
+/// A name of a function's own hides an import only where it's in sight: a comprehension's, a loop's
+/// or a block's name ends with it, and until a name is given a value it means the import. Any of
+/// them anywhere in the function made the import something that doesn't exist. Reached another way,
+/// as `tools.total` or `total as added`, it's the import's in sight of the name too. The same
+/// holds for a dependency and for another file of the kit.
+#[test]
+fn a_name_hides_an_import_only_where_its_in_sight() {
+    let dir = scratch("imports_in_sight").unwrap();
+    let others = "Part, applied, lent";
+    for (way, imports, called, uses) in [
+        ("plain", format!("from tools import total, {others}\n"), "total", vec![CALLED_PAST_A_NAME]),
+        (
+            "whole",
+            format!("import tools\nfrom tools import {others}\n"),
+            "tools.total",
+            vec![CALLED_PAST_A_NAME, CALLED_BESIDE_A_NAME],
+        ),
+        (
+            "as",
+            format!("from tools import total as added, {others}\n"),
+            "added",
+            vec![CALLED_PAST_A_NAME, CALLED_BESIDE_A_NAME],
+        ),
+    ] {
+        for (at, source) in uses.into_iter().enumerate() {
+            let main = format!("{imports}{}", source.replace("FN(", &format!("{called}(")));
+            let expected = if at == 0 { "7 3 10 7 15\n13 13 16 7 11\n" } else { "3 4 23 3\n" };
+            let apart = dir.join(format!("{way}{at}_apart"));
+            write_kit(&apart.join("tools"), "tools", "", &[("lib.fen", ADDS_AND_LENDS)]).unwrap();
+            let needs = "[dependencies]\ntools = { path = \"../tools\" }\n";
+            write_kit(&apart.join("app"), "app", needs, &[("main.fen", &main)]).unwrap();
+            let one = dir.join(format!("{way}{at}_one/app"));
+            write_kit(&one, "app", "", &[("main.fen", &main), ("tools.fen", ADDS_AND_LENDS)]).unwrap();
+            for app in [apart.join("app"), one] {
+                let ran = crate::executables::fennec_command()
+                    .args(["run", "--no-test"])
+                    .current_dir(&app)
+                    .env("FENNEC_HOME", dir.join("home"))
+                    .output()
+                    .unwrap();
+                assert_eq!(text(&ran.stdout), expected, "{}\n{}", app.display(), text(&ran.stderr));
+            }
+        }
+    }
+    // A mistake with it names it as it's defined, with no mark of the compiler's.
+    let main = "from tools import total as added\n\ndef main(stdout: Stdout):\n    total = 3\n    \
+                stdout.print(total, added.size)\n";
+    let wrong = dir.join("wrong");
+    write_kit(&wrong, "wrong", "", &[("main.fen", main), ("tools.fen", ADDS_AND_LENDS)]).unwrap();
+    let refused = crate::executables::fennec_command().arg("check").arg(&wrong).output().unwrap();
+    let said = text(&refused.stderr);
+    assert!(said.contains("`total` is a function: call it, as `total(items)`"), "{said}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Two dependencies whose errors and enums have the same names and the same cases, in another order.
 /// A case written with its type is that type's, by the name the type has in the file: its own, one
 /// given with `as`, or its kit's.

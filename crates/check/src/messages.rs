@@ -55,6 +55,7 @@ pub(crate) fn unknown_name(name: &str, span: Span) -> Diagnostic {
             "write `math.{}`, after `from std import math`",
             name.to_uppercase()
         )),
+        "clamp" => diagnostic.with_help("write `min(max(x, low), high)`"),
         "TypeVar" => diagnostic.with_help(
             "a type parameter is declared in brackets where it's used, as `def first[T](items: list[T]) -> T:`",
         ),
@@ -826,20 +827,75 @@ fn in_brackets<'t>(expected: &'t Type, given: &Type) -> Option<&'t Type> {
     }
 }
 
-pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -> Diagnostic {
+/// An arrow function with more names than the values it's given, as `(name, unit) => unit.hp` for
+/// each item of a dict's `items()`: a pair comes as one value.
+pub(crate) fn arrow_given_fewer(names: &[String], given: &[Type], span: Span) -> Diagnostic {
+    let values = if given.len() == 1 { "1 value".to_owned() } else { format!("{} values", given.len()) };
+    let message = format!("this arrow function is given {values}, but it names {}", names.len());
+    let help = match given {
+        [pair @ Type::Tuple(parts)] if parts.len() == names.len() => {
+            let one = if parts.len() == 2 { "pair" } else { "row" };
+            format!(
+                "it's {} as one value: give it one name and read its parts by place, as `({one}) => {one}[1]`",
+                a(pair)
+            )
+        }
+        _ => "take out the names it isn't given anything for".to_owned(),
+    };
+    Diagnostic::new(message, span).with_help(help)
+}
+
+/// An arrow function where a plain value goes, as `text.replace("a", (found) => "b")`.
+pub(crate) fn arrow_for_a_value(expected: &Type, span: Span) -> Diagnostic {
+    Diagnostic::new(format!("{} goes here, not a function", a(expected)), span)
+        .with_help("give the value itself, with no `=>`")
+}
+
+/// A list, or another collection, where an `Iterator` of `item`s goes.
+fn collection_for_an_iterator(
+    what: &str,
+    (item, expected): (&Type, &Type),
+    actual: &Type,
+    span: Span,
+) -> Diagnostic {
+    // `Iterator[T]`, with nothing yet to say what `T` is.
+    let wanted = if matches!(item, Type::Var(_)) { "an Iterator".to_owned() } else { a(expected) };
+    Diagnostic::new(format!("{what} should be {wanted}, but this is {}", a(actual)), span).with_help(format!(
+        "an Iterator gives its items one at a time: write one over it, as `(item for item in items)`, or take a `{}` where it's declared",
+        actual.kind()
+    ))
+}
+
+/// What's said of a value that doesn't go where it is for a reason apart from its type's name: a
+/// `None`, a failure nothing handles, or a collection where an `Iterator` goes.
+fn mismatch_of_kind(what: &str, expected: &Type, actual: &Type, span: Span) -> Option<Diagnostic> {
     if empty_dict_for_a_set(expected, actual) {
-        return empty_dict_where_a_set_goes(expected, span);
+        return Some(empty_dict_where_a_set_goes(expected, span));
     }
     if *actual == Type::None && !expected.maybe_none() {
         let missing = Type::Optional(Box::new(expected.clone()));
-        return Diagnostic::new(format!("{what} should be {}, but this is `None`", a(expected)), span)
-            .with_help(format!("a type that can have no value says so with a `?`, as `{missing}`"));
+        return Some(
+            Diagnostic::new(format!("{what} should be {}, but this is `None`", a(expected)), span)
+                .with_help(format!("a type that can have no value says so with a `?`, as `{missing}`")),
+        );
     }
     if actual.maybe_none() && !expected.maybe_none() {
-        return might_be_none(span);
+        return Some(might_be_none(span));
     }
     if matches!(actual, Type::Result(..)) && !matches!(expected, Type::Result(..)) {
-        return unhandled_given(what, expected, span);
+        return Some(unhandled_given(what, expected, span));
+    }
+    if let Type::Iterator(item, None) = expected
+        && matches!(actual, Type::List(_) | Type::Array(..) | Type::Set(_) | Type::Dict(..))
+    {
+        return Some(collection_for_an_iterator(what, (item, expected), actual, span));
+    }
+    None
+}
+
+pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -> Diagnostic {
+    if let Some(problem) = mismatch_of_kind(what, expected, actual, span) {
+        return problem;
     }
     let diagnostic =
         Diagnostic::new(format!("{what} should be {}, but this is {}", a(expected), a(actual)), span);

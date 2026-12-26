@@ -307,7 +307,8 @@ impl FnCx<'_> {
             // A `ref` names a field of one of an enum's cases, which the case is rebuilt from to
             // put it back: anything else has no such fields.
             let fields = owner.as_ref().and_then(|owner| self.enum_case_fields(owner, name));
-            if fields.is_none() {
+            // Over what a mistake left with no type, nothing more is said.
+            if fields.is_none() && self.checker.settled(ty) != Type::Unknown {
                 let message = format!(
                     "a `ref` case changes a field of one of an enum's cases, and this `match` is over {}",
                     a(&self.checker.settled(ty))
@@ -567,7 +568,12 @@ impl FnCx<'_> {
                     self.error(Diagnostic::new(message, literal.span).with_help(help));
                 }
             }
-            Pattern::Bind(name) => self.declare(name, value, false, span),
+            Pattern::Bind(name) => {
+                self.declare(name, value, false, span);
+                if let Some(binding) = self.binding_mut(name) {
+                    binding.in_case = true;
+                }
+            }
             // A name for the field itself, which the case's body may change: the `match` is over
             // a place it changes, checked where the `match` is. Once the case is written in, it's
             // a name the body may change, whose value the case is put back with.

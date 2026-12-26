@@ -61,6 +61,16 @@ impl FnCx<'_> {
         report: bool,
     ) -> Type {
         let mut cx = FnCx::new(checker, &crate::holds::const_key(name), name, report);
+        // `Grid = dict[str, int]`, as Python names a type.
+        if written.is_none()
+            && let Some(ty) = value.as_type()
+            && cx.only_types(&ty)
+        {
+            let ty = fennec_syntax::written_type(&ty);
+            let help = format!("write `type {name} = {ty}`");
+            cx.error(Diagnostic::new("a type gets a name with `type`", value.span).with_help(help));
+            return Type::Unknown;
+        }
         // Its value takes its type from the one written, as a local name's does.
         let expected = written.and_then(|written| cx.written_type(written));
         let actual = match &expected {
@@ -92,6 +102,19 @@ impl FnCx<'_> {
         cx.names.push((value.span, name.to_owned(), ty.clone()));
         cx.finish(std::slice::from_ref(&ty));
         forget_vars(&ty)
+    }
+
+    /// Whether every name in what's written is a type's, as in `dict[str, int]`, where a value goes.
+    fn only_types(&self, written: &TypeExpr) -> bool {
+        let program = &self.checker.program;
+        let name = written.name.as_str();
+        let named = match name {
+            "None" | "tuple" | "|" => !written.args.is_empty(),
+            _ => crate::program::is_built_in_type(name) || program.is_type_name(name),
+        };
+        // A size, as in `array[int, 3]`, is no type.
+        let sized = |arg: &TypeExpr| name == "array" && arg.name.parse::<u64>().is_ok();
+        named && written.args.iter().all(|arg| sized(arg) || self.only_types(arg))
     }
 
     /// Reports what `value`, of type `ty`, fails with: a constant's value, or a field's default or

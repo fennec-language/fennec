@@ -375,9 +375,10 @@ impl Program {
                 return;
             }
             Err(problem) => {
-                if let Some((_, alias)) = import.bound().next() {
-                    self.imports_mut(import.span).failed.insert(alias.to_owned());
-                }
+                // `import world.physics as motion` names the module itself.
+                let whole = import.alias.clone().unwrap_or_else(|| import.module.join("."));
+                let bound = import.bound().next().map_or(whole, |(_, alias)| alias.to_owned());
+                self.imports_mut(import.span).failed.insert(bound);
                 self.problems.push(problem);
                 return;
             }
@@ -795,14 +796,7 @@ impl Program {
         let builtin = is_built_in_type(name);
         let declared = parameter || self.types.contains_key(name) || self.aliases.contains_key(name);
         if !builtin && !declared {
-            let unknown = unknown_type(name, written.span);
-            return Err(if self.constants.contains_key(name) {
-                unknown.with_help(format!(
-                    "it's a constant: a type gets a name as `type {name} = list[int]` does"
-                ))
-            } else {
-                unknown
-            });
+            return self.undeclared_type(name, written.span);
         }
         let wanted = if parameter { 0 } else { self.wanted_args(name, written) };
         if written.args.len() != wanted {
@@ -853,6 +847,22 @@ impl Program {
             return Err(problem);
         }
         Ok(if written.optional { Type::optional(ty) } else { ty })
+    }
+
+    /// A type's name that nothing declares. One whose import brought nothing in was told of there,
+    /// as `motion.Stuck` was where there's no module for `motion` to be.
+    fn undeclared_type(&self, name: &str, at: Span) -> Result<Type, Diagnostic> {
+        let brought = name.rsplit_once('.').map_or(name, |(module, _)| module);
+        if self.imported_by(at, |imports| imports.failed.get(brought)).is_some() {
+            return Ok(Type::Unknown);
+        }
+        let unknown = unknown_type(name, at);
+        Err(if self.constants.contains_key(name) {
+            unknown
+                .with_help(format!("it's a constant: a type gets a name as `type {name} = list[int]` does"))
+        } else {
+            unknown
+        })
     }
 
     /// Whether a program can write a type's name at `at`: it's built in, declared in the program,
@@ -1132,6 +1142,9 @@ pub(crate) fn unknown_type(name: &str, span: Span) -> Diagnostic {
         // One capital letter is how a type parameter is written.
         _ if name.len() == 1 && name.starts_with(char::is_uppercase) => diagnostic.with_help(format!(
             "a type parameter is declared in brackets after the name, as `def first[{name}](...)` or `struct Pile[{name}]:`"
+        )),
+        _ if name.ends_with("Error") || name.ends_with("Exception") => diagnostic.with_help(format!(
+            "declare it, as `error {name}:` with its fields under it, or check the spelling"
         )),
         _ => diagnostic.with_help(format!("declare it, like `struct {name}:`, or check the spelling")),
     }

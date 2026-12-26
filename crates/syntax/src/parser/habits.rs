@@ -135,6 +135,11 @@ fn is_type(word: &str) -> bool {
     matches!(word, "int" | "float" | "bool" | "str")
 }
 
+/// Whether a mark or a word stands between two values.
+fn joins_two(mark: &str) -> bool {
+    matches!(mark, "+" | "-" | "*" | "/" | "//" | "%" | "and" | "or" | "==" | "!=" | "<" | ">" | "<=" | ">=")
+}
+
 fn is_word(text: &str) -> bool {
     text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
 }
@@ -272,6 +277,15 @@ fn made(near: &Near<'_>, expected: &str) -> Habit {
                 if near.next.is_empty() { "name" } else { near.next }
             ),
         ),
+        (_, _, "=>" | "=") if expected == "`:`" && near.line == "def" => (
+            "a `def` has its body after a `:`",
+            "write `:` and `return` there, as `def twice(count: int) -> int: return count * 2`".to_owned(),
+        ),
+        (_, _, "*" | "/") if expected == "a parameter name" && matches!(near.next, "," | ")") => (
+            "parameters have no `*` or `/` between them",
+            "take it out: one with a default is always passed by its name, and the others by place or by name"
+                .to_owned(),
+        ),
         (_, "import", "*") => (
             "an import names each thing it brings in",
             "write `from std.math import sqrt, floor`, or `from std import math` and `math.sqrt(x)`"
@@ -309,6 +323,10 @@ fn in_case(near: &Near<'_>, expected: &str) -> Habit {
             ("a `match`'s last case takes what the others leave".to_owned(), "write `case _:`")
         }
         ">" | "<" | ">=" | "<=" | "==" | "!=" | "not" if expected == "a pattern" => (
+            "a `case` has no comparison".to_owned(),
+            "name the value and ask with `if`, as `case count if count > 2:`",
+        ),
+        ">" | "<" | ">=" | "<=" | "==" | "!=" if expected == "`:`" && near.line == "case" => (
             "a `case` has no comparison".to_owned(),
             "name the value and ask with `if`, as `case count if count > 2:`",
         ),
@@ -361,6 +379,17 @@ const EQUALS: &str = "`=` gives a name its value, and `==` compares";
 fn values(near: &Near<'_>, expected: &str) -> Habit {
     let line_ends = expected == "the end of the line";
     let (message, help) = match (near.earlier, near.before, near.here) {
+        (_, _, leaves @ ("fail" | "return" | "break" | "continue")) if expected == "a value" => (
+            "what leaves here gives no value",
+            format!(
+                "write it first, on a line of its own, as `if len(found) == 0: {leaves}{}`",
+                match leaves {
+                    "fail" => " Missing()",
+                    "return" => " None",
+                    _ => "",
+                }
+            ),
+        ),
         (_, name, "{") if line_ends && name.starts_with(|first: char| first.is_ascii_uppercase()) => (
             "a value is made with `(` and `)`",
             format!("write `{name}(...)`, with `=` after each field's name, as `{name}(name=\"Ada\")`"),
@@ -368,6 +397,12 @@ fn values(near: &Near<'_>, expected: &str) -> Habit {
         (kind, ")", _) if line_ends && near.goes_on && is_type(kind) => (
             "a value isn't made another type with brackets before it",
             format!("write the type as a call, as `{kind}(count)`"),
+        ),
+        (_, mark, "") if expected == "a value" && joins_two(mark) && near.earlier != mark => (
+            "a line that ends with a mark doesn't go on to the next",
+            format!(
+                "put it all in brackets, which can span lines, as `total = (first {mark}` with `second)` on the next line"
+            ),
         ),
         (_, _, "else") if matches!(expected, "`]`" | "`}`" | "`)`") => (
             "the `if` after a `for` picks which items to keep, with no `else`",
@@ -480,7 +515,9 @@ fn mark(near: &Near<'_>, expected: &str) -> Habit {
             (no(near.here), "write `fails`, as `def load(path: str) -> str fails IoError:`")
         }
         (_, _, "of", _) if expected == "`in`" => (no("of"), "write `for x in items:`"),
-        ("loop" | "do", ":", "", _) => (no(near.earlier), "write `while True:`, and `break` where it ends"),
+        ("loop" | "do", ":", here, _) if here.is_empty() || near.line == near.earlier => {
+            (no(near.earlier), "write `while True:`, and `break` where it ends")
+        }
         _ => return None,
     };
     Some((message, help.to_owned()))

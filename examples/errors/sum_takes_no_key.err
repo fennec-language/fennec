@@ -4,4 +4,4 @@ error: `sum` doesn't take `key`
 3 |     stdout.print(sum(scores, key=(score) => score * 2))
   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: take `key=` off
+  = help: write what to add up in its brackets, as `sum(item.size for item in items)`

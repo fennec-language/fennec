@@ -159,8 +159,13 @@ impl Parser {
         }
         let pattern = self.pattern()?;
         if !self.at_p(Punct::Colon) {
-            return Err(Diagnostic::new("`except` and its case need a `:`", self.span())
-                .with_help("write the case, a `:` and what it gives, as `except InvalidValue(): 8080`"));
+            // `except ValueError as why:`, as Python names one.
+            let named = matches!(self.peek(), Tok::Kw(Kw::As));
+            return Err(Diagnostic::new("`except` and its case need a `:`", self.span()).with_help(if named {
+                "write `except why:`: `why` is the failure, whichever it is, and a `case` for each under it tells them apart"
+            } else {
+                "write the case, a `:` and what it gives, as `except InvalidValue(): 8080`"
+            }));
         }
         let arm_start = self.advance().span;
         let body = self.block()?;
@@ -717,7 +722,15 @@ impl Parser {
                     Tok::Name(_) | Tok::P(Punct::LBracket | Punct::LBrace | Punct::LParen)
                 ) =>
             {
-                return Err(python_unpacking(&token.tok, span.to(self.span())));
+                let whole = span.to(self.span());
+                // `zip(*rows)`, Python's way to turn rows into columns.
+                let zipped = self.pos.checked_sub(3).and_then(|at| self.tokens.get(at));
+                return Err(match (&token.tok, zipped.map(|token| &token.tok)) {
+                    (Tok::P(Punct::Star), Some(Tok::Name(name))) if name == "zip" => {
+                        python_unpacking(&token.tok, whole).with_help(COLUMNS)
+                    }
+                    _ => python_unpacking(&token.tok, whole),
+                });
             }
             Tok::Name(name) => ExprKind::Name(name),
             Tok::P(Punct::Dot) => ExprKind::Variant(self.name("an enum case after `.`")?),
@@ -905,6 +918,9 @@ pub(super) fn leaving_match(start: Span, body: Vec<Stmt>, span: Span) -> Expr {
         Box::new(Expr { kind: ExprKind::Bool(false), span: Span { start: start.start, end: start.start } });
     Expr { kind: ExprKind::Match { subject, arms: vec![arm] }, span }
 }
+
+const COLUMNS: &str =
+    "to turn rows into columns, write `[[row[at] for row in rows] for at in range(len(rows[0]))]`";
 
 /// Python's `*items` or `**options` before a value, at `span`: Fennec unpacks neither.
 fn python_unpacking(star: &Tok, span: Span) -> Diagnostic {

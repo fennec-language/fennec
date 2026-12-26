@@ -264,7 +264,10 @@ impl FnCx<'_> {
         if let (Some(declared), Some(value)) = (checked, value) {
             match self.returned_failure(value, &ty, &declared) {
                 Some(said) => self.error(said),
-                None => self.check_return(&declared, &ty, value.span),
+                None => match self.changed_where_it_is(value, &ty, &declared) {
+                    Some(said) => self.error(said),
+                    None => self.check_return(&declared, &ty, value.span),
+                },
             }
         }
         if let (Some(declared), None) = (declared.filter(|ty| *ty != Type::Unit), value) {
@@ -304,6 +307,30 @@ impl FnCx<'_> {
                 ),
             ),
         )
+    }
+
+    /// `return items.sort()`, or `reverse` and the like, of a list or a dict the function gives
+    /// back: each changes what it's called on and gives nothing.
+    fn changed_where_it_is(&mut self, value: &Expr, ty: &Type, declared: &Type) -> Option<Diagnostic> {
+        let ExprKind::Call { callee, .. } = &value.kind else { return None };
+        let ExprKind::Attr { object, name, .. } = &callee.kind else { return None };
+        if self.checker.settled(ty) != Type::Unit || !declared.is_collection() {
+            return None;
+        }
+        let place = crate::loops::shown_place(object);
+        let help = match name.as_str() {
+            "sort" => format!(
+                "write `return sorted({place})`, which gives a new list and leaves `{place}` as it was"
+            ),
+            "reverse" => {
+                format!(
+                    "write `return list(reversed({place}))`, which gives a new list and leaves `{place}` as it was"
+                )
+            }
+            _ => format!("call it on a line of its own, then `return {place}`"),
+        };
+        let message = format!("`{name}` changes `{place}` where it is, and gives nothing back");
+        Some(Diagnostic::new(message, value.span).with_help(help))
     }
 
     /// Refuses a value given back or yielded, by `word`, in a `test` block's own lines: nothing is
@@ -989,6 +1016,12 @@ impl FnCx<'_> {
                 self.checker.fits(ty, &tuple);
                 return parts;
             }
+            // A source called outside a `with`, as in `out, into = channel[int](4)`.
+            _ if self
+                .checker
+                .diagnostics
+                .last()
+                .is_some_and(|said| said.span == span && said.message.starts_with("this lends ")) => {}
             other => {
                 let message = format!("can't unpack {} into {count} names", article(&other.kind()));
                 let problem = Diagnostic::new(message, span);
@@ -1215,6 +1248,7 @@ impl FnCx<'_> {
             arrow: None,
             alias: None,
             generator: None,
+            in_case: false,
         });
         let report = self.report;
         let inherited = self.generics.clone();

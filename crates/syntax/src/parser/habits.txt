@@ -490,3 +490,51 @@ alias Names = list[str]
 ^def later():\n    # Nothing yet.\n\ndef other():\n    pass
     expected an indented block
     indent the body 4 spaces more than the line ending in `:`, or write `pass` there if it does nothing
+^class Color(Enum):\n    RED = 1
+    Fennec doesn't have `class`
+    write `enum Color:`, with each case's name on a line under it
+^class Lost(Exception):\n    pass
+    Fennec doesn't have `class`
+    write `error Lost:`, with its fields under it, as `why: str`: `fail Lost(why="...")` returns one
+^class Lost(ValueError):\n    pass
+    Fennec doesn't have `class`
+    write `error Lost:`, with its fields under it, as `why: str`: `fail Lost(why="...")` returns one
+^class Cat(Animal):\n    pass
+    Fennec doesn't have `class`
+    write `struct Cat:`, with its fields under it: it makes its own constructor from them, as `Cat(x=1)`
+total = 1 +
+    a line that ends with a mark doesn't go on to the next
+    put it all in brackets, which can span lines, as `total = (first +` with `second)` on the next line
+match size:\n    case count > 5: pass
+    a `case` has no comparison
+    name the value and ask with `if`, as `case count if count > 2:`
+^def twice(count: int) => count * 2
+    a `def` has its body after a `:`
+    write `:` and `return` there, as `def twice(count: int) -> int: return count * 2`
+^def twice(count: int) = count * 2
+    a `def` has its body after a `:`
+    write `:` and `return` there, as `def twice(count: int) -> int: return count * 2`
+^def both(left: int, /, right: int): pass
+    parameters have no `*` or `/` between them
+    take it out: one with a default is always passed by its name, and the others by place or by name
+^def both(left: int, *, right: int): pass
+    parameters have no `*` or `/` between them
+    take it out: one with a default is always passed by its name, and the others by place or by name
+do: pass
+    Fennec doesn't have `do`
+    write `while True:`, and `break` where it ends
+for (i = 0; i < 3; i++): pass
+    Fennec doesn't use `;`
+    a `for` goes over values: write `for i in range(3):`
+first = found[0] if len(found) > 0 else fail Missing()
+    what leaves here gives no value
+    write it first, on a line of its own, as `if len(found) == 0: fail Missing()`
+first = found[0] if len(found) > 0 else return
+    what leaves here gives no value
+    write it first, on a line of its own, as `if len(found) == 0: return None`
+count = int.parse(text) except InvalidValue() as why: 0
+    `except` and its case need a `:`
+    write `except why:`: `why` is the failure, whichever it is, and a `case` for each under it tells them apart
+columns = list(zip(*rows))
+    Fennec doesn't unpack with `*`
+    to turn rows into columns, write `[[row[at] for row in rows] for at in range(len(rows[0]))]`

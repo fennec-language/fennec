@@ -72,7 +72,7 @@ extend Parser:
                 "take them out: a type can be used above where it's declared",
             )
         ends = expected == "a name after `.`" and here != .Punct(".")
-        if ends and self.pos > 1 and is_number(self.tokens[self.pos - 2].tok):
+        if ends and self.pos > 1 and is_whole(self.tokens[self.pos - 2].tok):
             return "a number has a digit after its `.`", "write `5.0`"
         return None
 
@@ -119,6 +119,11 @@ def is_number(tok: Tok) -> bool:
     match tok:
         case .Int(_): return True
         case .Float(_): return True
+        case _: return False
+
+def is_whole(tok: Tok) -> bool:
+    match tok:
+        case .Int(_): return True
         case _: return False
 
 def is_type(word: str) -> bool:
@@ -232,6 +237,11 @@ def in_case(near: Near, expected: str) -> (str, str)?:
             "a `case` has no comparison",
             "name the value and ask with `if`, as `case count if count > 2:`",
         )
+    if near.line == "case" and here in [">", "<", ">=", "<=", "==", "!="] and expected == "`:`":
+        return (
+            "a `case` has no comparison",
+            "name the value and ask with `if`, as `case count if count > 2:`",
+        )
     if near.line == "case" and here == "as" and expected in ["`]`", "`)`"]:
         return (
             "a `case` can't name a part it also tests",
@@ -323,6 +333,16 @@ def made(near: Near, expected: str) -> (str, str)?:
             "an import has no `.` before its module",
             f"write `from {named} import ...`: a file beside this one is imported by its name",
         )
+    if near.line == "def" and here in ["=>", "="] and expected == "`:`":
+        return (
+            "a `def` has its body after a `:`",
+            "write `:` and `return` there, as `def twice(count: int) -> int: return count * 2`",
+        )
+    if expected == "a parameter name" and here in ["*", "/"] and near.next in [",", ")"]:
+        return (
+            "parameters have no `*` or `/` between them",
+            "take it out: one with a default is always passed by its name, and the others by place or by name",
+        )
     if before == "import" and here == "*":
         return (
             "an import names each thing it brings in",
@@ -350,9 +370,19 @@ def made(near: Near, expected: str) -> (str, str)?:
         )
     return None
 
+## Whether a mark or a word stands between two values.
+def joins_two(mark: str) -> bool:
+    return mark in ["+", "-", "*", "/", "//", "%", "and", "or", "==", "!=", "<", ">", "<=", ">="]
+
 ## A value made, made another type or picked, as another language does it.
 def values(near: Near, expected: str) -> (str, str)?:
     before, here = near.before, near.here
+    if expected == "a value" and here in ["fail", "return", "break", "continue"]:
+        given = " Missing()" if here == "fail" else " None" if here == "return" else ""
+        return (
+            "what leaves here gives no value",
+            f"write it first, on a line of its own, as `if len(found) == 0: {here}{given}`",
+        )
     line_ends = expected == "the end of the line"
     if line_ends and here == "{" and before != "" and "A" <= before[0] <= "Z":
         return (
@@ -363,6 +393,11 @@ def values(near: Near, expected: str) -> (str, str)?:
         return (
             "a value isn't made another type with brackets before it",
             f"write the type as a call, as `{near.earlier}(count)`",
+        )
+    if here == "" and expected == "a value" and joins_two(before) and near.earlier != before:
+        return (
+            "a line that ends with a mark doesn't go on to the next",
+            f"put it all in brackets, which can span lines, as `total = (first {before}` with `second)` on the next line",
         )
     if here == "else" and expected in ["`]`", "`}`", "`)`"]:
         return (
@@ -477,7 +512,11 @@ def mark(near: Near, expected: str) -> (str, str)?:
     if here == "=" and near.line == "assert":
         return "`=` gives a name its value, and `==` compares", "write `==`, as `assert count == 3`"
     if here == "of" and expected == "`in`": return no("of"), "write `for x in items:`"
-    if (earlier == "loop" or earlier == "do") and before == ":" and here == "":
+    if (
+        (earlier == "loop" or earlier == "do")
+        and before == ":"
+        and (here == "" or near.line == earlier)
+    ):
         return no(earlier), "write `while True:`, and `break` where it ends"
     return None
 

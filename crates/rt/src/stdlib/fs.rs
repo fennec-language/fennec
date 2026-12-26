@@ -211,9 +211,9 @@ fn new_beside(
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
-    if replaced.is_some() {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
+    if let Some(replaced) = replaced {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        options.mode(replaced.permissions().mode() & 0o777);
     }
     #[cfg(windows)]
     {
@@ -227,7 +227,7 @@ fn new_beside(
             Ok(file) => {
                 let permitted = replaced
                     .filter(|replaced| cfg!(unix) || replaced.permissions().readonly())
-                    .map_or(Ok(()), |replaced| file.set_permissions(replaced.permissions()));
+                    .map_or(Ok(()), |replaced| permitted_as(&file, replaced.permissions()));
                 if let Err(err) = permitted {
                     let _ = std::fs::remove_file(&temporary);
                     not_made(&temporary);
@@ -1306,9 +1306,9 @@ impl WrittenAt {
         let mut options = cap_std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
-        if self.found.is_some() {
-            use cap_std::fs::OpenOptionsExt as _;
-            options.mode(0o600);
+        if let Some(replaced) = &self.found {
+            use cap_std::fs::{OpenOptionsExt as _, PermissionsExt as _};
+            options.mode(replaced.permissions().mode() & 0o777);
         }
         #[cfg(windows)]
         {
@@ -1344,13 +1344,23 @@ impl WrittenAt {
     }
 }
 
+/// Gives `file` these permissions, unless it has them. A file made with those of the one it's to
+/// replace has them already but for what the system keeps from new files (the `umask`), and asking
+/// is quicker than setting them.
+fn permitted_as(file: &std::fs::File, wanted: std::fs::Permissions) -> std::io::Result<()> {
+    if file.metadata()?.permissions() == wanted {
+        return Ok(());
+    }
+    file.set_permissions(wanted)
+}
+
 /// Gives `file` the permissions of the file it's to replace.
 fn permissions_like(file: &std::fs::File, replaced: &cap_std::fs::Metadata) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use cap_std::fs::PermissionsExt as _;
         use std::os::unix::fs::PermissionsExt as _;
-        file.set_permissions(std::fs::Permissions::from_mode(replaced.permissions().mode()))
+        permitted_as(file, std::fs::Permissions::from_mode(replaced.permissions().mode()))
     }
     #[cfg(not(unix))]
     {

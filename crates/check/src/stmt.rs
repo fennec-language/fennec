@@ -173,10 +173,7 @@ impl FnCx<'_> {
             }
             StmtKind::While { cond, body } => self.while_stmt(cond, body),
             StmtKind::For { names, is_mut, iter, body } => {
-                match names.as_slice() {
-                    [at, item] if *is_mut => self.enumerate_ref((at, item), iter, body, stmt.span),
-                    _ => self.for_stmt(names, *is_mut, iter, body, stmt.span),
-                }
+                self.for_loop(names, *is_mut, iter, body, stmt.span);
                 Flow::unit()
             }
             StmtKind::Return(value) => self.return_stmt(value.as_ref(), stmt.span),
@@ -634,6 +631,17 @@ impl FnCx<'_> {
         self.method_signature(&ty, &key).map(|signature| signature.returns)
     }
 
+    /// Checks a `for`. One that changes items and has two names is told apart by what it's over:
+    /// the rounds of a `parallel` that `enumerate` counts are a loop as any, each given a position.
+    fn for_loop(&mut self, names: &[String], is_mut: bool, iter: &Expr, body: &[Stmt], span: Span) {
+        match names {
+            [at, item] if is_mut && !self.numbers_rounds(iter) => {
+                self.enumerate_ref((at, item), iter, body, span);
+            }
+            _ => self.for_stmt(names, is_mut, iter, body, span),
+        }
+    }
+
     fn for_stmt(&mut self, names: &[String], is_mut: bool, iter: &Expr, body: &[Stmt], span: Span) {
         if !is_mut && self.fields_loop(names, iter, body, span).is_some() {
             return;
@@ -642,18 +650,18 @@ impl FnCx<'_> {
         self.looped_here.extend(looped_here(iter));
         let gone_before = self.gone_through.len();
         self.gone_through.extend(paired_args(iter));
-        let outer = crate::parallel::called_as_outer(iter);
+        self.runs_rounds_of(iter);
         let parallel = self.parallel_over(iter);
-        if outer && parallel.is_some() {
-            self.note_outer();
+        if let (Some(call), Some(_)) = (crate::parallel::parallel_call(iter), parallel) {
+            if crate::parallel::called_as_outer(call) {
+                self.note_outer();
+            }
+            self.note_wait("`parallel`", call.span);
         }
         let mut refused = is_mut && parallel.is_none() && self.ref_over_copies(names, iter);
         if is_mut && !refused {
             let what = "`for ref` changes each item, so loop over something held in a mut name";
             self.mut_place(parallel.unwrap_or(iter), what);
-        }
-        if parallel.is_some() {
-            self.note_wait("`parallel`", iter.span);
         }
         if let Some(items) = parallel {
             self.rounds_at_once((names, is_mut), items, body);
@@ -663,7 +671,7 @@ impl FnCx<'_> {
             Some(items) => {
                 let held = self.expr(items);
                 let item = self.positions_item(&held, true, items.span);
-                item.inspect(|item| self.record(iter.span, &Type::list(item.clone())))
+                item.map(|item| self.rounds_items(iter, item))
             }
             None if is_mut => {
                 let held = self.peek_type(iter);
@@ -696,8 +704,9 @@ impl FnCx<'_> {
         // refused gives what's unknown, so its body says nothing more of a key it didn't mean.
         let item = if refused {
             Type::Unknown
-        } else if is_mut && self.items_literal(iter) {
-            Type::LiteralStr
+        } else if is_mut && self.items_literal(parallel.unwrap_or(iter)) {
+            let text = Type::LiteralStr;
+            if self.numbers_rounds(iter) { Type::Tuple(vec![Type::Int, text]) } else { text }
         } else {
             item
         };
@@ -892,6 +901,14 @@ impl FnCx<'_> {
         is_mut: bool,
         span: Span,
     ) {
+        // `for at, ref item in enumerate(parallel(items)):`, whose position can't change.
+        if let (true, [at, changed], Type::Tuple(parts)) = (is_mut, names, item)
+            && let [number, held] = parts.as_slice()
+        {
+            self.declare_as(at, number.clone(), false, Origin::Loop, span);
+            self.declare_as(changed, held.clone(), true, Origin::Loop, span);
+            return;
+        }
         if let [_, _] = names
             && !matches!(
                 self.checker.settled(item),

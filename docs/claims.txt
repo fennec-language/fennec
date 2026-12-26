@@ -454,6 +454,8 @@ one-arrow-isnt-task-launch | refused | crates/check/tests/library.rs::a_tasks_ca
 arrow-can-fail-refused-where | refused | docs/claims/arrow-that-can-fail-refused.fen
 one-builtin-keeps-as-value | runs | docs/claims/arrow-that-can-fail-kept.fen
 parallel-call-runs-rounds-same | runs | docs/claims/parallel-rounds-run-at-once.fen
+goes-straight-in-for-comprehension | refused | docs/claims/parallel-with-no-loop-refused.fen docs/claims/parallel-with-no-loop.fen
+enumerate-parallel-gives-each-round | runs | docs/claims/parallel-rounds-know-their-positions.fen
 means-same-everywhere-parallel-included | runs | docs/claims/failure-out-of-a-parallel-loop.fen
 let-one-piece-fail-alone | runs | docs/claims/failure-out-of-a-parallel-loop.fen
 crash-in-round-is-callers | runs | crates/fennec/tests/llvm/failures.rs::a_crash_in_a_parallel_range_says_the_calls_it_left_there

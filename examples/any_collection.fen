@@ -61,4 +61,4 @@ def main(stdout: Stdout):
         len((1, "a", 2.5)),
     )
     stdout.print(max((3, 9)), min(data), max(queue, key=(n) => -n), max((1, 2), (1, 3)))
-    stdout.print(any(n > 8 for n in queue), list((1, None)), list(parallel(odds())))
+    stdout.print(any(n > 8 for n in queue), list((1, None)), list(odds()))

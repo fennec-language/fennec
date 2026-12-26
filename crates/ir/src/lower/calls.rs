@@ -751,6 +751,27 @@ impl Lowering<'_> {
         Ok(())
     }
 
+    /// Puts back a list just made its place's own, before what changes its items reads it again, and
+    /// says where it is. `None` for a local, or a place whose type isn't the list's own, which keep
+    /// the one they have.
+    pub(super) fn own_where_it_is(
+        &mut self,
+        write_backs: &mut Vec<WriteBack>,
+        span: Span,
+    ) -> Lowered<Option<Place>> {
+        let [(place, held, _)] = write_backs.as_slice() else { return Ok(None) };
+        if self.steps_type(place)? != self.local_type(*held) {
+            return Ok(None);
+        }
+        self.places_as_read(write_backs, span);
+        let mut at = None;
+        for (place, held, read) in write_backs.drain(..) {
+            self.put_back(&place, held, read, span)?;
+            at = Some(place);
+        }
+        Ok(at)
+    }
+
     /// Changes what a narrowed optional or union holds, as `slot.health += 1` does under `if slot is
     /// not None:`: what's in it is read out as far as the change, changed, and put back, as for a
     /// call, so a backend can change it where it is. Says whether the place was one like that.
@@ -1278,7 +1299,7 @@ impl Lowering<'_> {
     /// back as an optional, and a union known to hold one member, which goes back as the union,
     /// unless the `ref` parameter it's `given_to` takes it as it's held, an optional or a union,
     /// and can change what it holds.
-    fn place(
+    pub(super) fn place(
         &mut self,
         expr: &Expr,
         given_to: Option<&Type>,
@@ -1442,7 +1463,7 @@ impl Lowering<'_> {
     }
 
     /// Whether the way to a place calls a type's own `[]`, which may do anything.
-    fn calls_an_index(&self, place: &Place) -> Lowered<bool> {
+    pub(super) fn calls_an_index(&self, place: &Place) -> Lowered<bool> {
         let mut ty = self.local_type(place.local);
         for step in &place.steps {
             if matches!((step, &ty), (Step::Index(_), Type::Named(_))) {

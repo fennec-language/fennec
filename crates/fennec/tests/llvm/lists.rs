@@ -1298,6 +1298,74 @@ fn what_a_field_or_an_items_field_holds_changes_without_being_copied() -> std::i
     Ok(())
 }
 
+/// `for ref` over a list further in than a field of a name: a dict's, a list's, an item's field, one
+/// inside an optional and one two fields deep, left early or not, and one in another.
+const LOOPED_WHERE_IT_IS: &str = r#"struct Shelf:
+    marks: list[int]
+    names: list[str]
+
+struct Room:
+    rows: dict[str, list[int]]
+    nest: list[list[int]]
+    shelves: list[Shelf]
+    spare: list[Shelf]?
+    by: int
+
+    def step(ref self, at: int) -> int:
+        for ref cell in self.rows["a"]:
+            cell += self.by
+            if cell % 7 == 0:
+                break
+        for i, ref cell in enumerate(self.nest[at % 2]):
+            cell += i
+        for ref shelf in self.shelves:
+            for ref mark in shelf.marks:
+                mark += at
+            shelf.names.append("n")
+        if self.spare is not None:
+            for ref name in self.spare[-1].names:
+                name += "!"
+        for ref mark in self.shelves[0].marks:
+            mark -= 1
+            if mark > 100:
+                return mark
+        return 0
+
+def main(stdout: Stdout):
+    mut room = Room({"a": [1, 2]}, [[1, 2], [3]], [Shelf([1, 2], ["x"])], [Shelf([], ["spare"])], 2)
+    mut total = 0
+    for at in range(30):
+        total += room.step(at)
+KEPT    stdout.print(room.rows, room.nest, room.shelves[0].marks, room.spare, total)
+"#;
+
+#[test]
+fn a_for_ref_over_a_list_further_in_changes_it_where_it_is() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let alone = LOOPED_WHERE_IT_IS.replace("KEPT", "");
+    let counts = counts_of("looped_where_it_is", &alone)?;
+    assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
+    // What another name holds stays as it was.
+    let kept = LOOPED_WHERE_IT_IS
+        .replace(
+            "    mut total = 0\n",
+            "    mut total = 0\n    first = room\n    mut row = room.rows[\"a\"]\n",
+        )
+        .replace(
+            "KEPT",
+            "        if at == 9:\n            row = room.rows[\"a\"]\n    stdout.print(first, row)\n",
+        );
+    prints_built_checking_proofs_too(
+        "looped_where_it_is_kept",
+        &kept,
+        r#"Room(rows={"a": [1, 2]}, nest=[[1, 2], [3]], shelves=[Shelf(marks=[1, 2], names=["x"])], spare=[Shelf(marks=[], names=["spare"])], by=2) [21, 18]
+{"a": [61, 54]} [[1, 17], [3]] [406, 422] [Shelf(marks=[], names=["spare!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"])] 3605
+"#,
+    )
+}
+
 /// A copy that's the last thing done with its source takes the source's owner over, so a
 /// list made by a comprehension and then changed isn't copied. A source read again still
 /// keeps its own value.

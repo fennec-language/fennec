@@ -1120,6 +1120,24 @@ pub(crate) fn leaves_a_round(word: &str, span: Span) -> Diagnostic {
         .with_help("`continue` ends this round, and `break` stops new rounds from starting")
 }
 
+/// A `parallel(xs)` that no loop goes straight over, as `kept = parallel(xs)`: there are no rounds
+/// to run at once, so what goes over it later would run one at a time.
+pub(crate) fn parallel_with_no_rounds(span: Span) -> Diagnostic {
+    Diagnostic::new("`parallel` runs the rounds of a loop at once, and there's no loop straight over it here", span)
+        .with_help(
+            "loop over it, as `for item in parallel(items):` or `[work(item) for item in parallel(items)]`, with `enumerate(parallel(items))` for each one's position; where nothing has to run at once, take `parallel` off",
+        )
+}
+
+/// `enumerate(parallel(server))`: there's no last connection, and rounds start as they come.
+pub(crate) fn numbered_connections(span: Span) -> Diagnostic {
+    Diagnostic::new(
+        "`enumerate` can't number a server's connections, whose rounds run as each one comes",
+        span,
+    )
+    .with_help("write `for conn in parallel(server):`, and count them in a `shared` value")
+}
+
 /// A `for ref` over `parallel(xs)` whose body reads `xs`: the other rounds change `xs` while it
 /// reads, at once.
 pub(crate) fn round_reads_its_items(items: &str, span: Span) -> Diagnostic {

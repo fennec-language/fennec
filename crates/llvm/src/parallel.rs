@@ -18,9 +18,9 @@
 //! alone to any thread but its own. A closure isn't a block: it has no owner to check, and any
 //! thread that holds one counts it atomically.
 //!
-//! `parallel.put` and `parallel.put_back` write an item at a position only one range writes,
+//! `parallel.put` and `list.put_back` write an item at a position only one range writes,
 //! in place: into the list `fennec_parallel_map` made, or back into a `for mut` loop's list,
-//! which `parallel.own` made the loop's own first.
+//! which `list.own` made the loop's own first.
 
 use std::collections::{HashMap, HashSet};
 
@@ -609,7 +609,7 @@ impl Emit<'_, '_, '_> {
         span: Span,
     ) -> Result<(), String> {
         match (name, args) {
-            ("parallel.own", [Operand::Local(list)]) => {
+            ("list.own", [Operand::Local(list)]) => {
                 self.unshared(*list);
                 Ok(())
             }
@@ -647,8 +647,8 @@ impl Emit<'_, '_, '_> {
             ("parallel.map", [list, range]) => {
                 self.parallel_map(dest.ok_or("a map keeps nothing")?, list, range)
             }
-            ("parallel.stream", [list, range]) => {
-                self.parallel_stream(dest.ok_or("a stream keeps nothing")?, list, range)
+            ("parallel.stream", [list, range, Operand::Str(runs)]) => {
+                self.parallel_stream(dest.ok_or("a stream keeps nothing")?, (list, range), runs)
             }
             ("parallel.stream_next", [stream]) => {
                 self.stream_next(dest.ok_or("a stream's next chunk is kept nowhere")?, stream)
@@ -662,8 +662,8 @@ impl Emit<'_, '_, '_> {
             ("parallel.sum", [list, range, start]) => {
                 self.parallel_sum(dest.ok_or("a sum keeps nothing")?, (list, range, start), span)
             }
-            ("parallel.put" | "parallel.put_back", [list, at, value]) => {
-                self.parallel_put(name == "parallel.put_back", (list, at, value))
+            ("parallel.put" | "list.put_back", [list, at, value]) => {
+                self.parallel_put(name == "list.put_back", (list, at, value))
             }
             _ => Err(format!("`{name}` with the wrong arguments")),
         }
@@ -693,7 +693,7 @@ impl Emit<'_, '_, '_> {
     /// `_waiting` when that body may wait, so the scheduler can park a range rather than its
     /// thread, and nothing for one that only computes. A body made here is known; one passed
     /// in may be any closure, and waits if any the program makes may.
-    /// Which of a `for` or `map` call over a range: one that may wait (`_waiting`), one whose body
+    /// Which of a `for`, `map` or `stream` call over a range: one that may wait (`_waiting`), one whose body
     /// has a loop or a call of its own (`_heavy`), which the runtime cuts into more pieces so every
     /// core has some, or the plain one. It's worked out from the program alone, so the cut, and
     /// so what's made and in what order, is the same on every run.
@@ -703,9 +703,19 @@ impl Emit<'_, '_, '_> {
             return waiting;
         }
         let ranges = self.ranges_written(range);
-        let heavy = !ranges.is_empty()
-            && ranges.iter().any(|name| self.module.function_named(name).is_ok_and(heavy_body));
-        if heavy { "_heavy" } else { "" }
+        self.weight_of(&ranges.iter().collect::<Vec<_>>())
+    }
+
+    /// Which of a call's entry points one that runs any of `functions` goes to (see `weighed`).
+    fn weight_of(&self, functions: &[&String]) -> &'static str {
+        let any = |is: &dyn Fn(&String) -> bool| functions.iter().any(|name| is(name));
+        if any(&|name| self.module.reads.waiting(name)) {
+            "_waiting"
+        } else if any(&|name| self.module.function_named(name).is_ok_and(heavy_body)) {
+            "_heavy"
+        } else {
+            ""
+        }
     }
 
     /// Every function a range local is made a closure of, when only closures made here are written
@@ -867,14 +877,20 @@ impl Emit<'_, '_, '_> {
 
     /// `dest = parallel.stream(list, range)`: the runtime's stream of what `range` makes of the
     /// list's items, a chunk at a time on the pool, read with `parallel.stream_next`. The list and
-    /// the range's closure stay the reader's, kept by the generator reading it until it ends it.
-    fn parallel_stream(&mut self, dest: LocalId, list: &Operand, range: &Operand) -> Result<(), String> {
+    /// the range's closure, of the function named `runs`, stay the reader's, kept by the generator
+    /// reading it until it ends it.
+    fn parallel_stream(
+        &mut self,
+        dest: LocalId,
+        (list, range): (&Operand, &Operand),
+        runs: &String,
+    ) -> Result<(), String> {
         let Some(fennec_check::Type::Arrow(params, _)) = self.function.type_of(range) else {
             return Err("a stream's range isn't a function".to_owned());
         };
         let out = params.last().ok_or("a stream's range has nowhere to put its items")?;
         let item = list_item(&self.module.kind(out)?)?;
-        let call = format!("fennec_parallel_stream{}", self.waiting(range));
+        let call = format!("fennec_parallel_stream{}", self.weight_of(&[runs]));
         let (list, env) = self.list_and_env(list, range)?;
         let symbol = element_symbol(self.module.layouts, item);
         self.module.add_element(&symbol, item);
@@ -989,7 +1005,7 @@ impl Emit<'_, '_, '_> {
         name
     }
 
-    /// `parallel.put(out, at, value)` or `parallel.put_back(list, at, value)`: an item written
+    /// `parallel.put(out, at, value)` or `list.put_back(list, at, value)`: an item written
     /// at a position only this range writes, in place. What was there goes, by its kind:
     /// nothing in a new list, the old item in a `for mut`'s.
     fn parallel_put(
@@ -997,11 +1013,24 @@ impl Emit<'_, '_, '_> {
         back: bool,
         (list, at, new): (&Operand, &Operand, &Operand),
     ) -> Result<(), String> {
+        let taken = matches!(new, Operand::Local(local) if back && self.known.taken_from_its_own(*local));
+        // Changed where it is all along, so it's back already.
+        if taken && matches!(new, Operand::Local(local) if self.stays_in_its_list(*local)) {
+            return Ok(());
+        }
         let (held, kind) = self.operand(list)?;
         let item = self.item_kind(list_item(&kind)?)?;
         let (place, _) = self.operand(at)?;
         let memory = item.memory(self.module.layouts);
         let slot = self.item_address(&held, &memory, &place);
+        // Taken out of here, so nothing's left to let go of, and the list takes over its owner.
+        if taken {
+            let (value, _) = self.value_going_back(new, &item)?;
+            self.proof_goes_back(new, &slot);
+            self.store_field(&item, &value, &slot, ITEM_ACCESS);
+            self.taken_is_back(new);
+            return Ok(());
+        }
         // What was there is let go only once the new item is in, which may be the same item,
         // held by nothing else while it's put back.
         let mut old = None;
@@ -1070,6 +1099,10 @@ def light(xs: list[int]) -> list[int]:
 def main(stdout: Stdout):
     cells = [[1, 2], [3]]
     stdout.print(heavy(cells), looped(cells), light([2]))
+    for found in (health(cell, cells=cells) for cell in parallel(range(len(cells)))):
+        stdout.print(found)
+    for squared in (x * x for x in parallel([2])):
+        stdout.print(squared)
 ";
         let text = texts(source)?;
         // `heavy` calls a function in its body and `looped` has a loop of its own; `light` doesn't.
@@ -1077,6 +1110,10 @@ def main(stdout: Stdout):
         // A function's text can be in more than one unit, as a copy to inline, so it's the share.
         let (heavy, light) = (called("fennec_parallel_map_heavy"), called("fennec_parallel_map"));
         assert!(light > 0 && heavy == 2 * light, "{heavy} heavy, {light} light:\n{text}");
+        // So does one read as it's made.
+        let started = |call: &str| text.matches(&format!("= call i64 @{call}(")).count();
+        let (heavy, light) = (started("fennec_parallel_stream_heavy"), started("fennec_parallel_stream"));
+        assert!(light > 0 && heavy == light, "{heavy} heavy, {light} light streams:\n{text}");
         Ok(())
     }
 

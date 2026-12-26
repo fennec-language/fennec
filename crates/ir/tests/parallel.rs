@@ -118,6 +118,96 @@ def main(stdout: Stdout):
     assert_eq!(sum.returns, fennec_check::Type::Float);
 }
 
+/// Each round's position, of a loop over `enumerate(parallel(xs))`, is the one its range counts to:
+/// no list of pairs is made, and nothing outside the range counts.
+#[test]
+fn a_round_s_position_is_the_one_its_range_is_at() {
+    let source = "\
+def numbered(names: list[str]) -> list[str]:
+    return [f\"{at} {name}\" for at, name in enumerate(parallel(names))]
+
+def spread(ref places: list[int], by: int):
+    for at, ref place in enumerate(parallel(places)):
+        place = at * by
+
+def weighed(xs: list[int]) -> int:
+    return sum(at * x for at, x in enumerate(parallel(xs)))
+
+def main(stdout: Stdout):
+    mut places = [0, 0]
+    spread(ref places, 10)
+    stdout.print(numbered([\"a\"]), places, weighed([1, 2]))
+";
+    let program = lowered(source, OUTLINED).unwrap();
+    let within = |name: &str| builtins(function_named(&program, name).unwrap());
+    assert_eq!(within("numbered"), ["parallel.map"]);
+    assert_eq!(within("spread"), ["list.own", "parallel.for"]);
+    assert_eq!(within("weighed"), ["parallel.sum"]);
+    for range in lifted(&program) {
+        assert_eq!(range.counts.len(), 1, "{range}");
+        let count = Operand::Local(range.counts[0].count);
+        let position = range.locals.iter().position(|local| local.name.as_deref() == Some("at")).unwrap();
+        let given = range.blocks.iter().flat_map(|block| &block.insts).any(|inst| {
+            matches!(&inst.kind, InstKind::Copy { dest, value } if dest.0 == position && *value == count)
+        });
+        assert!(given, "{range}");
+    }
+    // In order, as the oracle and a test's fake network run it, one goes up as each round starts.
+    let in_order = lowered(source, Options::default()).unwrap();
+    assert_eq!(lifted(&in_order).len(), 0);
+}
+
+/// A list in a field, or further in, is read out, its items changed at once, and put back, as for a
+/// call that changes it.
+#[test]
+fn rounds_change_a_list_wherever_it_is_held() {
+    let source = "\
+struct Squad:
+    units: list[int]
+    rows: dict[str, list[int]]
+
+    def grown(ref self, by: int):
+        for ref unit in parallel(self.units):
+            unit += by
+        for at, ref unit in enumerate(parallel(self.rows[\"a\"])):
+            unit += at
+
+def main(stdout: Stdout):
+    mut squad = Squad([1], {\"a\": [2]})
+    squad.grown(1)
+    stdout.print(squad)
+";
+    let program = lowered(source, OUTLINED).unwrap();
+    assert_eq!(lifted(&program).len(), 2, "{:?}", program.functions);
+    let grown = function_named(&program, "Squad.grown").unwrap();
+    let made: Vec<_> = builtins(grown)
+        .into_iter()
+        .filter(|name| name.starts_with("parallel") || *name == "list.own")
+        .collect();
+    assert_eq!(made, ["list.own", "parallel.for", "list.own", "parallel.for"]);
+}
+
+/// Rounds over what isn't a list go through one made first, and several names unpack each item.
+#[test]
+fn rounds_over_pairs_or_a_set_are_lifted_too() {
+    let source = "\
+def pairs(xs: list[(int, str)]) -> list[int]:
+    return [at + len(text) for at, text in parallel(xs)]
+
+def odd(xs: set[int], stdout: Stdout):
+    for x in parallel(xs):
+        stdout.print(x)
+
+def main(stdout: Stdout):
+    odd({1}, stdout)
+    stdout.print(pairs([(1, \"a\")]))
+";
+    let program = lowered(source, OUTLINED).unwrap();
+    assert_eq!(lifted(&program).len(), 2, "{:?}", program.functions);
+    assert_eq!(builtins(function_named(&program, "pairs").unwrap()), ["parallel.map"]);
+    assert_eq!(builtins(function_named(&program, "odd").unwrap()).last().unwrap(), "parallel.for");
+}
+
 #[test]
 fn a_for_mut_body_changes_its_item_and_the_loop_changes_the_list() {
     let source = "\
@@ -137,13 +227,13 @@ def main(stdout: Stdout):
     // Only the loop written over `parallel(xs)` is lifted, though both loop over a list now.
     let [range] = lifted(&program)[..] else { panic!("one range is lifted") };
     // Each changed item goes back where it came from.
-    assert_eq!(builtins(range), ["parallel.put_back"]);
+    assert_eq!(builtins(range), ["list.put_back"]);
     let grow = function_named(&program, "grow").unwrap();
     let calls = parallel_calls(grow);
     assert_eq!(calls.len(), 1);
     assert!(calls[0].1);
     // The list is made the loop's own before the range holds it.
-    assert_eq!(builtins(grow).first().map(String::as_str), Some("parallel.own"), "{grow}");
+    assert_eq!(builtins(grow).first().map(String::as_str), Some("list.own"), "{grow}");
 }
 
 #[test]

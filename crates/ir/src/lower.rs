@@ -25,6 +25,7 @@ mod sorting;
 mod structs;
 pub use structs::SHARED_IN_STD;
 mod tuples;
+mod where_it_is;
 mod words;
 
 pub use words::MAIN_SHOWN;
@@ -980,7 +981,7 @@ impl<'a> Lowering<'a> {
                 if let Some(outlined) = lifted {
                     outlined?;
                 } else {
-                    let rounds = usize::from(parallel::parallel_items(iter).is_some());
+                    let rounds = usize::from(parallel::has_rounds(iter));
                     self.plain_rounds += rounds;
                     let lowered = self.for_stmt((names, *is_mut), iter, body, stmt.span);
                     self.plain_rounds -= rounds;

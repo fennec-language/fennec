@@ -164,11 +164,13 @@ pub(crate) fn reads_since(scopes: &[Scope]) -> Option<u64> {
     scopes.iter().map(Scope::reads_since).max()
 }
 
-/// `parallel(source, limit=n)`, as it's written: the source, and the limit, if it's given.
+/// `parallel(source, limit=n)`, as it's written: the source, and the limit, if it's given. And
+/// whether it's `enumerate(parallel(source))`, whose rounds take their positions too.
 #[derive(Clone, Copy)]
 pub(crate) struct Written {
     source: &'static Expr,
     limit: Option<&'static Expr>,
+    numbered: bool,
 }
 
 /// What a call's rounds made, in order, those that made something, and what stopped it, if
@@ -258,10 +260,18 @@ fn settle(ran: Run<Option<Value>>, made: &mut Vec<Value>, stop: &mut Option<Flow
 }
 
 impl Interp {
-    /// `parallel(source)`, when that's what an expression is, with the `limit=` it may take.
+    /// `parallel(source)`, when that's what an expression is, with the `limit=` it may take, or
+    /// `enumerate` of it.
     pub(crate) fn parallel_call(&self, expr: &'static Expr) -> Run<Option<Written>> {
         let ExprKind::Call { callee, args } = &expr.kind else { return Ok(None) };
         let ExprKind::Name(name) = &callee.kind else { return Ok(None) };
+        if let ("enumerate", [counted], false) = (name.as_str(), args.as_slice(), self.is_bound(name))
+            && matches!(&counted.value.kind, ExprKind::Call { callee, .. }
+                if matches!(&callee.kind, ExprKind::Name(name) if name == "parallel"))
+        {
+            let call = self.parallel_call(&counted.value)?;
+            return Ok(call.map(|call| Written { numbered: true, ..call }));
+        }
         if name != "parallel" || self.is_bound(name) || self.program.function_at(name, callee.span).is_some()
         {
             return Ok(None);
@@ -276,7 +286,7 @@ impl Interp {
             }
         }
         match source {
-            Some(source) => Ok(Some(Written { source, limit })),
+            Some(source) => Ok(Some(Written { source, limit, numbered: false })),
             None => unsupported("`parallel` with no source"),
         }
     }
@@ -289,7 +299,11 @@ impl Interp {
             other => self.collect(ArgVal::Value(None, other), call.source.span)?,
         };
         self.parallel_limit(call)?;
-        Ok(items)
+        if !call.numbered {
+            return Ok(items);
+        }
+        let pair = |(at, item)| Value::Tuple(Held::new(vec![Value::Int(as_int(at)), item]));
+        Ok(items.into_iter().enumerate().map(pair).collect())
     }
 
     /// A call's `limit=`, which says only how many rounds run at once, so it changes nothing here
@@ -614,11 +628,16 @@ impl Interp {
     /// that may not run is refused if it changes its item.
     pub(crate) fn for_ref_parallel(
         &mut self,
-        name: &str,
+        names: &'static [String],
         call: Written,
         body: &'static [Stmt],
         span: Span,
     ) -> Run<()> {
+        let (number, name) = match (names, call.numbered) {
+            ([name], false) => (None, name),
+            ([number, name], true) => (Some(number), name),
+            _ => return unsupported("`for ref` over `parallel` with these names"),
+        };
         let Some(place) = self.place_of(call.source)? else {
             return unsupported("`for ref` over `parallel` of something that isn't a place");
         };
@@ -649,7 +668,8 @@ impl Interp {
             } else {
                 place.then(Step::At(position))
             };
-            interp.ref_round(&item, name, body, maybe, span).map(|()| None)
+            let number = number.map(|number| (number.as_str(), at));
+            interp.ref_round((&item, number), name, body, maybe, span).map(|()| None)
         })?;
         match ran.stop {
             None | Some(Flow::Break) => Ok(()),
@@ -660,7 +680,7 @@ impl Interp {
     /// One round of `for ref` over `parallel`, with its item where it is.
     fn ref_round(
         &mut self,
-        item: &Place,
+        (item, number): (&Place, Option<(&str, usize)>),
         name: &str,
         body: &'static [Stmt],
         maybe: bool,
@@ -668,6 +688,9 @@ impl Interp {
     ) -> Run<()> {
         let before = if maybe { Some(self.read_place(item, span)?) } else { None };
         let mark = self.mark();
+        if let Some((number, at)) = number {
+            self.bind(number, Value::Int(as_int(at)))?;
+        }
         let ran = self.bind_ref(name, item.clone()).and_then(|()| self.stmts(body));
         self.restore(mark);
         if let Err(flow @ (Flow::Unsupported(_) | Flow::Abandoned)) = ran {
@@ -752,7 +775,7 @@ impl Interp {
     /// `sum(elem for names in parallel(source) if cond)`, with the start it may take.
     ///
     /// Where compiled code lifts it into ranges, as the IR's `parallel_value` does: an int or
-    /// float `sum` over a list, of one name, with no `if` and no `?`, its parts add in the
+    /// float `sum` with no `if` and no `?`, its parts add in the
     /// runtime's fixed tree (`tree_sum`), and the start is added to what that comes to. Any other
     /// runs in order, as a plain `sum` adds, up to the round that stopped the call, whose failure
     /// is passed up unless an add before it overflowed first.
@@ -773,12 +796,7 @@ impl Interp {
             Some(Type::Float) => Some(true),
             _ => None,
         };
-        let lifted = float.is_some()
-            && cond.is_none()
-            && names.len() == 1
-            && call.limit.is_none()
-            && matches!(self.program.type_at(call.source.span), Some(Type::List(_)))
-            && !tries(elem);
+        let lifted = float.is_some() && cond.is_none() && call.limit.is_none() && !tries(elem);
         let (Ran { mut made, stop, before }, count) =
             self.parallel_made((elem, None), names, call, cond.as_deref())?;
         made.truncate(before);

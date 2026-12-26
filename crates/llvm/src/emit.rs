@@ -4151,7 +4151,7 @@ impl Emit<'_, '_, '_> {
             "random.random_int" | "random.random_float" | "random_choice" | "random.random_choice" => {
                 self.random_builtin(dest, name, args, span)
             }
-            parallel if parallel.starts_with("parallel.") => {
+            loops if loops.starts_with("parallel.") || matches!(loops, "list.own" | "list.put_back") => {
                 self.parallel_builtin(dest, (name, changes), args, span)
             }
             channel if channel.starts_with("intrinsics.channel_") => self.channel_builtin(dest, name, args),

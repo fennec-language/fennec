@@ -227,6 +227,12 @@ fn copied_as(
     if root == address && how == Copying::ForReaders {
         copy_read_in(state, address, under_way)?;
     }
+    copy_what_is_left(state, how, under_way)?;
+    Ok(root)
+}
+
+/// Copies what each copy still to be walked holds, all the way down.
+fn copy_what_is_left(state: &mut State, how: Copying, under_way: &mut UnderWay) -> Result<(), Diagnostic> {
     while let Some(new) = under_way.next_to_walk() {
         for place in places_in(state, new)? {
             let block = state.heap.block(new).ok_or_else(|| lost(new))?;
@@ -240,7 +246,7 @@ fn copied_as(
             }
         }
     }
-    Ok(root)
+    Ok(())
 }
 
 /// For a value already in the current table, like a list made under a read lock: what it holds that
@@ -252,6 +258,31 @@ fn copy_read_in(state: &mut State, address: u64, under_way: &mut UnderWay) -> Re
     if state.heap.reading.is_empty() {
         return Ok(());
     }
+    let read = |state: &State, at: usize| state.heap.reading.iter().any(|table| table.get(at).is_some());
+    copy_in(state, address, (Copying::ForReaders, &read), under_way)
+}
+
+/// For a value this thread made while blocks were lent to it, to outlive their loan: what it holds
+/// of theirs gets its own copy here, all the way down.
+pub(super) fn copy_lent_in(state: &mut State, address: u64) -> Result<(), Diagnostic> {
+    let lent =
+        |state: &State, at: usize| state.heap.lent.as_ref().is_some_and(|table| table.get(at).is_some());
+    let mut under_way = UnderWay::default();
+    copy_in(state, address, (Copying::ForTask, &lent), &mut under_way)?;
+    copy_what_is_left(state, Copying::ForTask, &mut under_way)
+}
+
+/// Whether the block at a place is one to copy out of another table.
+type Elsewhere<'a> = &'a dyn Fn(&State, usize) -> bool;
+
+/// Gives the value at `address`, in the current table, copies of the blocks it holds that are
+/// `elsewhere`. What those hold in turn is left to walk.
+fn copy_in(
+    state: &mut State,
+    address: u64,
+    (how, elsewhere): (Copying, Elsewhere<'_>),
+    under_way: &mut UnderWay,
+) -> Result<(), Diagnostic> {
     let mut seen = std::collections::HashSet::from([address]);
     let mut kept = vec![address];
     while let Some(here) = kept.pop() {
@@ -268,10 +299,10 @@ fn copy_read_in(state: &mut State, address: u64, under_way: &mut UnderWay) -> Re
                 }
                 continue;
             }
-            if !state.heap.reading.iter().any(|table| table.get(at).is_some()) {
+            if !elsewhere(state, at) {
                 continue;
             }
-            let copy = copy_of(state, held, under_way, Copying::ForReaders)?;
+            let copy = copy_of(state, held, under_way, how)?;
             if let Some(word) = state.heap.block_mut(here).and_then(|block| block.get_mut(place)) {
                 *word = copy;
             }

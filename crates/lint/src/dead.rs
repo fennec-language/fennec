@@ -472,11 +472,12 @@ pub(crate) fn of(module: &Module, sources: &Sources, extending: &[&str], items_b
     found
 }
 
-/// What `for ref` changes when it loops over `parallel(xs)` or `enumerate(xs)`: `xs`.
+/// What `for ref` changes when it loops over `parallel(xs)`, `enumerate(xs)` or the two together,
+/// `enumerate(parallel(xs))`: `xs`.
 pub(crate) fn parallel_items(iter: &Expr) -> &Expr {
     match &iter.kind {
         ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(name) if name == "parallel" || name == "enumerate") => {
-            args.first().map_or(iter, |first| &first.value)
+            args.first().map_or(iter, |first| parallel_items(&first.value))
         }
         _ => iter,
     }

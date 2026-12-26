@@ -1155,6 +1155,7 @@ fn printing_inside_a_parallel_loop_is_a_hint_about_order() {
         "    for x in parallel([1, 2]):\n        stdout.print(x)\n    return\n",
         "    for x in parallel([1, 2]):\n        if x > 1:\n            stderr.write(f\"{x}\")\n    return\n",
         "    for x in parallel([1, 2]):\n        for y in parallel([3, 4]):\n            stdout.print(x, y)\n    return\n",
+        "    for at, x in enumerate(parallel([1, 2])):\n        stdout.print(at, x)\n    return\n",
     ] {
         let source = format!("{head}{body}");
         let found = found(&source).unwrap();
@@ -1327,6 +1328,22 @@ fn a_ref_case_changes_what_the_match_is_over() {
     ] {
         let source = format!(
             "{kinds}def main(stdout: Stdout):\n    mut {made}\n    match {over}:\n        case .Button(ref clicks):\n            clicks += 1\n            stdout.print(clicks)\n        case .Label:\n            pass\n"
+        );
+        assert!(!rules(&source).contains(&"needless-mut"), "{over}");
+    }
+}
+
+/// `for ref` changes the items of what it goes over, whatever that's in.
+#[test]
+fn a_loop_that_changes_a_names_items_needs_its_mut() {
+    for (item, over) in [
+        ("ref item", "items"),
+        ("at, ref item", "enumerate(items)"),
+        ("ref item", "parallel(items)"),
+        ("at, ref item", "enumerate(parallel(items))"),
+    ] {
+        let source = format!(
+            "def f(sizes: list[int]) -> list[int]:\n    mut items = [size for size in sizes]\n    for {item} in {over}:\n        item += 1\n    return items\n"
         );
         assert!(!rules(&source).contains(&"needless-mut"), "{over}");
     }

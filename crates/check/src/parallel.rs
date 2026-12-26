@@ -3,6 +3,7 @@
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Span, Stmt, StmtKind};
 
+use crate::Type;
 use crate::function::FnCx;
 
 /// What a scope's rounds, which run at once on other tasks, are written as.
@@ -12,13 +13,26 @@ pub(crate) enum Rounds {
     Comprehension,
 }
 
-/// What a loop goes over when it's `parallel(xs)`: `xs`. A `with` source's `parallel`, written
-/// into its caller as its own (`sight::outer`), is one too.
+/// What a loop goes over when it's `parallel(xs)`, or `enumerate(parallel(xs))`, which gives each
+/// round its item's position too: `xs`.
 pub(crate) fn parallel_items(iter: &Expr) -> Option<&Expr> {
-    let ExprKind::Call { callee, args } = &iter.kind else { return None };
+    first_given(parallel_call(iter)?, "parallel")
+}
+
+/// The call to `parallel` that a loop's rounds come from: the whole of what it goes over, or what
+/// an `enumerate` there counts.
+pub(crate) fn parallel_call(iter: &Expr) -> Option<&Expr> {
+    let call = first_given(iter, "enumerate").unwrap_or(iter);
+    first_given(call, "parallel").map(|_| call)
+}
+
+/// The first thing given to a call of the builtin `called`. A `with` source's, written into its
+/// caller as its own (`sight::outer`), is one too.
+fn first_given<'e>(call: &'e Expr, called: &str) -> Option<&'e Expr> {
+    let ExprKind::Call { callee, args } = &call.kind else { return None };
     let ExprKind::Name(name) = &callee.kind else { return None };
     let first = args.first().filter(|arg| arg.name.is_none() && !arg.is_mut)?;
-    (fennec_syntax::sight::outer(name).unwrap_or(name) == "parallel").then_some(&first.value)
+    (fennec_syntax::sight::outer(name).unwrap_or(name) == called).then_some(&first.value)
 }
 
 /// Whether a call names what it calls as a `with` source's own, written into its caller where
@@ -37,7 +51,7 @@ impl FnCx<'_> {
         for (word, span) in leaving {
             self.error(crate::messages::leaves_a_round(word, span));
         }
-        if let ([item], true, Some(looped)) = (names, is_mut, crate::loops::place(items))
+        if let ([.., item], true, Some(looped)) = (names, is_mut, crate::loops::place(items))
             && crate::ref_lowering::body_reads(body, &self.place_itself(&looped), item, &|read| {
                 self.place_itself(read)
             })
@@ -45,6 +59,25 @@ impl FnCx<'_> {
             let text = crate::loops::place_text(items);
             self.error(crate::messages::round_reads_its_items(&text, items.span));
         }
+    }
+
+    /// Whether a loop over `iter` gives each `parallel` round its item's position too:
+    /// `enumerate(parallel(items))`.
+    pub(crate) fn numbers_rounds(&self, iter: &Expr) -> bool {
+        self.parallel_over(iter).is_some() && parallel_call(iter).is_some_and(|call| call.span != iter.span)
+    }
+
+    /// What each round of a `for ref` over `iter` takes, whose items are `item`s: one of them, or
+    /// with its position where `enumerate` counts them.
+    pub(crate) fn rounds_items(&mut self, iter: &Expr, item: Type) -> Type {
+        let Some(call) = parallel_call(iter) else { return item };
+        self.record(call.span, &Type::list(item.clone()));
+        if call.span == iter.span {
+            return item;
+        }
+        let pair = Type::Tuple(vec![Type::Int, item]);
+        self.record(iter.span, &Type::list(pair.clone()));
+        pair
     }
 
     /// Whether changing `name` here changes something from outside the `parallel` loop or

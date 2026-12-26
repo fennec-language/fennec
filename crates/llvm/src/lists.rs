@@ -2277,6 +2277,7 @@ impl Emit<'_, '_, '_> {
         let index_operand = index;
         let (index, _) = self.operand(index)?;
         let list = match &taken {
+            Some(_) if self.known.taken_from_its_own(dest) => list,
             Some((home, path)) if over_loop && path.is_empty() && !self.sets_ask_the_log(*home) => {
                 self.unshared(*home)
             }

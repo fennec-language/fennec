@@ -87,6 +87,8 @@ pub(crate) struct Analysis {
     path_waiting: HashSet<usize>,
     /// `for mut` items taken out for the whole of the loop's body.
     loop_taken: HashSet<usize>,
+    /// Those of them taken out of a list their loop made its place's own (`PUT_BACK`).
+    own_taken: HashSet<usize>,
     /// Locals holding a place a call changes, which is taken out for it: each place in order
     /// in the function's table.
     places_taken: HashMap<usize, usize>,
@@ -213,6 +215,7 @@ impl Analysis {
             path_waits,
             path_waiting,
             loop_taken,
+            own_taken,
             places_taken,
             place_parts,
             place_paths,
@@ -268,6 +271,7 @@ impl Analysis {
         hash_map(path_waits, state);
         hash_set(path_waiting, state);
         hash_set(loop_taken, state);
+        hash_set(own_taken, state);
         hash_map(places_taken, state);
         hash_map(place_parts, state);
         hash_map(place_paths, state);
@@ -3479,6 +3483,9 @@ fn find_loop_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
                 && known.take_item(*dest, (root, path), grown)
             {
                 known.loop_taken.insert(dest.0);
+                if put_back_in_its_own(function, *dest) {
+                    known.own_taken.insert(dest.0);
+                }
             }
         }
     }
@@ -3807,18 +3814,42 @@ fn find_slot_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
 
 /// Where a local read from a list at `index` is written back to, when that's one place.
 fn written_back_to(function: &Function, item: LocalId, index: &Operand) -> Option<(LocalId, Vec<String>)> {
-    let mut home: Option<(LocalId, &Vec<String>)> = None;
+    let mut home: Option<(LocalId, &[String])> = None;
     for inst in function.blocks.iter().flat_map(|block| &block.insts) {
-        if let InstKind::SetIndex { object, path, index: at, value: Operand::Local(put) } = &inst.kind
-            && *put == item
-        {
-            if at != index || home.is_some_and(|(root, known)| root != *object || known != path) {
-                return None;
-            }
-            home = Some((*object, path));
+        let Some((object, path, at)) = put_back_at(&inst.kind, item) else { continue };
+        if at != index || home.is_some_and(|(root, known)| root != object || known != path) {
+            return None;
         }
+        home = Some((object, path));
     }
-    home.map(|(root, path)| (root, path.clone()))
+    home.map(|(root, path)| (root, path.to_vec()))
+}
+
+/// Where an instruction puts `item` back, if it does: into a list or an array at a field path from
+/// a local, or into a list its loop made its place's own.
+fn put_back_at(inst: &InstKind, item: LocalId) -> Option<(LocalId, &[String], &Operand)> {
+    match inst {
+        InstKind::SetIndex { object, path, index, value } if *value == Operand::Local(item) => {
+            Some((*object, path, index))
+        }
+        InstKind::Builtin { name, args, .. } if name == PUT_BACK => match args.as_slice() {
+            [Operand::Local(list), at, value] if *value == Operand::Local(item) => Some((*list, &[], at)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What puts an item back in a list its loop made its place's own: a `for ref` over one further in
+/// than a field, or a `parallel` range.
+const PUT_BACK: &str = "list.put_back";
+
+/// Whether an item goes back in a list its loop made its place's own, whoever else reads it.
+fn put_back_in_its_own(function: &Function, item: LocalId) -> bool {
+    function.blocks.iter().flat_map(|block| &block.insts).any(|inst| {
+        matches!(&inst.kind, InstKind::Builtin { name, .. } if name == PUT_BACK)
+            && put_back_at(&inst.kind, item).is_some()
+    })
 }
 
 /// Whether a list being read is the one at this place: a loop's copy that's the list itself,
@@ -3851,7 +3882,7 @@ fn stays_apart(
     (root, path): (LocalId, &[String]),
 ) -> bool {
     let whole = known.alias(list).unwrap_or(list);
-    let is_back = |inst: &InstKind| matches!(inst, InstKind::SetIndex { value: Operand::Local(put), .. } if *put == item);
+    let is_back = |inst: &InstKind| put_back_at(inst, item).is_some();
     // Another field of what holds the list is apart from it.
     let other_field = |inst: &InstKind| match (inst, path.first()) {
         (InstKind::GetField { object: Operand::Local(held), field, .. }, Some(first)) => {
@@ -4798,6 +4829,7 @@ impl Analysis {
             path_waits: HashMap::new(),
             path_waiting: HashSet::new(),
             loop_taken: HashSet::new(),
+            own_taken: HashSet::new(),
             places_taken: HashMap::new(),
             place_parts: HashMap::new(),
             place_paths: HashMap::new(),
@@ -5046,6 +5078,12 @@ impl Analysis {
     /// the step from the one to the other.
     pub(crate) fn step_into(&self, local: LocalId) -> Option<&(LocalId, String)> {
         self.step_into.get(&local.0)
+    }
+
+    /// Whether a local is an item taken out of a list its loop made its place's own. The place holds
+    /// the list too, and so do the other ranges of a `parallel` loop, but none reads this item.
+    pub(crate) fn taken_from_its_own(&self, local: LocalId) -> bool {
+        self.own_taken.contains(&local.0)
     }
 
     /// Where the list is that a local took an item out of.
@@ -7142,6 +7180,7 @@ fennec_syntax::codec_fields!(Analysis {
     path_waits,
     path_waiting,
     loop_taken,
+    own_taken,
     places_taken,
     place_parts,
     place_paths,

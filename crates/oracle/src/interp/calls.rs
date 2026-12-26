@@ -221,6 +221,18 @@ impl Interp {
                 ));
             }
         };
+        if self.giving > 0 {
+            let lent = given.iter().filter_map(|arg| match arg {
+                ArgVal::Ref(_, place) => Some(place),
+                _ => None,
+            });
+            let own = match &target {
+                Target::Def { receiver: Some(Receiver::Place(place)), .. }
+                | Target::Method { receiver: Receiver::Place(place), .. } => changes.then_some(place),
+                _ => None,
+            };
+            self.could_change.extend(own.into_iter().chain(lent).map(|at| (at.frame, at.name.clone())));
+        }
         let called = self.invoke(target, given, expr);
         if !changes {
             self.settle_write_backs(mark, false, expr.span)?;

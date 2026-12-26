@@ -27,6 +27,13 @@ pub(crate) struct WriteBack {
     part: Place,
 }
 
+impl WriteBack {
+    /// The frame and name of the value whose part it is.
+    pub(crate) fn root(&self) -> (usize, String) {
+        (self.owner.frame, self.owner.name.clone())
+    }
+}
+
 /// Whether a method takes `self` as a `ref`.
 pub(crate) fn takes_ref_self(def: &FnDef) -> bool {
     def.params.first().is_some_and(|param| param.is_self && param.is_mut)

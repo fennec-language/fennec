@@ -586,13 +586,15 @@ fn run_for_real_from(work: &std::path::Path, from: usize, tests: usize) -> (Stri
     let Ok(mut child) = command.spawn() else { return (String::new(), None) };
     let (sender, lines) = std::sync::mpsc::channel();
     if let Some(stderr) = child.stderr.take() {
-        std::thread::spawn(move || {
+        // With no thread to read it on, nothing's heard of these tests, as if they had crashed.
+        let reading = std::thread::Builder::new().spawn(move || {
             for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
                 if sender.send(line).is_err() {
                     break;
                 }
             }
         });
+        drop(reading);
     }
     let limit = real_test_limit();
     let mut said = String::new();
@@ -679,7 +681,7 @@ fn run_workers(work: &std::path::Path, tests: usize) -> Vec<String> {
         let running: Vec<_> = shares
             .iter()
             .map(|share| {
-                scope.spawn(move || {
+                fennec_build::alongside(scope, move || {
                     let mut command = test_command(work);
                     command.args(share);
                     stoppable_output(command)
@@ -716,21 +718,27 @@ fn stoppable_output(mut command: Command) -> std::io::Result<std::process::Outpu
         let _ = child.wait();
         return Err(std::io::Error::other("a test executable's output couldn't be read"));
     };
+    let reading = std::thread::Builder::new().spawn(move || {
+        let mut said = Vec::new();
+        let _ = stderr.read_to_end(&mut said);
+        said
+    });
+    let reading = match reading {
+        Ok(reading) => reading,
+        Err(why) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(why);
+        }
+    };
     let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((number, child));
     if fennec_build::cancelled() {
         stop_workers();
     }
-    let (out, err) = std::thread::scope(|scope| {
-        let err = scope.spawn(move || {
-            let mut said = Vec::new();
-            let _ = stderr.read_to_end(&mut said);
-            said
-        });
-        let mut wrote = Vec::new();
-        let _ = stdout.read_to_end(&mut wrote);
-        (wrote, err.join().unwrap_or_default())
-    });
+    let mut out = Vec::new();
+    let _ = stdout.read_to_end(&mut out);
+    let err = reading.join().unwrap_or_default();
     let child = {
         let mut running = RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let at = running.iter().position(|(listed, _)| *listed == number);

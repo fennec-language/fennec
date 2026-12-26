@@ -52,7 +52,8 @@ pub fn keep_what_functions_reach(module: &mut Module, is_start: &dyn Fn(&str) ->
     module.items = reached.into_iter().map(|(_, item)| item).collect();
     // What isn't reached is most of a big program, and letting it go takes as long as finding
     // what is: it's let go of beside the run rather than before it.
-    std::thread::spawn(move || drop(unreached));
+    // With no thread to do it on, it's let go of here.
+    drop(std::thread::Builder::new().spawn(move || drop(unreached)));
 }
 
 /// Which of `module`'s items `main` reaches, by where they are in it.

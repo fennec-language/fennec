@@ -847,12 +847,15 @@ fn from_a_recording(text: &str) -> String {
 }
 
 fn big_stack(command: impl FnOnce() -> ExitCode + Send + 'static) -> ExitCode {
-    let worker = std::thread::Builder::new().stack_size(STACK_BYTES).spawn(command);
-    if let Ok(Ok(code)) = worker.map(std::thread::JoinHandle::join) {
-        code
-    } else {
-        eprintln!("error: fennec stopped unexpectedly");
-        ExitCode::FAILURE
+    match std::thread::Builder::new().stack_size(STACK_BYTES).spawn(command) {
+        Ok(worker) => worker.join().unwrap_or_else(|_| {
+            eprintln!("error: fennec stopped unexpectedly");
+            ExitCode::FAILURE
+        }),
+        Err(why) => {
+            eprintln!("error: the system wouldn't start the thread fennec works on: {why}");
+            ExitCode::FAILURE
+        }
     }
 }
 

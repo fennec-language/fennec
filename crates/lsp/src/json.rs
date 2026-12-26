@@ -276,18 +276,23 @@ impl Reader<'_> {
         }
     }
 
-    /// The character a `\u` escape stands for, with the second half of a surrogate pair.
+    /// The character a `\u` escape stands for, with the second half of a surrogate pair. Half a pair
+    /// by itself is `U+FFFD`, which counts as one in a position too: an editor written in JavaScript
+    /// can hold one while an emoji is edited, and the text it's in was passed over whole.
     fn unicode(&mut self) -> Option<char> {
         let first = self.hex4()?;
         if !(0xD800..0xDC00).contains(&first) {
-            return char::from_u32(first);
+            return Some(char::from_u32(first).unwrap_or(char::REPLACEMENT_CHARACTER));
         }
-        self.word("\\u", Json::Null)?;
-        let second = self.hex4()?;
-        if !(0xDC00..0xE000).contains(&second) {
-            return None;
+        let after = self.at;
+        if self.word("\\u", Json::Null).is_some() {
+            let second = self.hex4()?;
+            if (0xDC00..0xE000).contains(&second) {
+                return char::from_u32(0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00));
+            }
         }
-        char::from_u32(0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00))
+        self.at = after;
+        Some(char::REPLACEMENT_CHARACTER)
     }
 
     fn hex4(&mut self) -> Option<u32> {

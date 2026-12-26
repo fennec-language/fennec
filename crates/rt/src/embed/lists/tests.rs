@@ -200,12 +200,13 @@ fn a_buffer_reserves_room_and_truncates_letting_go_of_what_it_drops() {
     // It has that room already, so asking again for as much, or for less, changes nothing.
     assert_eq!(super::reserve(reserved, 20), reserved);
     assert_eq!(super::reserve(reserved, 2), reserved);
-    // One more than it has room for beyond what it holds makes more.
+    // One more than it has room for beyond what it holds makes twice the room: made one bigger each
+    // time, a list told of each item before it's added would be moved whole for each.
     let more = super::reserve(reserved, 21);
-    assert_eq!(room(more), Some(24));
+    assert_eq!(room(more), Some(46));
     let cut = super::truncate(more, 1);
     assert_eq!(read(cut), Value::list(vec![unit("archer", 1)]));
-    assert_eq!(room(cut), Some(24));
+    assert_eq!(room(cut), Some(46));
     heap::free(cut);
     assert_eq!(live(), before);
     finish();
@@ -227,6 +228,28 @@ fn extending_a_list_holds_what_the_other_one_holds_too() {
     assert_eq!(live(), before);
     let (_, failure, _) = finish();
     assert!(failure.is_some_and(|failure| failure.message == "can't insert at 9 in a list of length 3"));
+}
+
+#[test]
+fn joining_two_lists_makes_room_for_both_and_no_more() {
+    begin();
+    let before = live();
+    let first = list(&["archer"]);
+    let second = numbered(&["medic", "soldier", "scout", "healer", "guard"], 2);
+    let both = super::joined_to(first, second);
+    let twice = super::joined_to(second, second);
+    heap::free(first);
+    heap::free(second);
+    let units = ["medic", "soldier", "scout", "healer", "guard"];
+    let numbers = || units.iter().zip(2..).map(|(name, at)| unit(name, at));
+    assert_eq!(read(both), Value::list([unit("archer", 1)].into_iter().chain(numbers()).collect()));
+    assert_eq!(read(twice), Value::list(numbers().chain(numbers()).collect()));
+    let room = |list: i64| with(|state| state.heap.block(u64::try_from(list).ok()?)?.get(3).copied());
+    assert_eq!((room(both), room(twice)), (Some(6), Some(10)));
+    heap::free(both);
+    heap::free(twice);
+    assert_eq!(live(), before);
+    finish();
 }
 
 /// `insert` counts a negative place from the end, as `[]` does: `-1` goes before the last item,
@@ -313,6 +336,8 @@ fn a_list_of_items_with_no_fields_is_counted_by_its_block() {
     assert_eq!((count(middle), count(last_two), count(none)), (Some(3), Some(2), Some(0)));
     let grown = super::extend(middle, five);
     assert_eq!(count(grown), Some(8));
+    let joined = super::joined_to(grown, five);
+    assert_eq!(count(joined), Some(13));
     let cut = super::truncate(grown, 6);
     assert_eq!(count(cut), Some(6));
     let sorted = super::sorted_with(cut, alike);
@@ -328,7 +353,7 @@ fn a_list_of_items_with_no_fields_is_counted_by_its_block() {
         Some(())
     });
     assert_eq!(count(cut), Some(3));
-    for list in [made, five, last_two, none, cut, sorted] {
+    for list in [made, five, last_two, none, joined, cut, sorted] {
         heap::free(list);
     }
     assert_eq!(live(), before);

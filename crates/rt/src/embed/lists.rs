@@ -665,7 +665,9 @@ fn grow_in(state: &mut State, list: i64, more: usize) -> Option<i64> {
     grow_to(state, list, more, 0)
 }
 
-/// `grow_in`, with room for at least `least` items afterwards.
+/// `grow_in`, with room for at least `least` items afterwards. Where that's more than it has, it
+/// has at least twice the room it had, as Rust's `Vec::reserve` gives: made exactly as big as asked
+/// for each time, a list told of a few more before each few it takes would be moved whole each time.
 fn grow_to(state: &mut State, list: i64, more: usize, least: usize) -> Option<i64> {
     let address = u64::try_from(list).ok()?;
     let Some(block) = state.heap.block(address) else {
@@ -684,6 +686,7 @@ fn grow_to(state: &mut State, list: i64, more: usize, least: usize) -> Option<i6
     let count = usize::try_from(*block.get(2)?).ok()?;
     let room = usize::try_from(*block.get(3)?).ok()?;
     let shared = !state.heap.is_alone(address, block);
+    let least = if least > room && !shared { least.max(room.saturating_mul(2)) } else { least };
     let wanted = if count + more > room { grown_room(count, more) } else { room }.max(least);
     let address = if shared {
         let element = element_of(state, block)?;
@@ -1519,6 +1522,33 @@ pub extern "C" fn slice(list: i64, from: i64, to: i64) -> i64 {
         let Some(block) = copy_of(state, address, (element.as_ref(), number), kept, 0) else { return 0 };
         state.heap.insert(block)
     })
+}
+
+/// `a + b`: a new list owned once of a list's items and then another's of the same kind, made with
+/// room for both. A copy of the first, extended, was moved into a bigger block straight away.
+pub extern "C" fn joined_to(list: i64, other: i64) -> i64 {
+    super::made_with("fennec_list_joined_to", |state| {
+        let both = u64::try_from(list).ok().zip(u64::try_from(other).ok());
+        both.and_then(|both| join(state, both)).map_or(0, |block| state.heap.insert(block))
+    })
+}
+
+/// The block of `joined_to`, not in the heap yet.
+fn join(state: &mut State, (list, other): (u64, u64)) -> Option<Box<[u64]>> {
+    let block = state.heap.block(list)?;
+    let element = element_of(state, block)?;
+    let number = shape_word(block)?.checked_sub(state.tables.str_shape + 1 + super::dicts::SHAPES)?;
+    let count = count_of(block);
+    let all = count + count_of(state.heap.block(other)?);
+    let number = usize::try_from(number).ok()?;
+    let mut made = copy_of(state, list, (element.as_ref(), number), 0..count, all)?;
+    let stride = element.words();
+    let added = items(state.heap.block(other)?, stride);
+    let into = made.get_mut(LIST_HEADER_WORDS + count * stride..)?.get_mut(..added.len())?;
+    into.copy_from_slice(added);
+    retain_items(state, &element, into);
+    *made.get_mut(2)? = u64::try_from(all).ok()?;
+    Some(made)
 }
 
 /// The number a kind of item goes by, given it now if it has none. The last few asked for are kept

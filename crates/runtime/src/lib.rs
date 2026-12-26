@@ -125,6 +125,7 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_list_unshare",
     "fennec_list_pop_unshare",
     "fennec_list_extend",
+    "fennec_list_joined_to",
     "fennec_list_truncate",
     "fennec_list_slice",
     "fennec_list_sorted",
@@ -440,6 +441,7 @@ export! {
     fennec_list_clear(a0: i64) => lists::clear(a0);
     fennec_list_insert(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => lists::insert(a0, a1, a2, a3);
     fennec_list_extend(a0: i64, a1: i64) -> i64 => lists::extend(a0, a1);
+    fennec_list_joined_to(a0: i64, a1: i64) -> i64 => lists::joined_to(a0, a1);
     fennec_list_contains(a0: i64, a1: i64) -> i8 => lists::contains(a0, a1);
     fennec_pop_empty(a0: i64, a1: i64) => lists::pop_empty(a0, a1);
     fennec_parse_int(a0: i64, a1: &mut i64) -> i64 => numbers::parse_int(a0, a1);

@@ -600,10 +600,7 @@ impl FnCx<'_> {
         }
         let existing = self.lookup(name);
         match (existing, op) {
-            (Some(_), _) if declare_mut => self.error(
-                Diagnostic::new(format!("`{name}` already exists"), span)
-                    .with_help(format!("to change it, write `{name} = ...` without `mut`")),
-            ),
+            (Some((_, changes)), _) if declare_mut => self.declared_again(name, changes, span),
             (None, Some(_)) => self.error(Diagnostic::new(format!("`{name}` doesn't exist yet"), span)),
             (None, None) => self.declare_assigned(name, ty.clone(), declare_mut, span),
             (Some((_, false)), _) => self.error(self.cannot_change(name, span)),
@@ -616,6 +613,23 @@ impl FnCx<'_> {
         let held = self.lookup(name).map_or(ty, |(held, _)| held);
         self.record(span, &held);
         self.forget_under(name, span);
+    }
+
+    /// Refuses a second `mut {name}`, where the first one `changes` or doesn't: as `mut unit = unit`,
+    /// which is how to change your own copy of a parameter where a name can be declared again. The
+    /// lines after it that change it as they mean to say nothing more.
+    fn declared_again(&mut self, name: &str, changes: bool, span: Span) {
+        let help = if changes {
+            format!("to change it, write `{name} = ...` without `mut`")
+        } else if self.origin(name) == Some(Origin::Local) {
+            format!("write `mut` where `{name}` is first given a value, and `{name} = ...` here")
+        } else {
+            format!("give your own copy another name, as `mut changed = {name}`, and use that from here on")
+        };
+        self.error(Diagnostic::new(format!("`{name}` already exists"), span).with_help(help));
+        if let Some(binding) = self.binding_mut(name) {
+            binding.is_mut = true;
+        }
     }
 
     /// Gives an existing name a new value, which has to fit the type it was declared with.

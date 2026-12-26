@@ -1241,7 +1241,6 @@ impl Emit<'_, '_, '_> {
         }
     }
 
-    /// `a + b` on lists: a copy of the first, with the second's items after them.
     /// `items += more`, taking over the owner the local held: the runtime adds `more`'s items where
     /// the list is when nothing else holds it, with room to grow, as `extend` does, so a run of them
     /// is linear. Joined, the list was copied first every time.
@@ -1252,13 +1251,11 @@ impl Emit<'_, '_, '_> {
         grown
     }
 
+    /// `a + b` on lists: a new list with the first's items and then the second's.
     pub(crate) fn joined_lists(&mut self, a: &str, b: &str) -> String {
-        self.declare("declare ptr @fennec_list_slice(ptr, i64, i64) nounwind");
-        self.declare("declare ptr @fennec_list_extend(ptr, ptr) nounwind");
-        let (copy, joined) = (self.temp(), self.temp());
-        let lowest = i64::MIN;
-        self.line(&format!("{copy} = call ptr @fennec_list_slice(ptr {a}, i64 {lowest}, i64 {lowest})"));
-        self.line(&format!("{joined} = call ptr @fennec_list_extend(ptr {copy}, ptr {b})"));
+        self.declare("declare ptr @fennec_list_joined_to(ptr, ptr) nounwind");
+        let joined = self.temp();
+        self.line(&format!("{joined} = call ptr @fennec_list_joined_to(ptr {a}, ptr {b})"));
         joined
     }
 

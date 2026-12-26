@@ -1220,7 +1220,7 @@ impl<'p> Module<'_, 'p> {
             taken_items: HashMap::new(),
             place_homes: HashMap::new(),
             places_out: HashMap::new(),
-            out_of_dicts: BTreeSet::new(),
+            taken_from: HashMap::new(),
             at: (usize::MAX, usize::MAX),
             through: &[],
             check_kind: None,
@@ -1414,9 +1414,9 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     pub(crate) place_homes: HashMap<usize, (String, Kind, &'static str)>,
     /// For each place taken out to change, the stack slot saying where it goes back while it's out.
     pub(crate) places_out: HashMap<usize, String>,
-    /// Those of them that are values out of a dict or a list, which go back after the others: a
-    /// field out of such a value goes back into it first.
-    pub(crate) out_of_dicts: BTreeSet<usize>,
+    /// The local each was taken out of, or out of something in: where that's out of its own place
+    /// too, what's out of it goes back first.
+    pub(crate) taken_from: HashMap<usize, LocalId>,
     /// The instruction being written: its block, and its place in it.
     pub(crate) at: (usize, usize),
     /// The `with` calls of the program's own sources the step being written is in a copy of

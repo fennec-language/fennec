@@ -607,6 +607,14 @@ impl Emit<'_, '_, '_> {
             self.save_words_or_block(&base, &at, &held)?;
         }
         let access = if matches!(kind, Kind::Boxed(_)) { FIELD_ACCESS } else { "" };
+        // A call given the field changes it out of its place, and a crash there would leave what it
+        // was in it, let go of already.
+        if let Operand::Local(from) = object
+            && self.known.is_taken(dest)
+            && self.left_out_at(self.at, dest)
+        {
+            self.note_taken_out(dest, *from, (&at, &held, access));
+        }
         self.read_into(dest, &held, &at, access)
     }
 
@@ -645,7 +653,7 @@ impl Emit<'_, '_, '_> {
             let (offset, inner) = self.field(&held, field)?;
             let place = self.offset(&at, offset);
             if self.left_out_at(self.at, dest) {
-                self.note_taken_out(dest, (&place, &inner, ITEM_ACCESS));
+                self.note_taken_out(dest, root, (&place, &inner, ITEM_ACCESS));
             }
             let value = self.load_field(&inner, &place, ITEM_ACCESS);
             return self.assign(dest, &value);
@@ -667,7 +675,7 @@ impl Emit<'_, '_, '_> {
         let fields = self.fields_at(&block, &held);
         let place = self.offset(&fields, offset);
         if self.left_out_at(self.at, dest) {
-            self.note_taken_out(dest, (&place, &inner, FIELD_ACCESS));
+            self.note_taken_out(dest, root, (&place, &inner, FIELD_ACCESS));
         }
         let value = self.load_field(&inner, &place, FIELD_ACCESS);
         self.assign(dest, &value)
@@ -745,6 +753,9 @@ impl Emit<'_, '_, '_> {
     fn take_place(&mut self, value: LocalId, span: Span) -> Result<(), String> {
         let (at, kind, access) = self.walk_place(value, true, span)?;
         self.place_homes.insert(value.0, (at.clone(), kind.clone(), access));
+        if let Some(root) = self.known.place_taken(self.function, value).map(|place| place.root) {
+            self.taken_from.insert(value.0, root);
+        }
         self.note_place_out(value, &at);
         self.read_into(value, &kind, &at, access)
     }
@@ -972,9 +983,8 @@ impl Emit<'_, '_, '_> {
     pub(crate) fn put_places_back_after_crash(&mut self) -> Result<(), String> {
         let mut out: Vec<(usize, String)> =
             self.places_out.iter().map(|(value, slot)| (*value, slot.clone())).collect();
-        // The last taken first, and a value out of a dict last of all, so what's out of each in
-        // turn is back in it by then.
-        out.sort_unstable_by_key(|(value, _)| (self.out_of_dicts.contains(value), std::cmp::Reverse(*value)));
+        // What's out of another goes back before it does, so each is whole by then.
+        out.sort_unstable_by_key(|(value, _)| std::cmp::Reverse((self.times_out(*value), *value)));
         for (value, slot) in out {
             // A slot a lock's end checked, for a place no block takes out, is never anything but
             // null.
@@ -990,6 +1000,21 @@ impl Emit<'_, '_, '_> {
             self.start_block(&next);
         }
         Ok(())
+    }
+
+    /// How many values one that's out is inside, each out of its own place too: a text in an array
+    /// in a dict's value, each taken out to be changed, is inside two.
+    fn times_out(&self, value: usize) -> usize {
+        let mut times = 0;
+        let mut at = value;
+        while let Some(from) = self.taken_from.get(&at).map(|from| self.holder_of(*from).0)
+            && self.places_out.contains_key(&from)
+            && times < self.places_out.len()
+        {
+            at = from;
+            times += 1;
+        }
+        times
     }
 
     fn put_place_back(&mut self, value: LocalId) -> Result<(), String> {
@@ -2309,7 +2334,7 @@ impl Emit<'_, '_, '_> {
             // What goes back is the local the item's changed in, as for a dict's value.
             let holder = self.holder_of(dest);
             if self.left_out_at(self.at, holder) {
-                self.note_taken_out(holder, (&at, &held, ITEM_ACCESS));
+                self.note_taken_out(holder, home, (&at, &held, ITEM_ACCESS));
             }
         }
         if self.stays_in_its_list(dest) {

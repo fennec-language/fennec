@@ -54,7 +54,7 @@ impl Emit<'_, '_, '_> {
         // An item taken out to change and put back is read from where the array is, made alone
         // first when it's in a block, so the change can't show through a copy of it.
         let home = self.known.is_taken(dest).then(|| self.known.item_home(dest).cloned()).flatten();
-        let taking = home.is_some();
+        let from = home.as_ref().map(|(root, _)| *root);
         let base = if let Some((root, path)) = home {
             self.save_for_take(root, &path)?;
             let place = self.place_of(root, &path)?;
@@ -73,8 +73,10 @@ impl Emit<'_, '_, '_> {
         let at = self.item_at(&base, &shape, &position);
         // What goes back is the local the item's changed in, as for a dict's value.
         let holder = self.holder_of(dest);
-        if taking && self.left_out_at(self.at, holder) {
-            self.note_taken_out(holder, (&at, &shape.item, ""));
+        if let Some(from) = from
+            && self.left_out_at(self.at, holder)
+        {
+            self.note_taken_out(holder, from, (&at, &shape.item, ""));
         }
         self.read_into(dest, &shape.item, &at, "")
     }

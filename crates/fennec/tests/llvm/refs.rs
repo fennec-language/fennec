@@ -3375,6 +3375,125 @@ def main(stdout: Stdout):
     )
 }
 
+/// Fields that may hold nothing, a tuple's text and a text in an array that may be missing, each
+/// changed by a call that then crashes, or doesn't.
+const LEFT_CHANGED: &str = r#"from std.concurrent import Crashed
+
+struct Page:
+    title: str?
+    rows: list[str]?
+
+struct Book:
+    first: Page
+    all: list[Page]
+
+def text(n: int) -> str:
+    return f"{n} is long enough for a block of its own"
+
+def page(n: int) -> Page:
+    return Page(text(n), [text(n), text(n + 1)])
+
+def rename(ref held: str?, n: int):
+    held = text(n)
+    assert n < 100
+    held = None
+
+def rewrite(ref held: list[str]?, n: int):
+    held = [text(n)]
+    assert n < 100
+    held.append("!")
+
+def respell(ref held: str, n: int):
+    held = text(n)
+    assert n < 100
+    held += "!"
+
+def in_a_field(n: int) -> str:
+    mut book = Book(page(1), [page(2)])
+    rename(ref book.first.title, min(n, 50))
+    rewrite(ref book.first.rows, n)
+    return str(book.first)
+
+def in_an_item(n: int) -> str:
+    mut book = Book(page(1), [page(2)])
+    rewrite(ref book.all[0].rows, min(n, 50))
+    rename(ref book.all[0].title, n)
+    return str(book.all)
+
+def in_a_tuple(n: int) -> str:
+    mut pair = (text(1), page(2))
+    respell(ref pair[0], n)
+    return pair[0]
+
+def in_an_optional(n: int) -> str:
+    mut maybe: Page? = page(1)
+    if maybe is None:
+        return ""
+    rename(ref maybe.title, n)
+    return str(maybe)
+
+def in_an_array_that_may_be_missing(n: int) -> str:
+    mut names: array[str, 2]? = [text(1), text(2)]
+    if names is None:
+        return ""
+    respell(ref names[1], n)
+    return names[1]
+
+def tried(work: (int) -> str, n: int, stdout: Stdout) fails Crashed:
+    with launch(() => stdout.print(work(n)))?:
+        pass
+
+def in_a_lock(shelf: shared Page, n: int):
+    lock ref shelf:
+        rewrite(ref shelf.rows, min(n, 50))
+        rename(ref shelf.title, n)
+
+def tried_locked(shelf: shared Page, n: int) fails Crashed:
+    with launch(() => in_a_lock(shelf, n))?:
+        pass
+
+def main(stdout: Stdout):
+    for work in [in_a_field, in_an_item, in_a_tuple, in_an_optional, in_an_array_that_may_be_missing]:
+        for n in [5, 104]:
+            tried(work, n, stdout) except Crashed():
+                stdout.print("crashed")
+    shared shelf = page(7)
+    for n in [6, 104]:
+        tried_locked(shelf, n) except Crashed():
+            stdout.print("crashed")
+        lock shelf:
+            stdout.print(shelf)
+"#;
+
+/// A crash in a call given a field that may hold nothing, or a tuple's item, with `ref` leaves what
+/// holds it with what the call made it, as for any other field: it goes back first. The struct kept
+/// the value the call had let go of, and let go of it again, and what the call put there was leaked.
+/// A text out of an array that's out of an optional goes back into the array before that does.
+#[test]
+fn a_crash_puts_back_a_field_that_may_hold_nothing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "a_crash_puts_back_a_field_that_may_hold_nothing",
+        LEFT_CHANGED,
+        r#"Page(title=None, rows=["5 is long enough for a block of its own", "!"])
+crashed
+[Page(title=None, rows=["5 is long enough for a block of its own", "!"])]
+crashed
+5 is long enough for a block of its own!
+crashed
+Page(title=None, rows=["1 is long enough for a block of its own", "2 is long enough for a block of its own"])
+crashed
+5 is long enough for a block of its own!
+crashed
+Page(title=None, rows=["6 is long enough for a block of its own", "!"])
+crashed
+Page(title=None, rows=["6 is long enough for a block of its own", "!"])
+"#,
+    )
+}
+
 /// A crash while an item of an array or a `Table` is out with a `ref` parameter or a `for ref`
 /// body, which has changed it, leaves the value whole: the item goes back first, so what it was is
 /// let go of once and what it became isn't leaked. The array and the `Table` kept the address of

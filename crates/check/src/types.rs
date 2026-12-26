@@ -363,6 +363,11 @@ impl Type {
         }
     }
 
+    /// Whether part of this type was refused, which is told already.
+    pub(crate) fn has_refused(&self) -> bool {
+        *self == Type::Unknown || self.children().iter().any(|child| child.has_refused())
+    }
+
     /// Whether a type parameter is part of this type, as `T` is of `list[T]`.
     pub(crate) fn has_params(&self) -> bool {
         match self {

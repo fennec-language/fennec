@@ -192,7 +192,7 @@ test "bytes std.pack didn't write fail on their first byte":
     # A `Packer`'s stream is read with an `Unpacker`, not `loads`.
     assert (
         why_not(() => pack.loads[Point](out.bytes())?)
-        == "these aren't bytes `std.pack` wrote, at byte 0"
+        == "a `pack.Packer` wrote these: read them with `pack.Unpacker`, at byte 0"
     )
     assert (
         why_not(() => pack.loads[Point](bytes([]))?)

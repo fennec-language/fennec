@@ -59,7 +59,7 @@ use fennec_check::Type;
 use fennec_syntax::{BinOp, Span, UnaryOp};
 
 pub use costs::{
-    Cost, Finding, HotReach, Shared, Unmade, costs, costs_without, is_copy_of, reached_from_hot, shown_name,
+    Built, Cost, Finding, HotReach, Shared, costs, costs_as_built, is_copy_of, reached_from_hot, shown_name,
     shown_value,
 };
 pub use guard::guard_shared;

@@ -94,8 +94,8 @@ fn places_as_written(function: &Function, places: &HashMap<usize, Place>) -> Has
     written
 }
 
-/// Which locals are read after each instruction of each block, and after the block.
-fn live_after(function: &Function) -> Vec<Vec<HashSet<usize>>> {
+/// Which locals are read after each instruction of each block, and from the start of each block.
+fn live_after(function: &Function) -> (Vec<Vec<HashSet<usize>>>, Vec<HashSet<usize>>) {
     let count = function.blocks.len();
     let mut live_in: Vec<HashSet<usize>> = vec![HashSet::new(); count];
     let mut after: Vec<Vec<HashSet<usize>>> = vec![Vec::new(); count];
@@ -126,7 +126,7 @@ fn live_after(function: &Function) -> Vec<Vec<HashSet<usize>>> {
             }
         }
     }
-    after
+    (after, live_in)
 }
 
 /// One function's walk through its blocks.
@@ -135,6 +135,9 @@ struct Flow<'f> {
     places: HashMap<usize, Place>,
     written: HashMap<usize, String>,
     live: Vec<Vec<HashSet<usize>>>,
+    /// The locals each block leaves that are read after it, with the places temporaries among
+    /// them came from.
+    left: Vec<HashSet<usize>>,
     /// The parameters that aren't `mut`, which the caller goes on holding.
     callers: HashSet<usize>,
     by_name: &'f HashMap<&'f str, &'f Function>,
@@ -403,75 +406,98 @@ fn holds_heap(ty: &Type) -> bool {
 /// The places in a function where changing a value may copy it, with how many loops each is
 /// in: `depths` has a count for each block.
 pub(super) fn copies(function: &Function, known: Known<'_>, depths: &[usize]) -> Vec<(Span, Cost, usize)> {
-    walk(function, known, depths, None)
+    let every: Vec<usize> = (0..function.blocks.len()).collect();
+    walk(&Flow::of(function, known), &every, depths, None)
 }
 
 /// Where a copy in a loop happens each time round: what's still shared when the loop comes
 /// back to its start. What was shared before the loop is copied once, the first time.
 pub(super) fn every_time(function: &Function, known: Known<'_>) -> HashSet<(u32, u32)> {
-    let depths = vec![0; function.blocks.len()];
     let mut found = HashSet::new();
+    let loops = super::loops::bodies(function);
+    if loops.is_empty() {
+        return found;
+    }
+    let flow = Flow::of(function, known);
     #[expect(clippy::iter_over_hash_type, reason = "what each loop finds goes in one set, in any order")]
-    for (head, body) in super::loops::bodies(function) {
-        let again = walk(function, known, &depths, Some((head, &body)));
+    for (head, body) in loops {
+        // Only the loop's own blocks: a loop is entered at its start alone, where nothing is shared
+        // yet, so nothing outside it says anything of what's shared inside. Following the whole
+        // function for each took the square of how many loops it had.
+        let mut body: Vec<usize> = body.into_iter().collect();
+        body.sort_unstable();
+        let again = walk(&flow, &body, &[], Some(head));
         found.extend(again.into_iter().map(|(span, ..)| (span.start, span.end)));
     }
     found
 }
 
-/// Follows a function's blocks to where changing a value may copy it. With `fresh`, a loop's
-/// start sees only what its own body shares, coming back round, and only copies in the loop
-/// count.
+impl<'f> Flow<'f> {
+    fn of(function: &'f Function, (by_name, handles, structs): Known<'f>) -> Self {
+        // A `shared` handle passed in is the caller's cell itself, not a copy the caller still holds.
+        let handle = |at: &usize| {
+            let ty = function.locals.get(*at).map(|local| &local.ty);
+            matches!(ty, Some(Type::Named(name)) if handles.contains(name.as_str()))
+        };
+        let places = places_of_temporaries(function);
+        let (live, live_in) = live_after(function);
+        let left = function.blocks.iter().map(|block| {
+            let targets = block.end.targets();
+            let read = targets.iter().filter_map(|target| live_in.get(target.0)).flatten();
+            read.flat_map(|id| [Some(*id), places.get(id).map(|place| place.local)]).flatten().collect()
+        });
+        let left = left.collect();
+        Flow {
+            function,
+            written: places_as_written(function, &places),
+            places,
+            live,
+            left,
+            callers: (0..function.params)
+                .filter(|at| !function.mut_params.contains(at) && !handle(at))
+                .collect(),
+            by_name,
+            handles: (0..function.locals.len()).filter(|at| handle(at)).collect(),
+            structs,
+        }
+    }
+}
+
+/// Follows some of a function's `blocks` to where changing a value may copy it. With `fresh`,
+/// they're a loop's, and its start, `fresh`, sees only what they share, coming back round.
 fn walk(
-    function: &Function,
-    (by_name, handles, structs): Known<'_>,
+    flow: &Flow<'_>,
+    blocks: &[usize],
     depths: &[usize],
-    fresh: Option<(usize, &HashSet<usize>)>,
+    fresh: Option<usize>,
 ) -> Vec<(Span, Cost, usize)> {
-    // A `shared` handle passed in is the caller's cell itself, not a copy the caller still holds.
-    let handle = |at: &usize| {
-        let ty = function.locals.get(*at).map(|local| &local.ty);
-        matches!(ty, Some(Type::Named(name)) if handles.contains(name.as_str()))
-    };
-    let places = places_of_temporaries(function);
-    let flow = Flow {
-        function,
-        written: places_as_written(function, &places),
-        places,
-        live: live_after(function),
-        callers: (0..function.params).filter(|at| !function.mut_params.contains(at) && !handle(at)).collect(),
-        by_name,
-        handles: (0..function.locals.len()).filter(|at| handle(at)).collect(),
-        structs,
-    };
-    let count = function.blocks.len();
-    let mut entry: Vec<Held> = vec![Held::new(); count];
+    let function = flow.function;
+    let within = |block: usize| fresh.is_none() || blocks.binary_search(&block).is_ok();
+    let mut entry: HashMap<usize, Held> = HashMap::new();
     let mut found = Vec::new();
     let mut changed = true;
     while changed {
         changed = false;
         found.clear();
-        for (at, block) in function.blocks.iter().enumerate() {
-            let mut held = entry.get(at).cloned().unwrap_or_default();
+        for &at in blocks {
+            let Some(block) = function.blocks.get(at) else { continue };
+            let mut held = entry.get(&at).cloned().unwrap_or_default();
             let live = flow.live.get(at).map_or(&[][..], Vec::as_slice);
-            let in_loop = fresh.is_none_or(|(_, body)| body.contains(&at));
             for (index, (inst, live)) in block.insts.iter().zip(live).enumerate() {
-                if let Some(cost) = flow.step(&mut held, &inst.kind, (live, (at, index)))
-                    && in_loop
-                {
+                if let Some(cost) = flow.step(&mut held, &inst.kind, (live, (at, index))) {
                     found.push((inst.span, cost, depths.get(at).copied().unwrap_or(0)));
                 }
             }
-            for target in block.end.targets() {
-                // Coming into the loop from outside, nothing is shared yet.
-                if fresh.is_some_and(|(head, body)| target.0 == head && !body.contains(&at)) {
-                    continue;
-                }
-                if let Some(slot) = entry.get_mut(target.0) {
-                    let before = slot.len();
-                    slot.extend(held.iter().cloned());
-                    changed |= slot.len() != before;
-                }
+            // What's never read again matters to nothing after: a function that makes one value
+            // after another would carry them all to its end.
+            let left = flow.left.get(at);
+            let kept = |id: usize| flow.callers.contains(&id) || left.is_some_and(|left| left.contains(&id));
+            held.retain(|(holder, value, _)| kept(*holder) && kept(value.local));
+            for target in block.end.targets().into_iter().filter(|target| within(target.0)) {
+                let slot = entry.entry(target.0).or_default();
+                let before = slot.len();
+                slot.extend(held.iter().cloned());
+                changed |= slot.len() != before;
             }
         }
     }

@@ -1057,7 +1057,7 @@ impl Lowering<'_> {
         self.finish(Terminator::Branch { cond: test, then, otherwise: failed });
         self.current = failed;
         if let Some((left, right)) = sides {
-            let name = "assert.sides".to_owned();
+            let name = if type_asked(cond).is_some() { "assert.is" } else { "assert.sides" }.to_owned();
             self.emit(InstKind::Builtin { dest: None, name, args: vec![left, right], changes: false }, span);
         }
         self.finish(Terminator::Stop {
@@ -1165,7 +1165,8 @@ impl Lowering<'_> {
         match op {
             BinOp::Is | BinOp::IsNot => {
                 let (test, value) = self.is_none_of(*op, lhs, rhs, span)?;
-                Ok((test, Some((value, Operand::None))))
+                let right = type_asked(cond).map_or(Operand::None, Operand::Str);
+                Ok((test, Some((value, right))))
             }
             BinOp::In | BinOp::NotIn => {
                 let (test, item, items) = self.contains_of(*op, lhs, rhs, span)?;
@@ -1198,6 +1199,20 @@ impl Lowering<'_> {
         self.undo_since(0, span)?;
         self.finish(Terminator::Return(value));
         Ok(())
+    }
+}
+
+/// The type `value is int` asks about, as a message shows it, with a `not` before it or without.
+fn type_asked(cond: &Expr) -> Option<String> {
+    match &cond.kind {
+        ExprKind::Unary { op: UnaryOp::Not, expr } => type_asked(expr),
+        ExprKind::Binary { op: BinOp::Is | BinOp::IsNot, rhs, .. } => match &rhs.kind {
+            ExprKind::Name(name) => {
+                Some(fennec_syntax::rename::shown_key(name).replace(fennec_syntax::KIT_MARK, "."))
+            }
+            _ => None,
+        },
+        _ => None,
     }
 }
 

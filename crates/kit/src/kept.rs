@@ -114,7 +114,7 @@ pub fn load_keeping(
     compare: Compare,
 ) -> Result<Program, Problems> {
     let overlay = Overlay::new();
-    let keeping = Keeping { before: Some(kept), keep: true };
+    let keeping = Keeping { before: Some(kept), keep: true, despite_names: false };
     let (program, next) = if path.is_dir() {
         load::kit(path, shown_as, entry, &overlay, keeping)?
     } else {

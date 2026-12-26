@@ -565,6 +565,7 @@ write-block-value-as-last | runs | docs/claims/blocks-that-give-a-value.fen
 fennec-fix-never-adds-return | runs | crates/check/tests/returns.rs::fix_adds_no_return_inside_a_block_that_gives_its_value
 len-builtin-like-sum-sorted | runs | docs/claims/builtins-call-a-types-own.fen
 len-x-calls-type-def | runs | docs/claims/builtins-call-a-types-own.fen
+these-cant-fail-and-neither | refused | crates/check/tests/types.rs::a_method_called_where_nothing_can_handle_a_failure_cant_fail
 x-len-x-abs-value | refused | docs/claims/builtins-called-as-methods-refused.fen crates/check/tests/returns.rs::a_len_or_abs_method_on_a_value_is_refused
 function-field-holds-called-as | runs | docs/claims/functions-in-fields.fen
 one-that-may-be-missing | runs | docs/claims/functions-in-fields.fen docs/claims/functions-in-fields-refused.fen
@@ -910,5 +911,6 @@ float-sum-over-parallel-may | outside | crates/fennec/tests/parallel.rs::a_float
 each-form-gives-same-bits | outside | crates/fennec/tests/parallel.rs::a_float_sum_over_parallel_adds_in_the_runtimes_tree
 hot-turns-hidden-copy-into | refused | docs/claims/hot-allocates-or-copies-refused.fen docs/claims/hot-keeps-no-checks-refused.fen
 anything-may-allocate-copy-in | refused | docs/claims/hot-allocates-or-copies-refused.fen
+failure-let-through-though-what | runs | docs/claims/hot-lets-a-failure-through.fen
 overflow-check-compiler-cant-prove | runs | docs/claims/hot-allows-overflow-and-float-divide.fen
 nothing-right-now | explains | read

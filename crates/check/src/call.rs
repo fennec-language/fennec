@@ -310,10 +310,13 @@ impl FnCx<'_> {
         }
         match (&arg.value.kind, expected) {
             (ExprKind::Lambda { params: names, body }, _) => {
-                let (takes, gives) = match expected
-                    .and_then(|expected| self.checker.settled(expected).without_none().arrow_member())
-                {
-                    Some(Type::Arrow(takes, returns)) => (takes, Some(*returns)),
+                let expected_now = expected.map(|expected| self.checker.settled(expected).without_none());
+                let (takes, gives) = match expected_now {
+                    // The function type it goes to was refused, which is told there.
+                    Some(Type::Unknown) => (vec![Type::Unknown; names.len()], None),
+                    Some(goes) if let Some(Type::Arrow(takes, returns)) = goes.arrow_member() => {
+                        (takes, Some(*returns))
+                    }
                     _ => (Vec::new(), None),
                 };
                 // A field's value comes with no types for its parameters, so the field's say them.
@@ -438,7 +441,13 @@ impl FnCx<'_> {
                 ExprKind::Lambda { params, .. } => vec![Type::Unknown; params.len()],
                 _ => Vec::new(),
             };
-            self.arg_value(arg, &takes);
+            // Nor whether a function named here is held as a value, which `modify` doesn't do.
+            let outer = self.direct_read;
+            if matches!(arg.value.kind, ExprKind::Name(_)) {
+                self.direct_read = Some((arg.value.span.start, arg.value.span.end));
+            }
+            self.arg_as(arg, &takes, Some(&Type::Unknown));
+            self.direct_read = outer;
         }
     }
 
@@ -915,7 +924,9 @@ impl FnCx<'_> {
 
     /// Which of a type's definitions of an operator a use of it calls: the one defined for exactly
     /// the type on the right, when the type has one again for another, or else its first, `key`.
-    pub(crate) fn operator_for(&mut self, receiver: &Type, key: String, right: &Type) -> String {
+    /// `None` when that's a value that was refused: which it was meant for can't be told, nor what
+    /// it would give.
+    pub(crate) fn operator_for(&mut self, receiver: &Type, key: String, right: &Type) -> Option<String> {
         let again = format!("{key}{}", crate::extend::OTHER_RIGHT);
         let others: Vec<String> = self
             .checker
@@ -927,18 +938,21 @@ impl FnCx<'_> {
             .cloned()
             .collect();
         if others.is_empty() {
-            return key;
+            return Some(key);
         }
         let right = self.checker.settled(right);
+        if right.has_refused() {
+            return None;
+        }
         for each in std::iter::once(key.clone()).chain(others) {
             let takes = self
                 .method_signature(receiver, &each)
                 .and_then(|signature| signature.params.get(1).map(|param| param.ty.clone()));
             if takes.is_some_and(|takes| self.checker.settled(&takes) == right) {
-                return each;
+                return Some(each);
             }
         }
-        key
+        Some(key)
     }
 
     /// An operator on a value of a type parameter, from one of its interfaces, like `def +`
@@ -2408,9 +2422,12 @@ fn sends(ty: &Type, method: &str) -> bool {
         && ty.type_name().is_some_and(|name| matches!(name.rsplit('.').next(), Some("Channel" | "Sender")))
 }
 
+/// The methods the language gives every error that doesn't write its own.
+pub const FAILURE_METHODS: [&str; 4] = ["message", "notes", "add_note", "with_note"];
+
 /// Whether a method is one the language gives every error that doesn't write its own.
 pub(crate) fn is_errors_own(method: &str) -> bool {
-    matches!(method, "message" | "notes" | "add_note" | "with_note")
+    FAILURE_METHODS.contains(&method)
 }
 
 /// The list a `t"..."` holds its values in, in the call the parser writes one as: an argument that

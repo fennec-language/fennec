@@ -70,6 +70,17 @@ fn a_del_says_the_pop_that_takes_out_the_same_item() {
     }
 }
 
+/// `mut` over several names is told to give each a line of its own, or to take the value apart
+/// first when there's only one.
+#[test]
+fn a_mut_of_several_names_says_how_to_declare_them() {
+    let help = |line: &str| fennec_syntax::parse(line).err().and_then(|error| error.help).unwrap_or_default();
+    let each = help("mut low, high = 0, 10\n");
+    assert!(each.starts_with("give each its own line"), "{each}");
+    let apart = help("mut low, high = limits()\n");
+    assert!(apart.starts_with("take the value apart first"), "{apart}");
+}
+
 /// An arrow's body is one value, so a `=` or `+=` after it would change a name, which an arrow
 /// can't. It's said as that, where it was "expected `)`, found `+=`".
 #[test]

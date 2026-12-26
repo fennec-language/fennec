@@ -257,6 +257,13 @@ impl FnCx<'_> {
     /// a type holds, since its methods are generated from what it holds.
     fn fits_interface_or_says_why(&mut self, ty: &Type, interface: &str) -> Result<(), (String, String)> {
         let fits = self.fits_interface(ty, interface);
+        // A field whose type was refused is told there, and nothing's written to save it.
+        if fits.is_err()
+            && matches!(interface, "Serializable" | "Deserializable")
+            && self.holds_refused(ty, &mut Vec::new())
+        {
+            return Ok(());
+        }
         if fits.is_err()
             && matches!(interface, "Serializable" | "Deserializable")
             && let Some((place, what, field, owner)) = crate::saving::what_stops_saving(self.checker, ty)
@@ -277,6 +284,33 @@ impl FnCx<'_> {
             ));
         }
         fits
+    }
+
+    /// Whether a type, or what one of its fields holds, was refused. `seen` holds the declared types
+    /// looked into.
+    fn holds_refused(&mut self, ty: &Type, seen: &mut Vec<String>) -> bool {
+        if ty.has_refused() {
+            return true;
+        }
+        if let Some(name) = ty.type_name()
+            && !seen.iter().any(|before| before == name)
+            && let Some(info) = self.checker.program.type_info(name)
+        {
+            seen.push(name.to_owned());
+            let def = info.def.clone();
+            let own = def.fields.iter().map(|field| (None, field));
+            let in_cases = def
+                .cases
+                .iter()
+                .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
+            for (case, field) in own.chain(in_cases) {
+                let held = self.checker.field_type(name, case, &field.name);
+                if self.holds_refused(&held, seen) {
+                    return true;
+                }
+            }
+        }
+        ty.children().iter().any(|child| self.holds_refused(child, seen))
     }
 
     /// Why a value of this type can't be saved for what it is or holds, whatever has the methods, and

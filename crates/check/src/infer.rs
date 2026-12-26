@@ -215,7 +215,10 @@ impl Checker {
     pub(crate) fn fits(&mut self, expected: &Type, actual: &Type) -> bool {
         let (expected, actual) = (self.settled(expected), self.settled(actual));
         match (&expected, &actual) {
-            (Type::Unknown, _) | (_, Type::Unknown) => true,
+            (Type::Unknown, other) | (other, Type::Unknown) => {
+                self.nothing_to_tell(other);
+                true
+            }
             (Type::Var(id), other) | (other, Type::Var(id)) => self.bind(*id, other),
             _ if expected == actual => true,
             // A `LiteralStr` goes anywhere a `str` does; a `str` never goes where one is asked for.
@@ -267,8 +270,28 @@ impl Checker {
                     None => false,
                 }
             }
+            // Which member one that holds what was refused is can't be told: any it could be will do.
+            (Type::Union(members), other) if other.has_refused() => {
+                members.iter().any(|member| self.fits(member, other))
+            }
             (Type::Union(members), other) => self.member_fits(members, other),
             _ => false,
+        }
+    }
+
+    /// Settles what's still to be worked out of a type that goes where one that's already reported
+    /// is wanted, as an empty `{}` does for a field whose type is refused: nothing will say what it
+    /// holds, and that's the mistake already told.
+    fn nothing_to_tell(&mut self, ty: &Type) {
+        let mut open = Vec::new();
+        ty.map(&mut |part| {
+            if let Type::Var(id) = part {
+                open.push(*id);
+            }
+            None
+        });
+        for id in open {
+            self.bind(id, &Type::Unknown);
         }
     }
 

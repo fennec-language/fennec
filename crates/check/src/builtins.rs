@@ -220,7 +220,7 @@ const BUILTINS: [Builtin; 35] = [
     ),
     shown(
         "sorted",
-        &[(&["items", "key=f"], "list[T]")],
+        &[(&["items", "key=f", "reverse=False"], "list[T]")],
         Some((1, 1)),
         "The items in a new list, smallest first, compared with `<`, or by what `key` gives for each.",
     ),
@@ -542,6 +542,12 @@ fn named_method(type_name: &str, name: &str) -> Option<Method> {
     })
 }
 
+/// Whether only a test's own body can call this method, on the fake capability it received.
+#[must_use]
+pub fn only_in_tests(owner: &str, name: &str) -> bool {
+    test_only(&Type::named(owner), name).is_some()
+}
+
 /// What to say of a method only a test's own body can call, on the fake capability it received.
 fn test_only(ty: &Type, name: &str) -> Option<&'static str> {
     let Type::Named(owner) = ty else { return None };
@@ -563,27 +569,6 @@ fn test_only(ty: &Type, name: &str) -> Option<&'static str> {
         }
         _ => return None,
     })
-}
-
-/// The methods built-in types have, written in Rust, as the checker's `method` knows them. Those
-/// written in Fennec come from the standard library's `extend` blocks instead.
-pub fn engine_methods(ty: &Type) -> &'static [&'static str] {
-    match ty {
-        // `len(x)` and `abs(x)` are builtins: `x.len()` and `x.abs()` are refused, so they're
-        // never offered.
-        Type::Str => &[
-            "upper", "lower", "strip", "lstrip", "rstrip", "split", "replace", "find", "join", "encode",
-            "code", "codes",
-        ],
-        Type::List(_) => &["append", "remove", "insert", "clear", "remove_where", "sort", "pop"],
-        Type::Set(_) => &["add", "discard", "remove", "clear"],
-        Type::Dict(..) => &["pop", "get", "keys", "values", "items", "clear"],
-        Type::Table(_) => {
-            &["add", "remove", "get", "modify", "remove_where", "values", "ids", "items", "clear"]
-        }
-        Type::Bytes => &["decode"],
-        _ => &[],
-    }
 }
 
 /// Each method std declares and the compiler has, as `("Fs", "exists")`, with the type it's of. The
@@ -659,10 +644,8 @@ impl FnCx<'_> {
         let written = program.functions.keys().filter_map(|key| key.rsplit('.').next());
         let owner = ty.method_owner();
         let built_in = built_in_methods().iter().filter(|(of, _)| Some(of.as_str()) == owner);
-        let mut has: Vec<&str> = engine_methods(ty)
-            .iter()
-            .copied()
-            .chain(built_in.map(|(_, name)| name.as_str()))
+        let mut has: Vec<&str> = built_in
+            .map(|(_, name)| name.as_str())
             .chain(written)
             .filter(|candidate| !candidate.starts_with('_') && *candidate != name)
             .filter(|candidate| test_only(ty, candidate).is_none())
@@ -1809,7 +1792,7 @@ mod declared {
     /// A declaration can't say an argument is given by position and can be left out: one with a
     /// default is passed by name. So each such method declares one form, and its doc the other,
     /// until the checker reads its signatures from the declarations (#2214).
-    const AS_CALLED: [(&str, &str, &str); 12] = [
+    const AS_CALLED: [(&str, &str, &str); 16] = [
         (
             "list",
             "pop",
@@ -1864,6 +1847,26 @@ mod declared {
             "Router",
             "delete",
             "a route, checked where it's written and written in as a call to `handle`: its handler takes the `Request` and the path's parameters by name, which no one type can say",
+        ),
+        (
+            "File",
+            "write",
+            "`bytes` or a `str`, which the checker works out from the call: the table's one type for it is unknown",
+        ),
+        (
+            "Connection",
+            "write",
+            "`bytes` or a `str`, which the checker works out from the call: the table's one type for it is unknown",
+        ),
+        (
+            "UdpSocket",
+            "send_to",
+            "`bytes` or a `str`, which the checker works out from the call: the table's one type for it is unknown",
+        ),
+        (
+            "Process",
+            "run",
+            "a program and its arguments, or one template that holds both, which the checker works out from the call: the declaration says the first, and its doc both",
         ),
         (
             "dict",

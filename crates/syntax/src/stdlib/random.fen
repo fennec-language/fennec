@@ -102,3 +102,25 @@ export struct Random:
             item = items[at]
             items[at] = items[other]
             items[other] = item
+
+## The system's own randomness, given to `main` or a test, as `Fs` is: for keys, tokens and seeds
+## nobody can guess. A test's is a fake that gives the same each run.
+extend Entropy:
+    ## `count` random bytes.
+    ##
+    ## ```fennec
+    ## assert len(entropy.bytes(16)) == 16
+    ## ```
+    @intrinsic
+    def bytes(self, count: int) -> bytes
+
+    ## A random int, to seed a `Random` with.
+    ##
+    ## ```fennec
+    ## from std.random import Random
+    ##
+    ## mut rng = Random(seed=entropy.seed())
+    ## assert 1 <= rng.randint(1, 6) <= 6
+    ## ```
+    @intrinsic
+    def seed(self) -> int

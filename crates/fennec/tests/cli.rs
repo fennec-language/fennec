@@ -489,7 +489,7 @@ test \"a number or text\":
     assert_eq!(tested.status.code(), Some(1));
     assert_eq!(text(&tested.stdout), "  ✗ a number or text\n1 passed, 1 failed\n");
     let said = text(&tested.stderr);
-    assert!(said.contains("LLVM can't build what this test reaches yet") && said.contains(why), "{said}");
+    assert!(said.contains("this test couldn't be built") && said.contains(why), "{said}");
 }
 
 /// A `main` that fails ends the program, but what calls it, as a test does, gets its failure back.
@@ -637,8 +637,8 @@ fn test_shrinks_and_replays_property_failures() {
     assert_eq!(output.status.code(), Some(1));
     let stdout = text(&output.stdout);
     // More than three failed, so their names follow the totals, one a line.
-    let (_, listed) = stdout.split_once("1 passed, 15 failed\n").unwrap_or_default();
-    assert!(listed.lines().filter(|line| line.starts_with("  ✗ ")).count() == 15, "{stdout}");
+    let (_, listed) = stdout.split_once("2 passed, 25 failed\n").unwrap_or_default();
+    assert!(listed.lines().filter(|line| line.starts_with("  ✗ ")).count() == 25, "{stdout}");
     assert!(!stdout.contains('✓'), "{stdout}");
     let stderr = text(&output.stderr);
     let reported: Vec<&str> = stderr
@@ -648,26 +648,35 @@ fn test_shrinks_and_replays_property_failures() {
         })
         .filter(|line| *line != "this assertion failed")
         .collect();
+    // Each says only which test it was in: what tried the inputs isn't the program's.
+    assert!(!stderr.contains("called from"), "{stderr}");
     assert_eq!(
         reported,
         [
             "it failed for n = 10; the left side is 10 and the right side is 10",
             "it failed for x = 115.375; the left side is 115.375 and the right side is 115.0",
-            "it failed for x = 9.0; the left side is 9.0 and the right side is 2.0",
-            "it failed for word = \"aik\"; the left side is 3 and the right side is 3",
-            "it failed for items = [1, 320]; the left side is 2 and the right side is 2",
-            "it failed for grid = [[\"\", \"pff\", \"rm\", \"clih\", \"\", \"feoiln\"], [\"kuys\", \"eyl\"], [\"gssnvg\", \
-             \"zevmv\", \"enshyp\"]]; the left side is 3 and the right side is 3",
-            "it failed for deep = [[[[], [], []], [[], []], [[], [], []]], [[[], [], [], [], []], [[], [], []], [[], [], \
-             [], [], []]]]; the left side is 2 and the right side is 2",
-            "it failed for deep = ((([], 373), 1), -117); the left side is 373 and the right side is 100",
+            "it failed for x = 2.0; the left side is 2.0 and the right side is 2.0",
+            "it failed for word = \"aaa\"; the left side is 3 and the right side is 3",
+            "it failed for items = [0, 0]; the left side is 2 and the right side is 2",
+            "it failed for grid = [[], [], []]; the left side is 3 and the right side is 3",
+            "it failed for deep = [[], []]; the left side is 2 and the right side is 2",
+            "it failed for deep = ((([], 100), 0), 0); the left side is 100 and the right side is 100",
             "it failed for outer = Outer(inner=Inner(rows=[[], []])); the left side is 2 and the right side is 2",
-            "it failed for pair = (False, 740)",
-            "it failed for pair = (-936, 676); the left side is -936 and the right side is None",
-            "it failed for box = Box(size=725, label=\"box\"); the left side is 725 and the right side is 3",
-            "it failed for coin = Coin.Tails(times=1); the left side is Coin.Tails(times=1) and the right \
-             side is Coin.Heads",
-            "it failed for n = 942",
+            "it failed for pair = (False, 500)",
+            "it failed for pair = (0, 0); the left side is 0 and the right side is None",
+            "it failed for box = Box(size=3, label=\"\"); the left side is 3 and the right side is 3",
+            "it failed for coin = Coin.Tails(times=0); the left side is Coin.Tails(times=0) and the right side is Coin.Heads",
+            "it failed for n = 104",
+            "it failed for unit = Unit(name=\"\", hp=40, speed=0.0, kind=Coin.Heads, left=0, tags=[], boss=None)",
+            "it failed for units = [Unit(name=\"\", hp=0, speed=0.0, kind=Coin.Heads, left=0, tags=[\"\", \"\"], boss=\"\")]",
+            "it failed for tree = Branch(value=0, twigs=[Branch(value=0, twigs=[Branch(value=0, twigs=[])])])",
+            "it failed for whole = Sum.Both(left=Sum.Of(value=20), right=Sum.Of(value=0)); the left side is 20 and the right side is 20",
+            "it failed for ages = {\"\": 0, \"a\": 0}, seen = {-1, 0, -2}",
+            "it failed for data = bytes([0, 0]), small = 200, big = 1000000",
+            "it failed for either = \"\"; the left side is \"\" and the right side is int",
+            "it failed for word = \"A\"; the left side is \"A\" and the right side is \"a\"",
+            "it failed for word = \" \"; the left side is \" \" and the right side is \" \"",
+            "it failed for word = \"é\"; the left side is 2 and the right side is 1",
             "the test failed with Oops(reason=\"broken\")",
         ]
     );

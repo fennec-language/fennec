@@ -288,7 +288,7 @@ impl FnCx<'_> {
         }
         let left = self.expr(lhs);
         let item = self.checker.settled(&left).without_none();
-        let wanted = item.is_known().then(|| {
+        let wanted = (item.is_known() || item == Type::Unknown).then(|| {
             let item = Box::new(item);
             if matches!(rhs.kind, ExprKind::Set(_)) { Type::Set(item) } else { Type::List(item) }
         });
@@ -327,6 +327,7 @@ impl FnCx<'_> {
     fn looked_up_by(&mut self, held: &Type, methods: &[&str]) -> Option<Type> {
         let held = self.checker.settled(held);
         match &held {
+            Type::Unknown => Some(Type::Unknown),
             Type::Dict(key, _) => Some(key.as_ref().clone()),
             Type::List(item) | Type::Set(item) | Type::Array(item, _) if methods.contains(&"in") => {
                 Some(item.as_ref().clone())
@@ -687,6 +688,14 @@ impl FnCx<'_> {
     ) -> Type {
         match self.generic_with_case(expected, case) {
             Some((name, types)) => self.construct_variant_with(Some(&name), case, (args, &types), span),
+            // Where it goes was refused, so which enum it's of can't be told, and is told there.
+            None if owner.is_none()
+                && self.checker.settled(expected) == Type::Unknown
+                && self.checker.program.enums_meant_by_case(case, span).len() > 1 =>
+            {
+                self.ignore_args(args);
+                Type::Unknown
+            }
             None => self.construct_variant(owner, case, args, span),
         }
     }

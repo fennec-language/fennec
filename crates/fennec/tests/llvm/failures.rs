@@ -4870,8 +4870,8 @@ test \"texts are numbers\" for text: str:
     std::fs::remove_dir_all(&dir)?;
     assert!(!ran.status.success(), "{said}");
     assert!(!said.contains("LLVM can't build"), "{said}");
-    assert!(said.contains("it failed for x = 9.0;"), "{said}");
-    assert!(said.contains("it failed for p = Point(x="), "{said}");
+    assert!(said.contains("it failed for x = 4.0;"), "{said}");
+    assert!(said.contains("it failed for p = Point(x=50, y=0)"), "{said}");
     assert!(said.contains("it failed for text = \"\""), "{said}");
     Ok(())
 }
@@ -4932,7 +4932,7 @@ test "one with a rule" for ruled: Ruled?: assert ruled is None
     let (told, said) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
     std::fs::remove_dir_all(&dir)?;
     assert!(told.ends_with("6 passed, 2 failed\n"), "{told}{said}");
-    assert!(said.contains("it failed for box = Box(item="), "{said}");
+    assert!(said.contains("it failed for box = Box(item=0, names={})"), "{said}");
     assert!(said.contains("error: `fennec test` can't make values of `Ruled` yet"), "{said}");
     Ok(())
 }

@@ -15,7 +15,7 @@ use fennec_syntax::{
     Diagnostic, Expr, ExprKind, FnDef, Item, Module, Span, Stmt, StmtKind, TestDef, Trace, read,
 };
 
-use crate::test_inputs::{Inputs, PREFIX, marked, written};
+use crate::test_inputs::{Inputs, PREFIX, marked, with_field_types, written};
 
 /// What running tests through LLVM did.
 #[derive(Default)]
@@ -30,9 +30,9 @@ pub(crate) struct LlvmTests {
 }
 
 impl LlvmTests {
-    /// Fails `test`, which LLVM couldn't build, saying `why`, as `fennec build` would.
+    /// Fails `test`, which couldn't be built, saying `why`, as `fennec build` would.
     fn leave(&mut self, test: &TestDef, why: &str) {
-        let message = format!("LLVM can't build what this test reaches yet: {why}");
+        let message = format!("this test couldn't be built: {why}");
         self.left.push((test.name.clone(), Diagnostic::new(message, test.span)));
     }
 }
@@ -287,7 +287,7 @@ fn test_functions(number: usize, test: &TestDef, inputs: &mut Inputs<'_>) -> Opt
     let start =
         format!("    mut state = {}\n    for _ in range({}):\n", property_seed(&test.name), PROPERTY_CASES);
     let source = format!("def {PREFIX}{number}():\n{start}{made}{call}");
-    let mut caller = functions_in(&source, test.span.start)?;
+    let mut caller = functions_in(&source, inputs.spans_for(&source))?;
     if let Some(caller) = caller.first_mut() {
         caller.params.clone_from(&test.capabilities);
         caller.span = test.span;
@@ -299,7 +299,7 @@ fn test_functions(number: usize, test: &TestDef, inputs: &mut Inputs<'_>) -> Opt
 /// The functions of property test `number` that shrinks a failing input itself: the test, which
 /// tries each input in turn; an attempt, which runs the body on an input and says whether it
 /// passed; and the shrinking, which tries each input's simpler values, in order, keeping the first
-/// that still fails, until none does or 200 have been tried. Then it runs the body on the simplest,
+/// that still fails, until none does or 1000 have been tried. Then it runs the body on the simplest,
 /// which fails as the test's failure, saying what it was given. `simpler` has each input's
 /// function giving its simpler values.
 fn shrinking_functions(
@@ -355,7 +355,7 @@ fn shrinking_functions(
     for at in 0..test.inputs.len() {
         let _ = writeln!(source, "    mut best{at} = input{at}");
     }
-    source.push_str("    mut attempts = 0\n    mut improving = True\n    while improving and attempts < 200:\n        improving = False\n");
+    source.push_str("    mut attempts = 0\n    mut improving = True\n    while improving and attempts < 1000:\n        improving = False\n");
     for (at, function) in simpler.iter().enumerate() {
         let mut tried = named("best");
         if let Some(slot) = tried.get_mut(at) {
@@ -386,7 +386,7 @@ fn shrinking_functions(
         world("    "),
         passing(named("best")),
     );
-    let mut made = functions_in(&source, test.span.start)?;
+    let mut made = functions_in(&source, inputs.spans_for(&source))?;
     if let Some(caller) = made.first_mut() {
         caller.params.clone_from(&test.capabilities);
         caller.span = test.span;
@@ -395,27 +395,32 @@ fn shrinking_functions(
     Some(made)
 }
 
+/// A program's module, and the same with each field's type written out, to make inputs by.
+type Typed<'m> = (&'m Module, &'m Module);
+
 /// `module` with only the functions of `tests` and what they reach, or None if there's a test here
 /// LLVM can't be given.
-fn trimmed_for(module: &Module, tests: &[&TestDef]) -> Option<Module> {
+fn trimmed_for((module, typed): Typed<'_>, tests: &[&TestDef]) -> Option<Module> {
     let mut trimmed = module.clone();
-    let mut inputs = Inputs::new(module);
+    let mut inputs = Inputs::new(typed);
     let mut made = Vec::new();
     for (number, test) in tests.iter().enumerate() {
         made.extend(test_functions(number, test, &mut inputs)?);
     }
     if tests.iter().any(|test| !test.inputs.is_empty()) {
-        made.extend(functions_in(inputs.source(), 0)?);
+        let source = inputs.source().to_owned();
+        made.extend(functions_in(&source, inputs.spans_for(&source))?);
     }
     if tests.iter().any(|test| !test.inputs.is_empty() && !test.capabilities.is_empty()) {
-        made.extend(functions_in(&format!("def {PREFIX}{NEW_WORLD}():\n    pass\n"), 0)?);
+        let source = format!("def {PREFIX}{NEW_WORLD}():\n    pass\n");
+        made.extend(functions_in(&source, inputs.spans_for(&source))?);
     }
     // What shrinking calls, which native code makes calls to the runtime.
     if tests.iter().any(|test| !test.inputs.is_empty()) {
         let shrinking = format!(
             "def {PREFIX}passed() -> bool:\n    return True\n\ndef {PREFIX}failed_for(given: str):\n    pass\n\ndef {PREFIX}dropped(why: str):\n    pass\n"
         );
-        made.extend(functions_in(&shrinking, 0)?);
+        made.extend(functions_in(&shrinking, inputs.spans_for(&shrinking))?);
     }
     trimmed.items.extend(made.into_iter().map(Item::Function));
     fennec_build::keep_what_functions_reach(&mut trimmed, &|name| name.starts_with(TEST_FUNCTION));
@@ -423,9 +428,9 @@ fn trimmed_for(module: &Module, tests: &[&TestDef]) -> Option<Module> {
 }
 
 /// Why values can't be made for an input of a property test, if they can't.
-fn input_not_made(module: &Module, test: &TestDef) -> Option<Diagnostic> {
+fn input_not_made((_, typed): Typed<'_>, test: &TestDef) -> Option<Diagnostic> {
     test.inputs.iter().find_map(|input| {
-        let mut inputs = Inputs::new(module);
+        let mut inputs = Inputs::new(typed);
         if input.ty.as_ref().is_some_and(|ty| inputs.function_for(ty).is_some()) {
             return None;
         }
@@ -443,7 +448,7 @@ fn input_not_made(module: &Module, test: &TestDef) -> Option<Diagnostic> {
 /// executable to be built from rather than written again: for the real capabilities when `real`
 /// says so.
 fn takeable<'t>(
-    module: &Module,
+    module: Typed<'_>,
     tests: &[&'t TestDef],
     refused: &mut Vec<(&'t TestDef, String)>,
     real: bool,
@@ -519,8 +524,10 @@ fn read_line(line: &str) -> Option<TestLine> {
 /// as on a request the test's fake `Net` refuses, fails there. Its own place is in none of the
 /// program's files, and shown as it was, it landed past the end of whichever file came before it
 /// (fennec#2916).
-fn in_own_code(failure: Diagnostic, trace: Trace, test: &TestDef) -> (Diagnostic, Trace) {
+fn in_own_code(failure: Diagnostic, trace: &Trace, test: &TestDef) -> (Diagnostic, Trace) {
     let own = |span: Span| span.start < Span::WRITTEN;
+    // What tries a property test's inputs is the compiler's, and calls the test's own code first.
+    let trace = trace.until(written_for_tests);
     if own(failure.span) {
         return (failure, trace);
     }
@@ -528,6 +535,12 @@ fn in_own_code(failure: Diagnostic, trace: Trace, test: &TestDef) -> (Diagnostic
         Some((at, rest)) => (Diagnostic { span: at, ..failure }, rest),
         None => (Diagnostic { span: test.span, ..failure }, Trace::default()),
     }
+}
+
+/// Whether what's at `span` was written to try a property test's inputs (`Inputs::spans_for`). What
+/// else the compiler writes in has spans from the other end of its room, down.
+fn written_for_tests(span: Span) -> bool {
+    (Span::WRITTEN..Span::WRITTEN + (1 << 27)).contains(&span.start)
 }
 
 /// How a failure reads for a test, whose function nobody wrote.
@@ -758,7 +771,7 @@ fn stoppable_output(mut command: Command) -> std::io::Result<std::process::Outpu
 /// capabilities when `real` says so, and gives the flags each set, or `None` when the program
 /// couldn't be trimmed to them.
 fn tests_built(
-    module: &Module,
+    module: Typed<'_>,
     taken: &[&TestDef],
     written: Option<crate::aot::TestsText>,
     names: &[String],
@@ -797,18 +810,20 @@ pub(crate) fn run(
         _ => None,
     });
     let tests: Vec<&TestDef> = tests.collect();
+    let typed = with_field_types(module, &tests);
+    let typed = (module, typed.as_ref().unwrap_or(module));
     for test in &tests {
         let unique = tests.iter().filter(|other| other.name == test.name).count() == 1;
         if !unique {
             result.leave(test, "another test has its name");
-        } else if let Some(why) = input_not_made(module, test) {
+        } else if let Some(why) = input_not_made(typed, test) {
             result.left.push((test.name.clone(), why));
         } else {
             plain.push(*test);
         }
     }
     let mut refused = Vec::new();
-    let (taken, written) = takeable(module, &plain, &mut refused, real);
+    let (taken, written) = takeable(typed, &plain, &mut refused, real);
     for (test, why) in refused {
         result.leave(test, &why);
     }
@@ -820,7 +835,7 @@ pub(crate) fn run(
     // Ctrl-C, can have written some of it.
     let made = Removed(crate::own_temp("tests").with_extension(std::env::consts::EXE_EXTENSION));
     let work = made.0.as_path();
-    let flags = match tests_built(module, &taken, written, &names, (work, real)) {
+    let flags = match tests_built(typed, &taken, written, &names, (work, real)) {
         None => {
             for test in &taken {
                 result.leave(test, "LLVM couldn't build it");
@@ -858,7 +873,7 @@ pub(crate) fn run(
             }
             // A property test's input is the simplest that fails, as it shrank it.
             Some((failure, trace)) => {
-                let (failure, trace) = in_own_code(failure, trace, test);
+                let (failure, trace) = in_own_code(failure, &trace, test);
                 result.outcomes.push(TestOutcome {
                     name: test.name.clone(),
                     failure: Some(test_failure(failure)),
@@ -896,7 +911,7 @@ fn rerun_crashed(work: &std::path::Path, taken: &[&TestDef], seen: &[bool], resu
         };
         let line = output.lines().filter_map(read_line).find(|(at, _, _)| *at == number);
         let failure = match line {
-            Some((_, failure, _)) => failure.map(|(failure, trace)| in_own_code(failure, trace, test)),
+            Some((_, failure, _)) => failure.map(|(failure, trace)| in_own_code(failure, &trace, test)),
             None => {
                 Some((Diagnostic::new(format!("this test crashed: {crash}"), test.span), Trace::default()))
             }

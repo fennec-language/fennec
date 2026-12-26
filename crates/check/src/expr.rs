@@ -1162,7 +1162,7 @@ impl FnCx<'_> {
             && let (Some(name), Some(method)) = (left.method_owner(), op.method_name())
             && let Some((key, _)) = self.checker.program.method(name, method)
         {
-            let key = self.operator_for(&left, key, &right);
+            let Some(key) = self.operator_for(&left, key, &right) else { return Type::Unknown };
             return self.call_operator(&left, &key, &right, spans.1);
         }
         if let Some(method) = op.method_name()
@@ -1481,6 +1481,7 @@ impl FnCx<'_> {
                 self.error(self.mixed(message, span, spans, int_side));
             }
             _ if left == right && self.is_ordered(left) => {}
+            _ if left.has_refused() || right.has_refused() => {}
             _ => {
                 let message = format!("can't order {} and {} with `{}`", a(left), a(right), op.symbol());
                 let help = format!("define `def <(self, other: ...)` to order {}", describe(left));
@@ -2110,6 +2111,7 @@ impl FnCx<'_> {
                 let held = self.declared_held(value_expr);
                 self.expr_where(default, held.as_ref())
             }
+            Type::Unknown => self.expr_where(default, Some(&Type::Unknown)),
             _ => self.expr(default),
         }
     }

@@ -38,6 +38,58 @@ from std.re import is_regex, pattern_problem
 export struct Regex:
     pattern: str where is_regex(pattern)
 
+    ## The first match anywhere in `text`, or None.
+    ##
+    ## ```fennec
+    ## from std.re import Regex
+    ##
+    ## found = Regex(r"\d+").search("room 12, floor 3")
+    ## assert found is not None and found.text == "12"
+    ## ```
+    @intrinsic
+    def search(self, text: str) -> Match?
+
+    ## The match that takes in all of `text`, or None.
+    ##
+    ## ```fennec
+    ## from std.re import Regex
+    ##
+    ## assert Regex(r"\d+").fullmatch("12") is not None
+    ## assert Regex(r"\d+").fullmatch("12a") is None
+    ## ```
+    @intrinsic
+    def fullmatch(self, text: str) -> Match?
+
+    ## Every match in `text`, in order, none overlapping another.
+    ##
+    ## ```fennec
+    ## from std.re import Regex
+    ##
+    ## assert [found.text for found in Regex(r"\d+").find_all("a1b22")] == ["1", "22"]
+    ## ```
+    @intrinsic
+    def find_all(self, text: str) -> list[Match]
+
+    ## `text` with every match written over by `replacement`, where `\1` is what group 1 caught.
+    ##
+    ## ```fennec
+    ## from std.re import Regex
+    ##
+    ## assert Regex(r"(\w+)@\w+").replace("ana@fox", r"\1") == "ana"
+    ## ```
+    @intrinsic
+    def replace(self, text: str, replacement: str) -> str
+
+    ## What's between the matches in `text`.
+    ##
+    ## ```fennec
+    ## from std.re import Regex
+    ##
+    ## assert Regex(r",\s*").split("a, b,c") == ["a", "b", "c"]
+    ## ```
+    @intrinsic
+    def split(self, text: str) -> list[str]
+
     ## A `Regex` of `pattern`, or `InvalidValue` saying what's wrong with it: for a pattern from
     ## outside, as a search box's, which the program reports rather than stopping on.
     ##

@@ -54,6 +54,18 @@ pub(crate) enum CaseOf {
 }
 
 impl Target {
+    /// Whether where this is declared depends on a value's type, as `unit.hp` does on what `unit`
+    /// is. Any other is found by its name.
+    pub(crate) fn by_type(&self) -> bool {
+        matches!(
+            self,
+            Target::Member { .. }
+                | Target::MethodParam { .. }
+                | Target::Case { .. }
+                | Target::CaseField { .. }
+        )
+    }
+
     /// The name as it's written.
     pub(crate) fn name(&self) -> &str {
         match self {

@@ -62,6 +62,16 @@ export struct Response:
     ## handler's are each sent as a header of their own.
     set_cookies = list[str]()
 
+    ## The body as text, with anything that isn't UTF-8 replaced by `\u{fffd}`.
+    ##
+    ## ```fennec
+    ## from std.net import Response
+    ##
+    ## assert Response(status=200, body="hi".encode()).text() == "hi"
+    ## ```
+    @intrinsic
+    def text(self) -> str
+
     ## A 404, for a path nothing's at, or a route's parameter its handler doesn't take.
     def not_found() -> Response:
         return NOT_FOUND
@@ -119,6 +129,79 @@ export shared Connection:
     ## guess it, and so would print differently every run.
     def str(self, ref out: StrWriter):
         out.write(f"Connection(#{self._label})")
+
+    ## Up to `size` bytes of what it's sent, waiting for some to arrive, or empty bytes once the other
+    ## side is done.
+    ##
+    ## ```fennec
+    ## with net.listen(9000)? as server:
+    ##     with net.connect("localhost", 9000)? as client:
+    ##         with server.accept()? as conn:
+    ##             client.write("hello")?
+    ##             assert conn.read(4)? == "hell".encode()
+    ## ```
+    @intrinsic
+    def read(self, size: int, timeout: Duration? = None) -> bytes fails NetError
+
+    ## The next line it's sent without its ending, or `None` once the other side is done. A line may
+    ## hold `max_line` bytes, and with `crlf=True` it ends only at `\r\n`, as in HTTP and SMTP.
+    ##
+    ## ```fennec
+    ## with net.listen(9000)? as server:
+    ##     with net.connect("localhost", 9000)? as client:
+    ##         with server.accept()? as conn:
+    ##             client.write("one\ntwo\n")?
+    ##             assert conn.read_line()? == "one"
+    ##             assert conn.read_line(timeout=1s)? == "two"
+    ## ```
+    @intrinsic
+    def read_line(
+        self,
+        timeout: Duration? = None,
+        max_line: int? = None,
+        crlf = False,
+    ) -> str? fails NetError
+
+    ## Sends `data`: `bytes` as they are, or a `str` as its UTF-8.
+    ##
+    ## ```fennec
+    ## with net.listen(9000)? as server:
+    ##     with net.connect("localhost", 9000)? as client:
+    ##         with server.accept()? as conn:
+    ##             conn.write("hi\n")?
+    ##             assert client.read_line()? == "hi"
+    ## ```
+    @intrinsic
+    def write(self, data: bytes | str, timeout: Duration? = None) fails NetError
+
+    ## Turns a plain connection into a TLS one, for a protocol that starts without it, as SMTP's
+    ## `STARTTLS` does. The other side's certificate is checked against what the system trusts and
+    ## `host`.
+    @intrinsic
+    def start_tls(self, host: str, timeout: Duration? = None) fails NetError
+
+    ## Ends the connection, which the end of its `with` block does too.
+    ##
+    ## ```fennec
+    ## with net.listen(9000)? as server:
+    ##     with net.connect("localhost", 9000)? as client:
+    ##         with server.accept()? as conn:
+    ##             client.close()
+    ##             assert conn.read_line()? is None
+    ## ```
+    @intrinsic
+    def close(self)
+
+    ## Whether its server was asked to stop, so what serves it should answer this message and close.
+    ##
+    ## ```fennec
+    ## with net.listen(9000)? as server:
+    ##     with net.connect("localhost", 9000)? as _:
+    ##         with server.accept()? as conn:
+    ##             assert not conn.draining()
+    ## ```
+    @intrinsic
+    def draining(self) -> bool
 
     ## Each line it's sent, until the other side is done. A failure of the connection fails the
     ## loop, rather than looking like the end. Each line waits as `read_line` does, or at most
@@ -204,6 +287,32 @@ export shared UdpSocket:
     ## `UdpSocket(#1)`, its label, rather than its random handle.
     def str(self, ref out: StrWriter):
         out.write(f"UdpSocket(#{self._label})")
+
+    ## The next packet, waiting as long as it takes unless given `timeout=`.
+    ##
+    ## ```fennec
+    ## with net.udp()? as here:
+    ##     with net.udp()? as there:
+    ##         there.send_to("hi", f"127.0.0.1:{here.port}")?
+    ##         assert here.receive(timeout=1s)?.data == "hi".encode()
+    ## ```
+    @intrinsic
+    def receive(self, timeout: Duration? = None) -> Packet fails NetError
+
+    ## Sends one packet that holds `data`, `bytes` or a `str`'s UTF-8, to an address like
+    ## `"127.0.0.1:9001"`. UDP says nothing of whether it arrived.
+    ##
+    ## ```fennec
+    ## with net.udp()? as here:
+    ##     here.send_to("to myself", f"127.0.0.1:{here.port}")?
+    ##     assert here.receive()?.data == "to myself".encode()
+    ## ```
+    @intrinsic
+    def send_to(self, data: bytes | str, address: str) fails NetError
+
+    ## Stops listening, which the end of its `with` block does too.
+    @intrinsic
+    def close(self)
 
     ## Each packet as it arrives, until the socket is closed or fails.
     def iter(self) -> Iterator[Packet]:
@@ -436,6 +545,10 @@ export shared Server:
     ## `Server(#1)`, its label, rather than its random handle.
     def str(self, ref out: StrWriter):
         out.write(f"Server(#{self._label})")
+
+    ## Stops listening, which the end of its `with` block does too. A loop over the server ends.
+    @intrinsic
+    def close(self)
 
     ## The next connection, lent for a `with` block and closed when it ends. It waits for one as
     ## long as it takes, or up to `timeout`. On a server with TLS, the handshake is on the

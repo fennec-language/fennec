@@ -41,6 +41,8 @@ struct Keep {
 pub(crate) struct Keeping<'a> {
     pub(crate) before: Option<&'a KeptLoad>,
     pub(crate) keep: bool,
+    /// Whether the program is wanted though a file uses a name it doesn't import, say.
+    pub(crate) despite_names: bool,
 }
 
 /// A file's module: parsed, or found as the load before kept it.
@@ -1037,7 +1039,8 @@ impl<'a> Loader<'a> {
             let before = self.rewritings_before();
             resolved = Some(scope::resolve(&mut self.files, &mut self.errors, before, self.keeping.keep));
         }
-        if !self.errors.is_empty() {
+        let names_only = self.keeping.despite_names && resolved.is_some();
+        if !self.errors.is_empty() && !names_only {
             self.errors.sort_by_key(|diagnostic| diagnostic.span.start);
             return Err(Problems { sources: self.sources, diagnostics: self.errors, unplaced: Vec::new() });
         }

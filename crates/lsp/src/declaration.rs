@@ -1,7 +1,7 @@
 //! Where what a name refers to is declared, and what to show about it: the signature as it's
 //! written and its `##` doc comment.
 
-use fennec_check::{Checked, Type};
+use fennec_check::{Type, Types};
 use fennec_syntax::{FnDef, Item, Module, Sources, Span, TypeDef};
 
 use crate::definition::{CaseOf, Target, name_in};
@@ -29,10 +29,10 @@ pub(crate) fn declarations(
     target: &Target,
     module: &Module,
     sources: &Sources,
-    checked: Option<&Checked>,
+    types: Option<&Types>,
 ) -> Vec<Declaration> {
     let program = module;
-    let own = Found { module, program, sources, library: None }.find(target, checked);
+    let own = Found { module, program, sources, library: None }.find(target, types);
     if !own.is_empty() || matches!(target, Target::Local { .. } | Target::Module(_)) {
         return own;
     }
@@ -41,7 +41,7 @@ pub(crate) fn declarations(
     // is found by that type, below, as anyone's is: a module has none.
     let module_named = match target {
         Target::Member { object, function, .. }
-            if checked.and_then(|checked| typed::expr(checked, function, *object)).is_none() =>
+            if types.and_then(|types| typed::expr(types, function, *object)).is_none() =>
         {
             covered(sources, *object)
         }
@@ -63,7 +63,7 @@ pub(crate) fn declarations(
                 (Target::Member { name: member, .. }, Some(named)) if named == *name => {
                     found.functions(member).collect()
                 }
-                _ => found.find(target, checked),
+                _ => found.find(target, types),
             }
         })
         .collect()
@@ -76,10 +76,10 @@ pub(crate) fn member_owners(
     target: &Target,
     module: &Module,
     sources: &Sources,
-    checked: Option<&Checked>,
+    types: Option<&Types>,
 ) -> Vec<String> {
     let Target::Member { object, function, .. } = target else { return Vec::new() };
-    Found { module, program: module, sources, library: None }.owners(*object, function, checked)
+    Found { module, program: module, sources, library: None }.owners(*object, function, types)
 }
 
 /// The text `span` covers.
@@ -91,11 +91,11 @@ fn covered(sources: &Sources, span: Span) -> Option<&str> {
 
 impl<'a> Found<'a> {
     /// What `target` refers to among what this declares.
-    fn find(&self, target: &Target, checked: Option<&Checked>) -> Vec<Declaration> {
+    fn find(&self, target: &Target, types: Option<&Types>) -> Vec<Declaration> {
         let found = self;
         match target {
             Target::Local { name, name_at, declared, function } => {
-                let holds = checked.and_then(|checked| typed::name(checked, function, *declared, name));
+                let holds = types.and_then(|types| typed::name(types, function, *declared, name));
                 vec![Declaration { name_at: *name_at, header: *name_at, holds, local: true, library: false }]
             }
             Target::Global(name) => found.global(name),
@@ -104,7 +104,7 @@ impl<'a> Found<'a> {
                 None => Vec::new(),
             },
             Target::Case { name, of } => found
-                .enums_of(of, name, checked)
+                .enums_of(of, name, types)
                 .into_iter()
                 .flat_map(|def| found.members(def, name, MemberKind::Cases))
                 .collect(),
@@ -112,12 +112,12 @@ impl<'a> Found<'a> {
             Target::Module(module) => found.module_file(module).into_iter().collect(),
             Target::Param { function, name } => found.param(function, name).into_iter().collect(),
             Target::MethodParam { object, method, name, function } => found
-                .owners(*object, function, checked)
+                .owners(*object, function, types)
                 .iter()
                 .filter_map(|owner| found.param(&format!("{owner}.{method}"), name))
                 .collect(),
             Target::CaseField { case, of, name } => found
-                .enums_of(of, case, checked)
+                .enums_of(of, case, types)
                 .into_iter()
                 .flat_map(|def| &def.cases)
                 .filter(|declared| declared.name == *case)
@@ -126,7 +126,7 @@ impl<'a> Found<'a> {
                 .map(|field| found.declared(field.span, name))
                 .collect(),
             Target::Member { object, name, function } => {
-                let owners = found.owners(*object, function, checked);
+                let owners = found.owners(*object, function, types);
                 if !owners.is_empty() {
                     return owners
                         .iter()
@@ -143,10 +143,10 @@ impl<'a> Found<'a> {
 
     /// The enums `of` says a case named `case` may be of: each that has one, when its type isn't
     /// known.
-    fn enums_of(&self, of: &CaseOf, case: &str, checked: Option<&Checked>) -> Vec<&'a TypeDef> {
+    fn enums_of(&self, of: &CaseOf, case: &str, types: Option<&Types>) -> Vec<&'a TypeDef> {
         let owners = match of {
             CaseOf::Named(owner) => vec![owner.clone()],
-            CaseOf::Typed { value, function } => self.owners(*value, function, checked),
+            CaseOf::Typed { value, function } => self.owners(*value, function, types),
             CaseOf::Any => Vec::new(),
         };
         let has = |def: &&TypeDef| def.cases.iter().any(|declared| declared.name == case);
@@ -161,8 +161,8 @@ impl<'a> Found<'a> {
     /// The types the members of the object at `object` in the function with key `function` are
     /// found under: its type's, for a type parameter each interface that bounds it, and for a
     /// union each of its types'. None when its type isn't known.
-    fn owners(&self, object: Span, function: &str, checked: Option<&Checked>) -> Vec<String> {
-        let Some(mut ty) = checked.and_then(|checked| typed::expr(checked, function, object)) else {
+    fn owners(&self, object: Span, function: &str, types: Option<&Types>) -> Vec<String> {
+        let Some(mut ty) = types.and_then(|types| typed::expr(types, function, object)) else {
             return Vec::new();
         };
         // What can fail is asked about its failure, after `except`.

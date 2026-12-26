@@ -694,7 +694,14 @@ fn compare(program: &str, scratch: &Path, tally: &mut Tally) {
     let linked_unwind = linked_unwinding(&executable);
     assert!(!unwind.is_empty(), "{program}: the loader linked no unwind entries");
     for entry in &unwind {
-        let Some(theirs) = linked_unwind.get(&entry.function) else { continue };
+        // The linker writes one entry for neighbours that unwind alike, at the first of them, so a
+        // function unwinds as the last entry at its address or before says.
+        let Some((_, theirs)) = linked_unwind.range(..=entry.function).next_back() else {
+            panic!(
+                "{program}: the linker has no unwind entry at {:#x} or before: {linked_unwind:x?}",
+                entry.function
+            );
+        };
         // A function described in DWARF has its entry's place in `__eh_frame` in the low bits,
         // which depends on how the linker laid that out: only the mode has to be the same.
         let dwarf = |encoding: u32| encoding & 0x0f00_0000 == 0x0300_0000;

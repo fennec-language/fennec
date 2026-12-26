@@ -114,6 +114,9 @@ impl FnCx<'_> {
             }
             ExprKind::Binary { op, lhs, rhs } => {
                 let (left, right) = self.operator_operands(*op, lhs, rhs);
+                if *op == BinOp::ShiftLeft && matches!(lhs.kind, ExprKind::Int(_)) {
+                    self.shifted.insert((span.start, span.end), lhs.span);
+                }
                 if let Some(joined) = self.text_joined(*op, (lhs, &left), (rhs, &right), span) {
                     self.error(joined);
                     return Type::Unknown;
@@ -1145,7 +1148,7 @@ impl FnCx<'_> {
             return result;
         }
         if matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::ShiftLeft | BinOp::ShiftRight) {
-            return self.bits(op, &left, &right, span);
+            return self.bits(op, (&left, &right), span, spans);
         }
         match (&left, &right) {
             (Type::Int, Type::Int) if op == BinOp::Div => {
@@ -1327,7 +1330,8 @@ impl FnCx<'_> {
 
     /// `&`, `|`, `^`, `<<` and `>>` on a type that doesn't define them, which only work on ints, both
     /// sides of one size.
-    fn bits(&mut self, op: BinOp, left: &Type, right: &Type, span: Span) -> Type {
+    fn bits(&mut self, op: BinOp, sides: (&Type, &Type), span: Span, spans: (Span, Span)) -> Type {
+        let (left, right) = sides;
         if let Type::Sized(num) = left
             && !num.is_float()
         {
@@ -1338,11 +1342,11 @@ impl FnCx<'_> {
             if left == right || *right == Type::Unknown || shift {
                 return left.clone();
             }
-            self.error(mixed_sizes(op, left, right, span));
+            self.error(self.shift_converted(mixed_sizes(op, left, right, span), left, spans.1));
             return Type::Unknown;
         }
         if *left == Type::Int && matches!(right, Type::Sized(num) if !num.is_float()) {
-            self.error(mixed_sizes(op, left, right, span));
+            self.error(self.shift_converted(mixed_sizes(op, left, right, span), right, spans.0));
             return Type::Unknown;
         }
         for side in [left, right] {

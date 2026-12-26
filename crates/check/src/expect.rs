@@ -803,7 +803,8 @@ impl FnCx<'_> {
             } else if got.maybe_none() && got != Type::None {
                 diagnostic = diagnostic.with_help(crate::messages::CHECK_FOR_NONE);
             }
-            self.error(diagnostic);
+            diagnostic = crate::messages::converted(diagnostic, item, &got, each.span);
+            self.error(self.shift_converted(diagnostic, item, each.span));
         }
     }
 
@@ -814,7 +815,9 @@ impl FnCx<'_> {
             let got = self.expr_as(each, item);
             if !self.checker.fits(item, &got) {
                 let message = format!("this array holds {}, not {}", a(item), a(&got));
-                self.error(Diagnostic::new(message, each.span));
+                let diagnostic = Diagnostic::new(message, each.span);
+                let diagnostic = crate::messages::converted(diagnostic, item, &got, each.span);
+                self.error(self.shift_converted(diagnostic, item, each.span));
             }
         }
         let written = u64::try_from(items.len()).unwrap_or(u64::MAX);

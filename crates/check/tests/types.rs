@@ -606,6 +606,53 @@ fn sized_numbers_mix_only_with_their_own_size() {
     );
 }
 
+/// A number of one size where another goes is told what converts it, and whether that can stop the
+/// program. A shift of a number written out is converted before it's shifted, as `u64(1 << 63)`
+/// would stop: `1 << 63` is a negative int.
+#[test]
+fn a_number_where_another_size_goes_says_what_converts_it() {
+    let can_stop = |to: &str| {
+        format!("convert it with `{to}(...)`, which stops the program where the number doesn't fit")
+    };
+    let given = |to: &str, value: &str| {
+        helps(&format!(
+            "def f(n: int, x: float, byte: u8, small: i8, wide: u32, big: u64, half: f32):\n    a: {to} = {value}\n"
+        ))
+    };
+    for (to, value) in
+        [("u64", "n"), ("u8", "n + 1"), ("int", "big"), ("u8", "small"), ("i8", "byte"), ("u64", "small")]
+    {
+        assert_eq!(given(to, value), [can_stop(to)], "{to} = {value}");
+    }
+    let never = "numbers of different sizes never mix on their own";
+    for (to, value) in
+        [("int", "wide"), ("u64", "byte"), ("i32", "byte"), ("f32", "n"), ("float", "half"), ("f32", "x")]
+    {
+        assert_eq!(given(to, value), [format!("convert it with `{to}(...)`: {never}")], "{to} = {value}");
+    }
+    assert_eq!(given("u8", "x"), ["make it a whole number first, as `u8(round(x))`"]);
+    assert_eq!(given("int", "half"), ["convert it with int(...), round(...) or math.floor(...)"]);
+
+    let shift = "a shift keeps the size of what it shifts: convert that, as `u64(1) << count`";
+    assert_eq!(given("u64", "1 << n"), [shift]);
+    assert_eq!(helps("def f(n: int):\n    mut bits = u64(0)\n    bits |= 1 << n\n"), [shift]);
+    assert_eq!(helps("def f(n: int, bits: u64) -> bool:\n    return (1 << n) & bits != 0\n"), [shift]);
+
+    assert_eq!(helps("def f(n: int):\n    a: list[u8] = [n, 1]\n"), [can_stop("u8")]);
+    assert_eq!(helps("def f(n: int):\n    a: array[u8, 2] = [n, 1]\n"), [can_stop("u8")]);
+    assert_eq!(
+        helps("def f(ns: list[int]):\n    a: list[u8] = ns\n"),
+        ["make each a u8, as `[u8(each) for each in items]`"]
+    );
+    assert_eq!(
+        helps("def f(n: int, x: float):\n    mut a = u8(1)\n    a = n\n    a = x\n"),
+        [
+            "a name keeps one type: convert it, as `u8(...)`, or use a new name for an int",
+            "a name keeps one type: convert it, as `u8(round(...))`, or use a new name for a float",
+        ]
+    );
+}
+
 /// `~` flips the bits of an integer of any size, never a float's.
 #[test]
 fn tilde_flips_the_bits_of_integers_alone() {
@@ -683,7 +730,7 @@ fn indexing_fits_what_is_indexed() {
             pair = (1, 'a')
             table = {'a': 1}
             stdout.print(items[0] + 1, 'abc'[0] + 'd', pair[0] + 1, pair[1] + 'b', table['a'] + 1)
-            stdout.print(items['a'], 'abc'[1.5], Plain()[0], 5[0], {1}[0])
+            stdout.print(items['a'], 'abc'[1.5], Plain()[0], 5[0], {1}[0], (1, 2)['b'])
     ";
     assert_eq!(
         problems(&program.replace('\'', "\"")),
@@ -693,6 +740,7 @@ fn indexing_fits_what_is_indexed() {
             "`Plain` can't be indexed @ Plain()[0]",
             "an int can't be indexed @ 5[0]",
             "a set can't be indexed @ {1}[0]",
+            "an index must be an int, not a str @ \"b\"",
         ]
     );
     assert_eq!(

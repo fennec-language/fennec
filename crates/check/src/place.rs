@@ -641,6 +641,11 @@ impl FnCx<'_> {
                     crate::messages::LITERAL_HELP.to_owned()
                 } else if let Some(first) = first {
                     first
+                } else if let Some(conversion) = crate::messages::conversion(&declared, &ty) {
+                    format!(
+                        "a name keeps one type: convert it, as `{conversion}`, or use a new name for {}",
+                        a(&ty)
+                    )
                 } else {
                     format!("a name keeps one type: use a new name for {}", a(&ty))
                 }),

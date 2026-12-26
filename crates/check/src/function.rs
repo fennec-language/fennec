@@ -260,6 +260,9 @@ pub(crate) struct FnCx<'c> {
     /// The values being checked whose failure is dealt with where they're written, by a `?` or an
     /// `except`.
     pub(crate) failure_taken: std::collections::HashSet<(u32, u32)>,
+    /// Each whole number written out that's shifted by one that isn't, as the `1` of `1 << count`, by
+    /// the span of the shift: it's what's converted where another size goes.
+    pub(crate) shifted: std::collections::HashMap<(u32, u32), Span>,
     /// The values given to `_`, by span: an `except` block on one needn't give a value.
     pub(crate) discarded: std::collections::HashSet<(u32, u32)>,
     /// The subjects of the `match`es `except` arms are written in as, by span, so a case they
@@ -364,6 +367,7 @@ impl<'c> FnCx<'c> {
             except_chain: std::collections::HashSet::new(),
             template_values: std::collections::HashSet::new(),
             failure_taken: std::collections::HashSet::new(),
+            shifted: std::collections::HashMap::new(),
             discarded: std::collections::HashSet::new(),
             except_subjects: std::collections::HashSet::new(),
             except_refused: std::collections::HashSet::new(),
@@ -943,7 +947,19 @@ impl<'c> FnCx<'c> {
             return;
         }
         let actual = self.checker.with_function_types(actual);
-        self.error(crate::messages::mismatch(what, expected, &actual, span));
+        let said = crate::messages::mismatch(what, expected, &actual, span);
+        self.error(self.shift_converted(said, expected, span));
+    }
+
+    /// What's said of a value that isn't the `expected` size of integer, with what converts it when
+    /// it's a shift of a number written out, as `1 << count`.
+    pub(crate) fn shift_converted(&self, said: Diagnostic, expected: &Type, span: Span) -> Diagnostic {
+        match self.shifted.get(&(span.start, span.end)) {
+            Some(shifted) if matches!(expected, Type::Sized(num) if !num.is_float()) => {
+                crate::messages::shifted_as(said, expected, *shifted)
+            }
+            _ => said,
+        }
     }
 
     /// Whether this is a list, set or dict of items that were refused, as `[1, "a"]` says it mixes

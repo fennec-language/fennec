@@ -28,11 +28,20 @@ def main(stdout: Stdout) fails Late:
     stdout.print([f"{i} {unit.name}" for i, unit in enumerate(parallel(units)) if i % 9 == 1])
     stdout.print([unit.maybe for unit in parallel(units) if unit.at < 5])
     stdout.print([unit for unit in parallel(units) if unit.at > 100])
-    stdout.print({x % 7 for x in parallel(xs)}, {unit.name[:15] for unit in parallel(units) if unit.at % 2 == 0})
+    stdout.print(
+        {x % 7 for x in parallel(xs)},
+        {unit.name[:15] for unit in parallel(units) if unit.at % 2 == 0},
+    )
     stdout.print({unit.name: unit.at for unit in parallel(units) if unit.at < 4})
     stdout.print({unit.at % 5: unit.name for unit in parallel(units)})
-    stdout.print(sum(x for x in parallel(xs) if x % 5 == 0), sum((x for x in parallel(xs) if x > 5000), start=7))
-    stdout.print(sum(float(x) * 0.1 for x in parallel(xs) if x % 5 == 0), sum(float(x) * 0.1 for x in parallel(xs)))
+    stdout.print(
+        sum(x for x in parallel(xs) if x % 5 == 0),
+        sum((x for x in parallel(xs) if x > 5000), start=7),
+    )
+    stdout.print(
+        sum(float(x) * 0.1 for x in parallel(xs) if x % 5 == 0),
+        sum(float(x) * 0.1 for x in parallel(xs)),
+    )
     stdout.print(all_of(xs)?[:5], summed(xs)?, by_name(xs)?)
     more = [n for n in range(1100)]
     why = all_of(more) except failed: [0 - len(failed.why)]
@@ -45,9 +54,17 @@ def main(stdout: Stdout) fails Late:
         seen += 1
         if seen == 3: break
     long = [f"text {n} of some length" for n in range(6000)]
-    stdout.print(sum(len(text) for text in (text + "!" for text in parallel(long) if text[5] == "3")))
-    stdout.print(max(len(text) for text in parallel(long) if text[5] == "3"), any(text == "x" for text in parallel(long) if len(text) > 3))
+    stdout.print(
+        sum(len(text) for text in (text + "!" for text in parallel(long) if text[5] == "3")),
+    )
+    stdout.print(
+        max(len(text) for text in parallel(long) if text[5] == "3"),
+        any(text == "x" for text in parallel(long) if len(text) > 3),
+    )
     shorts = [text for text in (text for text in parallel(long) if len(text) < 0)]
     stdout.print(shorts)
     pairs = [(i, f"p{i}") for i in range(20)]
-    stdout.print([b for a, b in parallel(pairs) if a % 5 == 0], {(a, b) for a, b in parallel(pairs) if a % 9 == 0})
+    stdout.print(
+        [b for a, b in parallel(pairs) if a % 5 == 0],
+        {(a, b) for a, b in parallel(pairs) if a % 9 == 0},
+    )

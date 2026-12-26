@@ -70,7 +70,8 @@ def main(stdout: Stdout) fails Late:
     xs = [n for n in range(900)]
     shared count = Count(0)
     counted(xs, count)
-    lock count: stdout.print(count.seen)
+    lock count:
+        stdout.print(count.seen)
     units = [Unit(f"a unit called {i}", i, [f"tag {i}"]) for i in range(40)]
     after = grown(units)
     stdout.print(after)
@@ -80,7 +81,9 @@ def main(stdout: Stdout) fails Late:
     stdout.print(found(xs, 700, seen))
     stdout.print(found([5, 4, 3], 3, seen), found([], 3, seen))
     stdout.print(seen_by(xs)?)
-    why = tried([Unit(f"unit {i}", 996 + i, []) for i in range(6)]) except failed: [Unit(failed.why, 0, [])]
+    why = tried([Unit(f"unit {i}", 996 + i, []) for i in range(6)]) except failed: [
+        Unit(failed.why, 0, []),
+    ]
     stdout.print(why)
     more = seen_by([n for n in range(1100)]) except failed: 0 - len(failed.why)
     stdout.print(more)

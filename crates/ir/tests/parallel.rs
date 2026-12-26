@@ -240,10 +240,12 @@ def main(stdout: Stdout) fails Late:
     halve(ref xs)?
 ";
     let program = lowered(source, OUTLINED).unwrap();
-    assert_eq!(lifted(&program).len(), 3, "{:?}", program.functions);
+    // One that can fail has a second function round it, which hands a failure over.
+    assert_eq!(lifted(&program).len(), 4, "{:?}", program.functions);
     let range = |of: &str| {
         let start = format!("{of}.");
-        builtins(lifted(&program).into_iter().find(|range| range.name.starts_with(&start)).unwrap())
+        let ranges = lifted(&program).into_iter().filter(|range| range.name.starts_with(&start));
+        ranges.flat_map(builtins).collect::<Vec<_>>()
     };
     let hidden =
         |of: &str| range(of).into_iter().filter(|name| name.starts_with("parallel.")).collect::<Vec<_>>();
@@ -344,22 +346,6 @@ def main(stdout: Stdout):
 }
 
 #[test]
-fn a_body_that_leaves_early_or_can_fail_stays_an_ordinary_loop() {
-    for body in [
-        "if x > 1.0:\n            break\n        stdout.print(x)",
-        "if x > 1.0:\n            continue\n        stdout.print(x)",
-    ] {
-        let source = format!(
-            "def scale(stdout: Stdout, xs: list[float]):\n    for x in parallel(xs):\n        {body}\n\n\
-             def main(stdout: Stdout):\n    scale(stdout, [1.0])\n"
-        );
-        let program = lowered(&source, OUTLINED).unwrap();
-        assert_eq!(lifted(&program).len(), 0, "{body}");
-        assert_eq!(parallel_calls(function_named(&program, "scale").unwrap()).len(), 0, "{body}");
-    }
-}
-
-#[test]
 fn without_the_option_nothing_is_lifted_and_lowering_is_unchanged() {
     let mut module = fennec_syntax::parse(SCALE).unwrap();
     let checked = fennec_check::check_and_resolve(&mut module).unwrap();
@@ -367,22 +353,6 @@ fn without_the_option_nothing_is_lifted_and_lowering_is_unchanged() {
     assert_eq!(plain, lower_with(&module, &checked, Options::default()));
     assert_eq!(lifted(&plain).len(), 0);
     assert_eq!(parallel_calls(function_named(&plain, "scale").unwrap()).len(), 0);
-}
-
-#[test]
-fn a_sum_with_an_if_adds_into_a_name_of_its_own_and_stays_an_ordinary_loop() {
-    // Lowered as a loop adding into a name from outside it, which a range would only change a
-    // copy of.
-    let source = "\
-def left(xs: list[int], above: int) -> int:
-    return sum(x for x in parallel(xs) if x > above)
-
-def main(stdout: Stdout):
-    stdout.print(left([1, 5, 9], 4))
-";
-    let program = lowered(source, OUTLINED).unwrap();
-    assert_eq!(lifted(&program).len(), 0);
-    assert_eq!(parallel_calls(function_named(&program, "left").unwrap()).len(), 0);
 }
 
 #[test]
@@ -427,8 +397,8 @@ def main(stdout: Stdout):
 
 /// `(f(x) for x in parallel(xs))` read by a loop is a stream: a generator of its own that starts
 /// the runtime's stream, takes its chunks and ends it, rather than fused into the loop, which
-/// would run it in order. Its range puts each item at its place in the chunk. With an `if` it
-/// runs in order as before, and so does all of it when the backend doesn't lift `parallel`.
+/// would run it in order. Its range puts each item at its place in the chunk. Where the backend
+/// doesn't lift `parallel`, it runs in order.
 #[test]
 fn a_parallel_generator_expression_is_read_as_a_stream() {
     let program = lowered(STREAMS, OUTLINED).unwrap();
@@ -444,7 +414,10 @@ fn a_parallel_generator_expression_is_read_as_a_stream() {
     }
     let range = lifted(&program).into_iter().find(|range| range.name.starts_with("total.")).unwrap();
     assert_eq!(builtins(range), ["parallel.put"]);
-    assert!(!names.iter().any(|name| name.starts_with("kept.stream#")), "{names:?}");
+    // With an `if`, each range puts a list of what it kept.
+    assert!(names.iter().any(|name| name.starts_with("kept.stream#")), "{names:?}");
+    let range = lifted(&program).into_iter().find(|range| range.name.starts_with("kept.")).unwrap();
+    assert_eq!(builtins(range), ["parallel.put", "list.append"]);
     let unlifted = Options { outline_parallel: false, ..OUTLINED };
     let plain = lowered(STREAMS, unlifted).unwrap();
     assert!(!plain.functions.iter().any(|function| function.name.contains(".stream#")));

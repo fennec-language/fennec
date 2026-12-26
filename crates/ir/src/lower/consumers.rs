@@ -290,8 +290,8 @@ impl Lowering<'_> {
         let before = self.retyped.len();
         self.retyped.push((over.span, held.clone()));
         self.retyped.push((each.span, Type::Float));
-        let named = self.declare(&listed, held);
-        self.emit(InstKind::Copy { dest: named, value: Operand::Local(list) }, at);
+        let dest = self.declare(&listed, held);
+        self.emit(InstKind::Copy { dest, value: Operand::Local(list) }, at);
         let parts = Written { elem: &each, names: &names, iter: &over, cond: None };
         let added = self.summing_floats(&format!("\0sum{}", at.start), start, &parts, at);
         self.retyped.truncate(before);

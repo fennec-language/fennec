@@ -40,7 +40,7 @@
 use std::collections::HashMap;
 
 use fennec_check::Type;
-use fennec_syntax::{BinOp, Expr, ExprKind, Span, Stmt, StmtKind, visit};
+use fennec_syntax::{BinOp, CompKind, Expr, ExprKind, Span, Stmt, StmtKind, visit};
 
 use super::collections::Parts;
 use super::generics::FunctionInstance;
@@ -154,7 +154,9 @@ impl Ends {
                 StmtKind::Break => self.breaks = true,
                 StmtKind::Continue => self.continues = true,
                 StmtKind::If { branches, otherwise } => {
-                    branches.iter().for_each(|(_, block)| self.find_in(block));
+                    for (_, block) in branches {
+                        self.find_in(block);
+                    }
                     self.find_in(otherwise.as_deref().unwrap_or_default());
                 }
                 StmtKind::With { body, .. } | StmtKind::OnFailure { body, .. } => self.find_in(body),
@@ -278,6 +280,17 @@ pub(super) enum Gives<'e> {
     List,
     SetOrDict,
     Sum(Option<&'e Expr>),
+}
+
+impl Gives<'_> {
+    /// What a comprehension of this kind makes, but a generator, whose items come one at a time.
+    pub(super) fn of(kind: CompKind) -> Option<Self> {
+        match kind {
+            CompKind::List => Some(Gives::List),
+            CompKind::Set | CompKind::Dict => Some(Gives::SetOrDict),
+            CompKind::Generator => None,
+        }
+    }
 }
 
 /// What each range's list of what it kept is, in the list that holds them: `None` for a position no
@@ -829,13 +842,10 @@ impl Lowering<'_> {
         let names = [EACH.to_owned()];
         self.count_through(&names, (list, item.clone()), None, span, |lowering| {
             let each = lowering.lookup(EACH).map(Operand::Local).ok_or("a range's item has no name")?;
-            let pair = match (item, lowering.local_type(dest)) {
-                (Type::Tuple(pair), Type::Dict(..)) => pair,
-                _ => {
-                    let (name, args) = ("set.add".to_owned(), vec![Operand::Local(dest), each]);
-                    lowering.emit(InstKind::Builtin { dest: None, name, args, changes: true }, span);
-                    return Ok(());
-                }
+            let (Type::Tuple(pair), Type::Dict(..)) = (item, lowering.local_type(dest)) else {
+                let (name, args) = ("set.add".to_owned(), vec![Operand::Local(dest), each]);
+                lowering.emit(InstKind::Builtin { dest: None, name, args, changes: true }, span);
+                return Ok(());
             };
             let mut parts = Vec::new();
             for (at, ty) in pair.iter().enumerate() {
@@ -923,9 +933,7 @@ impl Lowering<'_> {
     /// Whether `expr` is a generator expression lowered as a stream: over `parallel(xs)`, and
     /// nothing in it can fail, when the backend lifts `parallel`. Such a stage isn't fused into the loop reading it, which would run it in order.
     pub(super) fn streams(&self, expr: &Expr) -> bool {
-        let ExprKind::Comprehension {
-            kind: fennec_syntax::CompKind::Generator, elem, names, iter, cond, ..
-        } = &expr.kind
+        let ExprKind::Comprehension { kind: CompKind::Generator, elem, names, iter, cond, .. } = &expr.kind
         else {
             return false;
         };
@@ -1283,17 +1291,8 @@ impl Lowering<'_> {
                     lowering.position(rounds, span)?;
                     lowering.keep(list, (parts, item), span)
                 })?;
-                let kept = self.temporary(kept_type(item));
-                self.emit(InstKind::MakeSome { dest: kept, value: Operand::Local(list) }, span);
-                let at = if matches!(runs, Runs::KeptChunk(..)) {
-                    let first = self.temporary(Type::Int);
-                    self.emit(InstKind::Copy { dest: first, value: Operand::Int(0) }, span);
-                    first
-                } else {
-                    self.position_of_range(out, from, span)?
-                };
-                self.put("parallel.put", (out, at), Operand::Local(kept), span);
-                Ok(())
+                let at = if matches!(runs, Runs::KeptChunk(..)) { None } else { Some(from) };
+                self.put_kept(out, at, (list, item), span)
             }
             Runs::Sum(elem, ty, cond) => {
                 // The first item starts the partial, so a range adds only what's in it, as the
@@ -1306,27 +1305,59 @@ impl Lowering<'_> {
                     // own, like an inner `sum` (#2499).
                     let at = lowering.position(rounds, span)?;
                     let value = lowering.added_if(*cond, (elem, ty), span)?;
-                    let first = lowering.temporary(Type::Bool);
-                    let (lhs, rhs) = (Operand::Local(at), Operand::Local(from));
-                    lowering.emit(InstKind::Binary { dest: first, op: BinOp::Eq, lhs, rhs }, span);
-                    let (starts, adds, joined) =
-                        (lowering.new_block(), lowering.new_block(), lowering.new_block());
-                    let cond = Operand::Local(first);
-                    lowering.finish(crate::Terminator::Branch { cond, then: starts, otherwise: adds });
-                    lowering.current = starts;
-                    lowering.emit(InstKind::Copy { dest: total, value: value.clone() }, span);
-                    lowering.finish(crate::Terminator::Jump(joined));
-                    lowering.current = adds;
-                    let lhs = Operand::Local(total);
-                    lowering.emit(InstKind::Binary { dest: total, op: BinOp::Add, lhs, rhs: value }, span);
-                    lowering.finish(crate::Terminator::Jump(joined));
-                    lowering.current = joined;
+                    lowering.added_to_partial(total, (at, from), value, span);
                     Ok(())
                 })?;
                 self.finish(crate::Terminator::Return(Some(Operand::Local(total))));
                 Ok(())
             }
         }
+    }
+
+    /// Puts `list`, of what a range starting at `from` kept, where it goes in the runtime's list `out`
+    /// for all the ranges, or first in a stream's chunk, whose range has no place of its own.
+    fn put_kept(
+        &mut self,
+        out: LocalId,
+        from: Option<LocalId>,
+        (list, item): (LocalId, &Type),
+        span: Span,
+    ) -> Lowered<()> {
+        let kept = self.temporary(kept_type(item));
+        self.emit(InstKind::MakeSome { dest: kept, value: Operand::Local(list) }, span);
+        let at = if let Some(from) = from {
+            self.position_of_range(out, from, span)?
+        } else {
+            let first = self.temporary(Type::Int);
+            self.emit(InstKind::Copy { dest: first, value: Operand::Int(0) }, span);
+            first
+        };
+        self.put("parallel.put", (out, at), Operand::Local(kept), span);
+        Ok(())
+    }
+
+    /// A sum's partial in a round: its first `value` starts `total`, and the rest are added.
+    fn added_to_partial(
+        &mut self,
+        total: LocalId,
+        (at, from): (LocalId, LocalId),
+        value: Operand,
+        span: Span,
+    ) {
+        let first = self.temporary(Type::Bool);
+        let (lhs, rhs) = (Operand::Local(at), Operand::Local(from));
+        self.emit(InstKind::Binary { dest: first, op: BinOp::Eq, lhs, rhs }, span);
+        let (starts, adds, joined) = (self.new_block(), self.new_block(), self.new_block());
+        let cond = Operand::Local(first);
+        self.finish(crate::Terminator::Branch { cond, then: starts, otherwise: adds });
+        self.current = starts;
+        self.emit(InstKind::Copy { dest: total, value: value.clone() }, span);
+        self.finish(crate::Terminator::Jump(joined));
+        self.current = adds;
+        let lhs = Operand::Local(total);
+        self.emit(InstKind::Binary { dest: total, op: BinOp::Add, lhs, rhs: value }, span);
+        self.finish(crate::Terminator::Jump(joined));
+        self.current = joined;
     }
 
     /// What a round adds to an int's sum: `elem`, or 0 where `cond` leaves it out.

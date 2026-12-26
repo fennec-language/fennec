@@ -27,9 +27,9 @@ def loops(places: list[int], pipe: Channel[int], stdout: Stdout) fails Alone:
     # Left by `continue` or `break`, in a list or numbered.
     for at in parallel(places):
         if at > 1: continue
-        assert told(at, pipe) == 1
+        _ = met(at, pipe)?
     for i, at in enumerate(parallel(places[:2])):
-        assert told(i, pipe) == 1
+        _ = met(i, pipe)?
         if at == 5: break
     # Its items changed, by a body that may fail.
     mut units = [Unit(at, 0) for at in places]

@@ -825,7 +825,7 @@ impl Emit<'_, '_, '_> {
 
     /// The character whose first byte is at `lead_at`, as an inline header: one byte for ASCII,
     /// up to four otherwise. What follows the last character is never read.
-    fn char_header_at(&mut self, lead_at: &str, whole_ascii: Option<&str>) -> String {
+    pub(crate) fn char_header_at(&mut self, lead_at: &str, whole_ascii: Option<&str>) -> String {
         let lead = self.temp();
         self.line(&format!("{lead} = load i8, ptr {lead_at}"));
         // An ASCII character is its byte, with byte 23 saying one byte. It's joined whole with a
@@ -1220,7 +1220,7 @@ more:
     }
 
     /// Whether a header's text is all ASCII, so a character's place is its byte's.
-    fn header_ascii(&mut self, header: &str) -> String {
+    pub(crate) fn header_ascii(&mut self, header: &str) -> String {
         use fennec_rt::embed::layout::{TEXT_BYTES, TEXT_CHARS};
         let in_block = self.header_in_block(header);
         let inline = self.inline_ascii(header);

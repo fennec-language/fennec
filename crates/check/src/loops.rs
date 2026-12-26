@@ -17,6 +17,7 @@ use crate::Body;
 use crate::builtins;
 use crate::checker::Checker;
 use crate::ref_names::RefNames;
+use crate::stmt::followed;
 use crate::types::Type;
 pub(crate) use fennec_syntax::read::stmt_exprs as exprs;
 use fennec_syntax::read::{all_cases, blocks_under, line_cases, stmt_exprs};
@@ -263,6 +264,11 @@ impl Loops<'_, '_> {
                 // Given a new value, a list isn't the one `for ref` puts each item back into.
                 if *is_mut {
                     given_new_values(block, &mut changes);
+                } else {
+                    // Another loop goes on over what it started with when a name it's in is given a
+                    // new value, and so when a place that stood for the name is.
+                    let whole = given_for_a_name(block);
+                    changes.retain(|(_, span)| !whole.contains(span));
                 }
                 for (looped, written) in looped_over(iter) {
                     let shown = shown_place(written);
@@ -1043,6 +1049,24 @@ pub(crate) fn given_new_values(stmts: &[Stmt], found: &mut Vec<(Place, Span)>) {
             given_new_values(block, found);
         }
     }
+}
+
+/// Where some statements give a new value to all of a place that a name stood for before it was
+/// written in (`ref_lowering`).
+fn given_for_a_name(stmts: &[Stmt]) -> Vec<Span> {
+    let mut all = Vec::new();
+    statements(stmts, &mut all);
+    let mut found = Vec::new();
+    for stmt in all {
+        let StmtKind::Assign { target, .. } = &stmt.kind else { continue };
+        let targets = match &target.kind {
+            ExprKind::Tuple(items) => items.iter().collect(),
+            _ => vec![target],
+        };
+        let stood = |target: &&Expr| !matches!(target.kind, ExprKind::Name(_)) && followed(target).is_some();
+        found.extend(targets.into_iter().filter(stood).map(|target| target.span));
+    }
+    found
 }
 
 /// Each `ref name = place` in some statements, with the span of its place.

@@ -6,3 +6,6 @@ Dijkstra Dijkstra
 gone
 left
 Room(host="Ada", seats=[Seat(guest=None, bill="2 coins"), Seat(guest="guest 1 2", bill="2 coins")], best=Seat(guest=None, bill=0))
+no one Grace
+4
+10

@@ -1080,14 +1080,18 @@ impl FnCx<'_> {
         if !self.checker.program.type_info(owner)?.def.fields.iter().any(|field| field.name == name) {
             return None;
         }
-        // A field checked for None, as in `if button.on_click is not None:`, is what it holds.
+        // A field checked for None, as in `if button.on_click is not None:`, is what it holds, and so
+        // is one a `ref` name stood for, where the name was.
         let checked = path(object).and_then(|path| self.lookup(&format!("{path}.{name}")));
-        let field = if let Some((held, _)) = checked {
+        let kind =
+            ExprKind::Attr { object: Box::new(object.clone()), name: name.to_owned(), optional: false };
+        let stood_for = self.known_in_place(&Expr { kind, span: step });
+        let field = if let Some(held) = stood_for.or(checked.map(|(held, _)| held)) {
             held
         } else {
             self.checker.field_type(owner, None, name).substitute(&self.checker.program.type_args(ty))
         };
-        let field = self.checker.settled(&field);
+        let field = self.checker.with_function_types(&field);
         let Type::Arrow(params, returns) = &field else { return None };
         self.private_member(owner, name, step);
         self.record(step, &field);

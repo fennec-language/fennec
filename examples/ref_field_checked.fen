@@ -10,6 +10,13 @@ struct Room:
     seats: list[Seat]
     best: Seat? = None
 
+struct Bell:
+    others: list[((int) -> int)?]
+    ring: ((int) -> int)? = None
+
+def twice(times: int) -> int:
+    return times * 2
+
 def leave(ref guest: str?):
     guest = None
 
@@ -60,3 +67,20 @@ def main(stdout: Stdout):
         leave(ref room.best.guest)
         stdout.print(room.best.guest else "left")
     stdout.print(room)
+
+    # A name known to hold nothing is still a `str?`, given to another name.
+    ref last = room.seats[1].guest
+    last = None
+    mut next = last
+    next = "Grace"
+    stdout.print(last else "no one", next)
+
+    # A function that may be missing is called by the name that was checked.
+    mut bell = Bell([None, twice])
+    ref ring = bell.ring
+    if ring is None:
+        ring = twice
+    stdout.print(ring(2))
+    ref other = bell.others[1]
+    if other is not None:
+        stdout.print(other(5))

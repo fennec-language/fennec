@@ -395,10 +395,11 @@ fn standing_for(place: &Expr) -> Expr {
 }
 
 /// Where a field is written in for a name that stood for it: a span of its own like any other,
-/// but one long. No field is written in one letter, so nothing else has one.
+/// but one long. No field is written in one letter, so nothing else has one. Neither end is where
+/// anything else is: a call of what the field holds is given spans from both (`fields_called`).
 fn here_for_a_name(near: Span) -> Span {
-    let at = here(near);
-    Span { start: at.start, end: at.start + 1 }
+    let end = here(near).start;
+    Span { start: here(near).start, end }
 }
 
 /// Whether the field at `span` was written in for a name that stood for it.

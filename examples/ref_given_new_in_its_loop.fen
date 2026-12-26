@@ -1,0 +1,48 @@
+# A loop goes on over what it started with when a `ref` name for what holds it is given a new value,
+# as it does when any other name is.
+
+struct Bag:
+    items: list[str]
+    name: str
+
+struct Box:
+    held: Bag
+    many: list[Bag]
+    maybe: list[str]?
+
+def text(n: int) -> str:
+    return f"{n} is long enough for a block of its own"
+
+def main(stdout: Stdout):
+    mut box = Box(
+        Bag([text(1), text(2), text(3)], "a"),
+        [Bag([text(4), text(5)], "b")],
+        [text(6), text(7)],
+    )
+    ref bag = box.held
+    for item in bag.items:
+        if item == text(2):
+            bag = Bag([text(8)], "other")
+        stdout.print(item, len(bag.items))
+    ref one = box.many[0]
+    for at, item in enumerate(one.items):
+        one = Bag([text(at)], "again")
+        stdout.print(item, one)
+    ref maybe = box.maybe
+    if maybe is not None:
+        for item in maybe:
+            maybe = [item, item]
+            stdout.print(item, len(maybe))
+            maybe = None
+    ref items = box.held.items
+    for item in items:
+        items = [item, text(10)]
+        stdout.print(item)
+    for left, right in zip(items, items):
+        items = [right]
+        stdout.print(left, right)
+    ref name = box.held.name
+    for letter in name:
+        name = f"{name}{letter}"
+    stdout.print(name)
+    stdout.print(box)

@@ -10,7 +10,7 @@ use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Module, Sources, Span};
 
 use crate::Lint;
 use crate::lookups::pure;
-use crate::rewrites::written;
+use crate::rewrites::raw;
 use crate::typed::Types;
 
 /// An `==` or `!=` with the same name or field on both sides, as the operator, that value, and
@@ -20,8 +20,8 @@ fn self_compared(expr: &Expr, sources: &Sources) -> Option<(BinOp, Span, String)
     if !matches!(lhs.kind, ExprKind::Name(_) | ExprKind::Attr { .. }) || !pure(lhs) {
         return None;
     }
-    let text = written(sources, lhs.span)?;
-    (Some(&text) == written(sources, rhs.span).as_ref()).then_some((*op, lhs.span, text))
+    let text = raw(sources, lhs.span)?;
+    (Some(&text) == raw(sources, rhs.span).as_ref()).then_some((*op, lhs.span, text))
 }
 
 pub(crate) fn of(module: &Module, sources: &Sources, types: &Types<'_>) -> Vec<Lint> {

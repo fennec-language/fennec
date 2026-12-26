@@ -727,6 +727,12 @@ impl Resolver<'_> {
             }
             return;
         }
+        // `ParseError.NotANumber`: a type, not a module, which the checker says has no such case.
+        if module.starts_with(char::is_uppercase) && !module.contains('.') {
+            let used = module.to_owned();
+            self.name(&used, span);
+            return;
+        }
         // `physics.Kind.One`: one of the cases of a type in a module imported whole.
         if let Some((module, ty)) = module.rsplit_once('.')
             && let Some(&owner) = self.modules.get(module)

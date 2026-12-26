@@ -4,6 +4,8 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **`fennec fix` keeps both brackets around an operand.** `(low + high).len()` became `(len(low + high)`, which doesn't parse, and so could a call given `(3)`. More of the linter's fixes are made where an operand is in brackets, as `(a or b) == False` to `not (a or b)`, and the caret under a mistake starts at the bracket. A fix that would leave a file that doesn't parse isn't made.
+- **Four slips in a `case` say what to write:** `case count: int:`, `case LIMIT:` where `LIMIT` is a constant, `case (1 | 2):`, and a case of a type that has none, which said to import the type.
 - **A function that can fail can give back a dict or a set keyed by lists, sets, dicts, `bytes` or a type holding itself,** as `pack.loads[dict[list[str], int]](data)?` does. It passed `fennec check`, and the build stopped with "this is a bug in the compiler".
 - **Saving a union whose types' names don't tell them apart is refused by `std.pack` too,** as it is by JSON and TOML: `list[int] | str`, `u8 | str` or `Pair[int] | int`. It passed `fennec check`, and couldn't be built. The error says to save an enum with a case for each type.
 - **A type parameter inside a union is worked out from what's given:** `size([1, 2])` where `def size[T](items: list[T] | str)`. It was refused, as `items` "should be a `list[value] | str`". And where nothing given says what a type parameter is, as in `size("text")`, the check says so, where only the build did.

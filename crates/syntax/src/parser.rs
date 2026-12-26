@@ -7,6 +7,8 @@ mod pattern;
 mod stmt;
 mod template;
 
+use std::collections::HashMap;
+
 use crate::ast::{
     Case, ExprKind, Extension, Field, FnDef, Generic, Import, Interface, Item, Module, OPTIONAL, Param, Stmt,
     StmtKind, TestDef, TypeDef, TypeExpr,
@@ -344,6 +346,10 @@ pub(crate) struct Parser {
     /// `x.f().g()`. Past `NESTING_LIMIT`, reading stops with an error, as everything that walks the
     /// tree after, here and in the checker, the formatter and the compiler, would run out of stack.
     depth: usize,
+    /// Each expression written in brackets of its own, by its span, with the span its brackets
+    /// cover. The tree holds the expression alone, and what's built around it starts and ends at
+    /// its brackets: `(a + b).size` is all of that, not `a + b).size`.
+    bracketed: HashMap<Span, Span>,
 }
 
 /// How deep a program may nest, counted as `Parser::depth` counts it. Real code nests a few dozen
@@ -373,7 +379,13 @@ impl Parser {
             old_pub: Vec::new(),
             value_at_top: false,
             depth: 0,
+            bracketed: HashMap::new(),
         }
+    }
+
+    /// Where an expression is written, the brackets around it included.
+    fn whole(&self, expr: &crate::ast::Expr) -> Span {
+        self.bracketed.get(&expr.span).copied().unwrap_or(expr.span)
     }
 
     /// One level deeper, or an error past `NESTING_LIMIT`. Whoever goes deeper comes back up with

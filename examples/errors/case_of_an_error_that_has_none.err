@@ -1,0 +1,7 @@
+error: this case can't match: a ParseError has no cases, so it's never `.NotANumber`
+ --> examples/errors/case_of_an_error_that_has_none.fen:9:13
+  |
+9 |             case ParseError.NotANumber: return
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: write a ParseError here instead, or `case _:` for anything else

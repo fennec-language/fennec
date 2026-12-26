@@ -66,7 +66,7 @@ impl Parser {
             if made == Formed::Fallback {
                 return Err(mixed_else(&otherwise));
             }
-            let span = value.span.to(otherwise.span);
+            let span = self.whole(&value).to(self.whole(&otherwise));
             let kind = ExprKind::Cond {
                 then: Box::new(value),
                 cond: Box::new(cond),
@@ -97,7 +97,7 @@ impl Parser {
                     default
                 }
             };
-            let span = value.span.to(default.span);
+            let span = self.whole(&value).to(self.whole(&default));
             let kind = ExprKind::Else { value: Box::new(value), default: Box::new(default), except: false };
             return Ok((Expr { kind, span }, Formed::Fallback));
         }
@@ -112,7 +112,7 @@ impl Parser {
                 ));
             }
             let handler = self.except_handler()?;
-            let span = value.span.to(handler.span);
+            let span = self.whole(&value).to(handler.span);
             let kind = ExprKind::Else { value: Box::new(value), default: Box::new(handler), except: true };
             return Ok((Expr { kind, span }, Formed::Fallback));
         }
@@ -272,7 +272,7 @@ impl Parser {
         {
             return Err(self.arrow_changes_a_name(&body, *punct));
         }
-        let span = start.to(body.span);
+        let span = start.to(self.whole(&body));
         Ok(Some(Expr { kind: ExprKind::Lambda { params, body: Box::new(body) }, span }))
     }
 
@@ -310,6 +310,11 @@ impl Parser {
         (self.peek_at(at + 1) == &Tok::P(Punct::FatArrow)).then_some((params, at + 2))
     }
 
+    fn binary(&self, op: BinOp, lhs: Expr, rhs: Expr) -> Expr {
+        let span = self.whole(&lhs).to(self.whole(&rhs));
+        Expr { kind: ExprKind::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs) }, span }
+    }
+
     pub(super) fn or_expr(&mut self) -> Result<Expr, Diagnostic> {
         let mut lhs = self.and_expr()?;
         let mut links = 0;
@@ -317,7 +322,7 @@ impl Parser {
             self.deeper()?;
             links += 1;
             let rhs = self.and_expr()?;
-            lhs = binary(BinOp::Or, lhs, rhs);
+            lhs = self.binary(BinOp::Or, lhs, rhs);
         }
         self.depth -= links;
         Ok(lhs)
@@ -330,7 +335,7 @@ impl Parser {
             self.deeper()?;
             links += 1;
             let rhs = self.not_expr()?;
-            lhs = binary(BinOp::And, lhs, rhs);
+            lhs = self.binary(BinOp::And, lhs, rhs);
         }
         self.depth -= links;
         Ok(lhs)
@@ -340,7 +345,7 @@ impl Parser {
         let start = self.span();
         if self.eat_kw(Kw::Not) {
             let expr = self.nested(Self::not_expr)?;
-            let span = start.to(expr.span);
+            let span = start.to(self.whole(&expr));
             return Ok(Expr { kind: ExprKind::Unary { op: UnaryOp::Not, expr: Box::new(expr) }, span });
         }
         self.comparison()
@@ -355,9 +360,9 @@ impl Parser {
             self.deeper()?;
             links += 1;
             let rhs = self.bit_or()?;
-            let pair = binary(op, lhs, rhs.clone());
+            let pair = self.binary(op, lhs, rhs.clone());
             chain = Some(match chain {
-                Some(previous) => binary(BinOp::And, previous, pair),
+                Some(previous) => self.binary(BinOp::And, previous, pair),
                 None => pair,
             });
             lhs = rhs;
@@ -391,7 +396,7 @@ impl Parser {
             self.deeper()?;
             links += 1;
             let rhs = self.bit_xor()?;
-            lhs = binary(BinOp::BitOr, lhs, rhs);
+            lhs = self.binary(BinOp::BitOr, lhs, rhs);
         }
         self.depth -= links;
         Ok(lhs)
@@ -404,7 +409,7 @@ impl Parser {
             self.deeper()?;
             links += 1;
             let rhs = self.bit_and()?;
-            lhs = binary(BinOp::BitXor, lhs, rhs);
+            lhs = self.binary(BinOp::BitXor, lhs, rhs);
         }
         self.depth -= links;
         Ok(lhs)
@@ -417,7 +422,7 @@ impl Parser {
             self.deeper()?;
             links += 1;
             let rhs = self.shift()?;
-            lhs = binary(BinOp::BitAnd, lhs, rhs);
+            lhs = self.binary(BinOp::BitAnd, lhs, rhs);
         }
         self.depth -= links;
         Ok(lhs)
@@ -439,7 +444,7 @@ impl Parser {
             self.deeper()?;
             links += 1;
             let rhs = self.sum()?;
-            lhs = binary(op, lhs, rhs);
+            lhs = self.binary(op, lhs, rhs);
         }
     }
 
@@ -459,7 +464,7 @@ impl Parser {
             self.deeper()?;
             links += 1;
             let rhs = self.term()?;
-            lhs = binary(op, lhs, rhs);
+            lhs = self.binary(op, lhs, rhs);
         }
     }
 
@@ -481,7 +486,7 @@ impl Parser {
             self.deeper()?;
             links += 1;
             let rhs = self.unary()?;
-            lhs = binary(op, lhs, rhs);
+            lhs = self.binary(op, lhs, rhs);
         }
     }
 
@@ -489,18 +494,18 @@ impl Parser {
         let start = self.span();
         if self.eat_p(Punct::Minus) {
             let expr = self.nested(Self::unary)?;
-            let span = start.to(expr.span);
+            let span = start.to(self.whole(&expr));
             return Ok(Expr { kind: ExprKind::Unary { op: UnaryOp::Neg, expr: Box::new(expr) }, span });
         }
         if self.eat_p(Punct::Tilde) {
             let expr = self.nested(Self::unary)?;
-            let span = start.to(expr.span);
+            let span = start.to(self.whole(&expr));
             return Ok(Expr { kind: ExprKind::Unary { op: UnaryOp::BitNot, expr: Box::new(expr) }, span });
         }
         let base = self.postfix()?;
         if self.eat_p(Punct::StarStar) {
             let exponent = self.nested(Self::unary)?;
-            return Ok(binary(BinOp::Pow, base, exponent));
+            return Ok(self.binary(BinOp::Pow, base, exponent));
         }
         Ok(base)
     }
@@ -515,7 +520,7 @@ impl Parser {
             }
             expr = if self.eat_p(Punct::LParen) {
                 let args = self.call_args()?;
-                let span = expr.span.to(self.expect_p(Punct::RParen)?);
+                let span = self.whole(&expr).to(self.expect_p(Punct::RParen)?);
                 Expr { kind: ExprKind::Call { callee: Box::new(expr), args }, span }
             } else if self.eat_p(Punct::Dot) {
                 // `pair.1`, as some languages read a tuple's item: Fennec reads it with brackets.
@@ -523,14 +528,14 @@ impl Parser {
                     return Err(tuple_item_by_dot(&expr, at, self.prev_span().to(self.span())));
                 }
                 let name = self.field_name("a name after `.`")?;
-                let span = expr.span.to(self.prev_span());
+                let span = self.whole(&expr).to(self.prev_span());
                 Expr { kind: ExprKind::Attr { object: Box::new(expr), name, optional: false }, span }
             } else if self.eat_p(Punct::LBracket) {
                 self.index(expr)?
             } else if self.eat_p(Punct::Question) {
                 let context =
                     if self.eat_kw(Kw::From) { Some(Box::new(self.nested(Self::postfix)?)) } else { None };
-                let span = expr.span.to(self.prev_span());
+                let span = self.whole(&expr).to(self.prev_span());
                 Expr { kind: ExprKind::Try { value: Box::new(expr), context }, span }
             } else {
                 self.depth -= links;
@@ -549,7 +554,7 @@ impl Parser {
             while self.eat_p(Punct::Comma) && !self.at_p(Punct::RBracket) {
                 items.push(self.index_item()?);
             }
-            let span = items.iter().fold(self.prev_span(), |span, item| span.to(item.span));
+            let span = items.iter().fold(self.prev_span(), |span, item| span.to(self.whole(item)));
             start = Some(Box::new(Expr { kind: ExprKind::Tuple(items), span }));
         }
         let slice_end = if self.eat_p(Punct::Colon) {
@@ -564,7 +569,7 @@ impl Parser {
                 "`list(reversed(items))` has them backwards, and `[items[at] for at in range(0, len(items), 2)]` every other one",
             ));
         }
-        let span = object.span.to(self.expect_p(Punct::RBracket)?);
+        let span = self.whole(&object).to(self.expect_p(Punct::RBracket)?);
         let object = Box::new(object);
         let kind = match (slice_end, start) {
             (Some(end), start) => ExprKind::Slice { object, start, end },
@@ -675,7 +680,7 @@ impl Parser {
             return Err(Diagnostic::new("a comprehension has one `for`", self.span())
                 .with_help("build it with one loop inside another, adding each item to a list"));
         }
-        let span = elem.span.to(self.prev_span());
+        let span = self.whole(&elem).to(self.prev_span());
         let kind = ExprKind::Comprehension {
             kind,
             elem: Box::new(elem),
@@ -792,7 +797,9 @@ impl Parser {
         }
         let span = start.to(self.expect_p(Punct::RParen)?);
         if items.len() == 1 && !trailing_comma {
-            return Ok(items.into_iter().next().unwrap_or_else(|| unreachable_tuple(span)));
+            let item = items.into_iter().next().unwrap_or_else(|| unreachable_tuple(span));
+            self.bracketed.insert(item.span, span);
+            return Ok(item);
         }
         Ok(Expr { kind: ExprKind::Tuple(items), span })
     }
@@ -848,11 +855,6 @@ impl Parser {
         let span = start.to(self.expect_p(Punct::RBrace)?);
         Ok(Expr { kind, span })
     }
-}
-
-fn binary(op: BinOp, lhs: Expr, rhs: Expr) -> Expr {
-    let span = lhs.span.to(rhs.span);
-    Expr { kind: ExprKind::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs) }, span }
 }
 
 fn unreachable_tuple(span: Span) -> Expr {

@@ -25,10 +25,25 @@ fn public(def: &FnDef, sources: &Sources) -> bool {
     text.get(line_start..).is_none_or(|line| line.trim_start().starts_with("export "))
 }
 
-/// Where a call's argument starts as written: before `name=` or `ref`, which its value's
-/// span leaves out.
-fn arg_start(text: &str, base: u32, arg: &Arg) -> Option<u32> {
-    let value = usize::try_from(arg.value.span.start.checked_sub(base)?).ok()?;
+/// Where a call's argument is as written: with the brackets around its value, and `name=` or `ref`
+/// before it, which its value's span leaves out. `only` says it's the call's one argument, where
+/// the brackets around it may be the call's.
+fn arg_span(text: &str, base: u32, arg: &Arg, only: bool) -> Option<(u32, u32)> {
+    let mut value = usize::try_from(arg.value.span.start.checked_sub(base)?).ok()?;
+    let mut end = usize::try_from(arg.value.span.end.checked_sub(base)?).ok()?;
+    let mut inside = None;
+    while let Some(before) = text.get(..value)?.trim_end().strip_suffix('(')
+        && let Some(after) = text.get(end..)?.trim_start().strip_prefix(')')
+    {
+        inside = Some((value, end));
+        (value, end) = (before.len(), text.len() - after.len());
+    }
+    if only
+        && !text.get(end..)?.trim_start().starts_with(',')
+        && let Some(inside) = inside
+    {
+        (value, end) = inside;
+    }
     let mut before = text.get(..value)?.trim_end();
     if arg.is_mut {
         before = before.strip_suffix("ref")?;
@@ -37,7 +52,8 @@ fn arg_start(text: &str, base: u32, arg: &Arg) -> Option<u32> {
         before = before.strip_suffix('=')?.trim_end().strip_suffix(name.as_str())?;
     }
     let start = if arg.is_mut || arg.name.is_some() { before.len() } else { value };
-    base.checked_add(u32::try_from(start).ok()?)
+    let at = |place: usize| base.checked_add(u32::try_from(place).ok()?);
+    Some((at(start)?, at(end)?))
 }
 
 /// The edit that takes one item out of a comma-separated list, given each item's start and
@@ -85,7 +101,7 @@ fn at_call(args: &[Arg], index: usize, name: &str, sources: &Sources) -> AtCall 
     let Some(first) = args.first() else { return AtCall::Nothing };
     let Some((text, base, _, _)) = local(sources, first.value.span) else { return AtCall::Unknown };
     let items: Option<Vec<(u32, u32)>> =
-        args.iter().map(|arg| Some((arg_start(text, base, arg)?, arg.value.span.end))).collect();
+        args.iter().map(|arg| arg_span(text, base, arg, args.len() == 1)).collect();
     let Some(items) = items else { return AtCall::Unknown };
     let positional = args.iter().take_while(|arg| arg.name.is_none()).count();
     let at = if index < positional {

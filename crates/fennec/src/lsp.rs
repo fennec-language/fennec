@@ -34,11 +34,11 @@ fn carry(connection: std::os::unix::net::UnixStream) -> ExitCode {
     // The editor's side ends when the editor closes standard input; the daemon then sees the
     // end of the session too. The thread is never waited for: it may be blocked reading from
     // an editor that's already gone.
-    let _editor = std::thread::spawn(move || {
+    let editor = std::thread::Builder::new().spawn(move || {
         let _ = std::io::copy(&mut std::io::stdin().lock(), &mut to_daemon);
         let _ = to_daemon.shutdown(std::net::Shutdown::Write);
     });
-    if forward(connection, &mut std::io::stdout().lock()).is_ok() {
+    if editor.is_ok() && forward(connection, &mut std::io::stdout().lock()).is_ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

@@ -253,6 +253,23 @@ pub fn tests_start() {
         arguments().into_iter().skip(1).filter_map(|number| number.parse().ok()).collect();
     numbers.reverse();
     TESTS.set(numbers);
+    end_with_fennec();
+}
+
+/// Ends a test executable when the `fennec` that started it has gone, since a test may never end by
+/// itself. `fennec` holds the other end of its standard input and writes nothing to it, so a read
+/// of it is over when `fennec` is, however it went. A `fennec test` stopped by `timeout` or an
+/// editor left a test that loops for good running, on a processor of its own.
+///
+/// Where the system won't start the thread, the tests run as they are.
+fn end_with_fennec() {
+    if std::env::var_os("FENNEC_TESTS_HELD").is_none() {
+        return;
+    }
+    let _ = std::thread::Builder::new().spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        end_at_once(1);
+    });
 }
 
 /// The number of the next test to run, or -1 when they've all run.

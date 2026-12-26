@@ -61,7 +61,7 @@ pub use wire::{read, write};
 pub fn serve(input: impl BufRead + Send + 'static, output: &mut dyn Write) -> io::Result<bool> {
     let (sender, received) = mpsc::channel();
     let mut input = input;
-    std::thread::spawn(move || {
+    std::thread::Builder::new().spawn(move || {
         loop {
             let message = read(&mut input);
             let more = matches!(message, Ok(Some(_)));
@@ -69,7 +69,7 @@ pub fn serve(input: impl BufRead + Send + 'static, output: &mut dyn Write) -> io
                 return;
             }
         }
-    });
+    })?;
     let mut session = Session::staged();
     let mut waiting = VecDeque::new();
     loop {

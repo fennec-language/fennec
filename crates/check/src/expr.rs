@@ -6,7 +6,7 @@ use fennec_syntax::{BinOp, CompKind, Diagnostic, Edit, Expr, ExprKind, FStrPart,
 use crate::builtins;
 use crate::function::FnCx;
 use crate::infer::Hole;
-use crate::messages::{bad_spec, describe, might_be_none, unhandled_result, unknown_name};
+use crate::messages::{Inside, bad_spec, describe, might_be_none, unhandled_result, unknown_name};
 use crate::parallel::Rounds;
 use crate::program::TypeKind;
 use crate::stmt::path;
@@ -114,6 +114,7 @@ impl FnCx<'_> {
             }
             ExprKind::Binary { op, lhs, rhs } => {
                 let (left, right) = self.operator_operands(*op, lhs, rhs);
+                self.note_shift(*op, lhs, span);
                 if let Some(joined) = self.text_joined(*op, (lhs, &left), (rhs, &right), span) {
                     self.error(joined);
                     return Type::Unknown;
@@ -582,6 +583,11 @@ impl FnCx<'_> {
             .with_help(format!("take one, or a function that makes one, as `make: () -> {name}`"));
         }
         let mut problem = unknown_name(name, span);
+        if problem.help.is_none()
+            && let Some(owner) = self.owner_of_case(name)
+        {
+            return problem.with_help(format!("a case of `{owner}` is written with a dot: `.{name}`"));
+        }
         // One a std module written in Fennec exports, imported to be used.
         if problem.help.is_none()
             && let [first, ..] = self.std_exporters(name, span).as_slice()
@@ -601,6 +607,14 @@ impl FnCx<'_> {
             }
             None => problem,
         }
+    }
+
+    /// The program's one enum or error with a case of this name, as `Open` is written for `.Open`.
+    fn owner_of_case(&self, name: &str) -> Option<&str> {
+        let types = self.checker.program.types.iter().filter(|(_, info)| !info.prelude);
+        let mut owners = types.filter(|(_, info)| info.def.cases.iter().any(|case| case.name == name));
+        let (owner, _) = owners.next()?;
+        owners.next().is_none().then_some(owner)
     }
 
     /// A function called above the one written inside this function by that name, or a name read in
@@ -1145,7 +1159,7 @@ impl FnCx<'_> {
             return result;
         }
         if matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::ShiftLeft | BinOp::ShiftRight) {
-            return self.bits(op, &left, &right, span);
+            return self.bits(op, (&left, &right), span, spans);
         }
         match (&left, &right) {
             (Type::Int, Type::Int) if op == BinOp::Div => {
@@ -1337,7 +1351,8 @@ impl FnCx<'_> {
 
     /// `&`, `|`, `^`, `<<` and `>>` on a type that doesn't define them, which only work on ints, both
     /// sides of one size.
-    fn bits(&mut self, op: BinOp, left: &Type, right: &Type, span: Span) -> Type {
+    fn bits(&mut self, op: BinOp, sides: (&Type, &Type), span: Span, spans: (Span, Span)) -> Type {
+        let (left, right) = sides;
         if let Type::Sized(num) = left
             && !num.is_float()
         {
@@ -1348,11 +1363,11 @@ impl FnCx<'_> {
             if left == right || *right == Type::Unknown || shift {
                 return left.clone();
             }
-            self.error(mixed_sizes(op, left, right, span));
+            self.error(self.inside_converted(mixed_sizes(op, left, right, span), left, spans.1));
             return Type::Unknown;
         }
         if *left == Type::Int && matches!(right, Type::Sized(num) if !num.is_float()) {
-            self.error(mixed_sizes(op, left, right, span));
+            self.error(self.inside_converted(mixed_sizes(op, left, right, span), right, spans.0));
             return Type::Unknown;
         }
         for side in [left, right] {
@@ -1513,8 +1528,18 @@ impl FnCx<'_> {
         ty.is_collection() || !ty.maybe_none() && self.has_method(ty, "len")
     }
 
+    /// Keeps where the `1` of `1 << count` is, for `sizing`.
+    fn note_shift(&mut self, op: BinOp, shifted: &Expr, span: Span) {
+        if op == BinOp::ShiftLeft && matches!(shifted.kind, ExprKind::Int(_)) {
+            self.sizing.insert((span.start, span.end), Inside::Shifted(shifted.span));
+        }
+    }
+
     pub(crate) fn unary(&mut self, op: UnaryOp, inner: &Expr, span: Span) -> Type {
         let ty = self.expr(inner);
+        if op == UnaryOp::BitNot && matches!(inner.kind, ExprKind::Int(_)) {
+            self.sizing.insert((span.start, span.end), Inside::Flipped(inner.span));
+        }
         match (op, &ty) {
             (_, Type::Unknown)
             | (UnaryOp::Not, Type::Bool)

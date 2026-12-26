@@ -19,11 +19,14 @@ fn json_reads_and_writes_back_the_same() {
 fn json_escapes_read_as_their_characters() {
     let value = Json::parse(r#""\u00e9\ud83e\udd8a\/""#).unwrap();
     assert_eq!(value.as_str(), Some("é🦊/"));
+    // Half a pair by itself, before text, another escape, a whole pair and the end.
+    let halves = Json::parse(r#""\ud83ea\ud83e\n\ud83e\ud83e\udd8a\udd8a\ud83e""#).unwrap();
+    assert_eq!(halves.as_str(), Some("\u{fffd}a\u{fffd}\n\u{fffd}🦊\u{fffd}\u{fffd}"));
 }
 
 #[test]
 fn broken_json_reads_as_nothing() {
-    for text in ["", "{", "[1,]", r#"{"a" 1}"#, "tru", r#""\ud83e""#, "1 2", r#""\x""#] {
+    for text in ["", "{", "[1,]", r#"{"a" 1}"#, "tru", r#""\ud83e\u12""#, "1 2", r#""\x""#] {
         assert_eq!(Json::parse(text), None, "{text}");
     }
     let deep = "[".repeat(1000) + &"]".repeat(1000);

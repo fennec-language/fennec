@@ -1218,6 +1218,12 @@ fn a_mistake_from_another_language_says_what_to_write() {
     let made = format!("{cat}\n    def made() -> Cat:\n        return Cat(name)\n\n{main}");
     assert_eq!(helps(&made), ["give it a value first, as `name = ...`, or check the spelling"]);
 
+    // A case written without its dot.
+    let seat = "enum Seat:\n    Free\n    Held(by: str)\n\ndef main(stdout: Stdout):\n    seat = Seat.Held(\"ann\")\n    stdout.print(";
+    let dotted = "a case of `Seat` is written with a dot: `.Free`";
+    assert_eq!(helps(&format!("{seat}seat == Free)\n")), [dotted]);
+    assert_eq!(helps(&format!("{seat}seat in [Free, .Free])\n")), [dotted]);
+
     let last = "the last line of `main` gives back a value that nothing uses @ len([1])";
     assert_eq!(problems_as_written("def main():\n    len([1])\n"), [last]);
     assert_eq!(problems_as_written("def main():\n    _ = len([1])\n"), Vec::<String>::new());

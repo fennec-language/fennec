@@ -1094,9 +1094,15 @@ impl FnCx<'_> {
         for arg in &plain {
             if !crate::expect::number_literal(&arg.value) {
                 let ty = self.peek_type(&arg.value);
-                if let ty @ (Type::Sized(_) | Type::Float) = self.checker.settled(&ty) {
-                    sized = Some(ty);
-                    break;
+                match self.checker.settled(&ty) {
+                    // One of numbers written out, as `3.0 if fast else 4.0`, is a float until it's
+                    // beside an `f32`.
+                    Type::Float => sized = Some(Type::Float),
+                    ty @ Type::Sized(_) => {
+                        sized = Some(ty);
+                        break;
+                    }
+                    _ => {}
                 }
             }
         }

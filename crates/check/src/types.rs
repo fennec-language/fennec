@@ -532,7 +532,7 @@ impl Type {
     /// `Delivery` beside the library's, or a dependency's, comes through as it is. Several errors
     /// are written joined by `|`, as after `fails`, and nothing as `nothing`. `None` for a type
     /// with no written form.
-    pub(crate) fn written(&self, span: fennec_syntax::Span) -> Option<fennec_syntax::TypeExpr> {
+    pub fn written(&self, span: fennec_syntax::Span) -> Option<fennec_syntax::TypeExpr> {
         use fennec_syntax::TypeExpr;
         let plain =
             |name: &str, args: Vec<TypeExpr>| TypeExpr { name: name.to_owned(), args, optional: false, span };

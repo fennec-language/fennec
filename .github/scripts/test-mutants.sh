@@ -215,6 +215,10 @@ check "and every one of llvm::text's but the one that builds every example" yes 
   "$(tests_for crates/llvm/src/text.rs | tail -n 1 | grep -qF '(test(/^llvm::(text)::/) - test(=llvm::text::the_examples_it_takes_print_what_they_should))' && echo yes || echo no)"
 check "and llvm's modules named for them, a third of its sample, and nothing the checker says" yes \
   "$(tests_for crates/llvm/src/text.rs crates/rt/src/embed/dicts.rs | tail -n 1 | grep -F 'test(/^llvm::(dicts|text)::/)' | grep -F 'test(/^llvm::.*[gx]$/)' | grep -vqF 'newcomers' && echo yes || echo no)"
+check "a change to the commands too keeps the narrow set, and what they say but the error examples" yes \
+  "$(tests_for crates/llvm/src/text.rs crates/fennec/src/run.rs crates/build/src/lib.rs | tail -n 1 | grep -F 'test(/^llvm::.*[gx]$/)' | grep -F 'newcomers' | grep -vqF 'error_examples' && echo yes || echo no)"
+check "and one to the commands alone does" yes \
+  "$(tests_for crates/fennec/src/run.rs | tail -n 1 | grep -F 'test(/^llvm::.*[gx]$/)' | grep -F 'newcomers' | grep -vqF 'error_examples' && echo yes || echo no)"
 check "but its whole set when what comes before it changed too" yes \
   "$(tests_for crates/llvm/src/text.rs crates/ir/src/lower.rs | tail -n 1 | grep -F 'package(fennec-llvm) |' | grep -F 'newcomers' | grep -qF 'test(/^llvm::.*[ghnowx]$/)' && echo yes || echo no)"
 check "the nightly's fennec-llvm runs all of its tests" yes \

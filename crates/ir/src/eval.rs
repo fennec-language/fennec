@@ -13,17 +13,20 @@
 
 mod builtins;
 mod literal;
+mod sizes;
 mod text;
 mod value;
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use fennec_check::Type;
 use fennec_syntax::{BinOp, Diagnostic, Span, UnaryOp};
 
 use crate::{Function, InstKind, LocalId, Operand, Program, Terminator};
 
-pub use literal::{Written, literal};
+pub use literal::{Written, constant_literal};
+use sizes::Sizes;
 pub use value::Value;
 
 /// What working out one constant gave.
@@ -95,6 +98,7 @@ pub(crate) struct Machine<'p> {
     known: HashMap<String, Known>,
     /// Each struct's, error's and enum case's field names, in order, by `Type` or `Type.Case`.
     fields: HashMap<String, Vec<&'p str>>,
+    sizes: Sizes<'p>,
     steps_left: u64,
     depth: usize,
     /// Whether printing does nothing, rather than stopping here.
@@ -119,6 +123,7 @@ impl<'p> Machine<'p> {
             constants: program.constants.iter().map(|function| (function.name.as_str(), function)).collect(),
             known: HashMap::new(),
             fields,
+            sizes: Sizes::new(program),
             steps_left: 0,
             depth: 0,
             quiet: false,
@@ -188,6 +193,7 @@ impl<'p> Machine<'p> {
     fn run(&mut self, function: &'p Function, args: Vec<Value>) -> Ran<(Value, Vec<Value>)> {
         let mut locals = args;
         locals.resize(function.locals.len(), Value::Unit);
+        let sizes = self.sizes.of(function);
         let mut at = 0;
         loop {
             let Some(block) = function.blocks.get(at) else {
@@ -195,7 +201,8 @@ impl<'p> Machine<'p> {
             };
             for inst in &block.insts {
                 self.charge(1)?;
-                self.step(&mut locals, &inst.kind, inst.span)?;
+                sizes::done_here(function, &sizes, &inst.kind)?;
+                self.step(function, &mut locals, &inst.kind, inst.span)?;
             }
             self.charge(1)?;
             at = match &block.end {
@@ -210,7 +217,8 @@ impl<'p> Machine<'p> {
                     return Ok((value, locals));
                 }
                 Terminator::NoMatch { value, span, .. } => {
-                    let shown = text::repr(&read(&locals, value));
+                    let plain = !sizes::sized(&sizes, value);
+                    let shown = if plain { text::repr(&read(&locals, value)) } else { None };
                     return match shown {
                         Some(shown) => fail(format!("no case matches {shown}"), *span),
                         None => not_here("a match no case takes"),
@@ -223,14 +231,22 @@ impl<'p> Machine<'p> {
     }
 
     /// Runs one instruction.
-    fn step(&mut self, locals: &mut [Value], inst: &'p InstKind, span: Span) -> Ran<()> {
+    fn step(
+        &mut self,
+        function: &'p Function,
+        locals: &mut [Value],
+        inst: &'p InstKind,
+        span: Span,
+    ) -> Ran<()> {
         let value = match inst {
             // An optional, a `Some` and an error in a set of error types are the value itself here.
             InstKind::Copy { value, .. }
             | InstKind::MakeSome { value, .. }
             | InstKind::GetSome { value, .. }
             | InstKind::AsError { value, .. } => read(locals, value),
-            InstKind::Unary { op, value, .. } => unary(*op, &read(locals, value), span)?,
+            InstKind::Unary { op, value, .. } => {
+                unary(*op, &read(locals, value), sizes::type_of(function, value), span)?
+            }
             InstKind::Binary { op, lhs, rhs, .. } => {
                 let (lhs, rhs) = (read(locals, lhs), read(locals, rhs));
                 if let Some(size) = joined_size(*op, &lhs, &rhs) {
@@ -286,8 +302,14 @@ impl<'p> Machine<'p> {
                 _ => return not_here("a tuple's item of something that isn't a tuple"),
             },
             InstKind::GetIndex { object, index, .. } => {
-                let (object, index) = (read(locals, object), read(locals, index));
-                item_at(&object, &index, span)?
+                let (held, at) = (read(locals, object), read(locals, index));
+                match item_at(&held, &at, span) {
+                    // Only native code shows such a key as it is.
+                    Err(Stop::Failed(_)) if sizes::sized(&self.sizes.of(function), index) => {
+                        return not_here("a key a dict doesn't have");
+                    }
+                    found => found?,
+                }
             }
             InstKind::Slice { object, start, end, .. } => {
                 let object = read(locals, object);
@@ -601,12 +623,12 @@ fn joined_size(op: BinOp, lhs: &Value, rhs: &Value) -> Option<usize> {
     Some(size(lhs)? + size(rhs)?)
 }
 
-fn unary(op: UnaryOp, value: &Value, span: Span) -> Ran<Value> {
+fn unary(op: UnaryOp, value: &Value, ty: Option<&Type>, span: Span) -> Ran<Value> {
     match (op, value) {
         (UnaryOp::Neg, Value::Int(n)) => n.checked_neg().map(Value::Int).ok_or_else(|| overflow(span)),
         (UnaryOp::Neg, Value::Float(x)) => Ok(Value::Float(-x)),
         (UnaryOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
-        (UnaryOp::BitNot, Value::Int(n)) => Ok(Value::Int(!n)),
+        (UnaryOp::BitNot, Value::Int(n)) => Ok(Value::Int(sizes::flipped(*n, ty))),
         _ => not_here("this operator"),
     }
 }

@@ -109,7 +109,7 @@ impl FnCx<'_> {
                 self.key_fits(&Type::Int, &at, index.span);
                 Type::Int
             }
-            Type::Tuple(items) => self.tuple_item(items, index),
+            Type::Tuple(items) => self.tuple_item(items, index, &at),
             Type::Dict(key, item) => {
                 self.key_fits(key, &at, index.span);
                 item.as_ref().clone()
@@ -191,7 +191,7 @@ impl FnCx<'_> {
 
     /// `pair[0]`: the item's type. The index has to be written as a number, unless every
     /// item has the same type.
-    fn tuple_item(&mut self, items: &[Type], index: &Expr) -> Type {
+    fn tuple_item(&mut self, items: &[Type], index: &Expr, given: &Type) -> Type {
         let at = match index.kind {
             ExprKind::Int(at) => usize::try_from(at).ok(),
             _ => None,
@@ -207,6 +207,7 @@ impl FnCx<'_> {
             return Type::Unknown;
         }
         if let Some(joined) = self.checker.join_all(items) {
+            self.key_fits(&Type::Int, given, index.span);
             return joined;
         }
         self.error(

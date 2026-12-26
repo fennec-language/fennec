@@ -954,7 +954,9 @@ fn sum_needs_a_plus_that_adds_two_items() {
     );
     assert_eq!(
         sum_problems("sum([Tip(cents=1)], start=Tip(cents=0))"),
-        ["`other` should be an int, but this is a Tip @ sum([Tip(cents=1)], start=Tip(cents=0))"]
+        [
+            "the right side of `+` should be an int, but this is a Tip @ sum([Tip(cents=1)], start=Tip(cents=0))"
+        ]
     );
 }
 

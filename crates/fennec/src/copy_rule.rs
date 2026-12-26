@@ -230,7 +230,8 @@ pub(crate) fn bake(module: &mut Module) -> Result<(), Vec<Diagnostic>> {
 
 /// What working out one constant while compiling gave.
 enum Baked {
-    Literal(fennec_syntax::Expr),
+    /// Its value's literal, and its type where the literal alone would say another.
+    Literal(fennec_syntax::Expr, Option<fennec_syntax::TypeExpr>),
     TooLong,
     /// It's worked out when the program starts: its value has no literal, like a `Regex`'s, or
     /// it reaches what the compiler's evaluator doesn't do.
@@ -303,7 +304,10 @@ fn worked_out(resolved: &Module, signatures: &fennec_check::Signatures) -> Vec<(
         }
         let outcome = match worked {
             fennec_ir::eval::Worked::Value(value) => {
-                fennec_ir::eval::literal(&value, &mut written).map_or(Baked::AtStart, Baked::Literal)
+                let constant = program.constants.iter().find(|constant| constant.name == name);
+                constant
+                    .and_then(|it| fennec_ir::eval::constant_literal(&value, &it.returns, &mut written))
+                    .map_or(Baked::AtStart, |(literal, ty)| Baked::Literal(literal, ty))
             }
             fennec_ir::eval::Worked::TooLong => Baked::TooLong,
             fennec_ir::eval::Worked::NotHere(_) => Baked::AtStart,
@@ -325,7 +329,7 @@ fn bake_resolved(
     let mut literals = Vec::new();
     for (name, baked) in worked_out(resolved, signatures) {
         match baked {
-            Baked::Literal(value) => literals.push((name, value)),
+            Baked::Literal(value, ty) => literals.push((name, value, ty)),
             Baked::TooLong => eprintln!(
                 "hint: `{name}` takes more than {CONSTANT_STEPS} steps to work out while compiling, so it's worked out when the program starts"
             ),
@@ -334,10 +338,13 @@ fn bake_resolved(
         }
     }
     for item in &mut module.items {
-        if let fennec_syntax::Item::Const { name, value, .. } = item
-            && let Some((_, literal)) = literals.iter().find(|(baked, _)| baked == name)
+        if let fennec_syntax::Item::Const { name, value, ty, .. } = item
+            && let Some((_, literal, beside)) = literals.iter().find(|(baked, ..)| baked == name)
         {
-            *value = literal.clone();
+            value.clone_from(literal);
+            if ty.is_none() {
+                ty.clone_from(beside);
+            }
         }
     }
     Ok(!literals.is_empty())

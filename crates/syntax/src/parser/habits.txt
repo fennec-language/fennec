@@ -349,6 +349,39 @@ if let .Line(length) = shape: pass
 match count:\n    case 1..5: pass
     a `case` has no range
     name the value and ask with `if`, as `case count if 1 <= count < 5:`
+match pair:\n    case (1..5, _): pass
+    a `case` has no range
+    name the value and ask with `if`, as `case count if 1 <= count < 5:`
+match count:\n    case > 5: pass
+    a `case` has no comparison
+    name the value and ask with `if`, as `case count if count > 2:`
+match count:\n    case not 5: pass
+    a `case` has no comparison
+    name the value and ask with `if`, as `case count if count > 2:`
+match words:\n    case ["d" | "f" as kind, name]: pass
+    a `case` can't name a part it also tests
+    take the part by a name and ask with `if`, as `case [kind, name] if kind in ["d", "f"]:`
+match pair:\n    case (1 as one, _): pass
+    a `case` can't name a part it also tests
+    take the part by a name and ask with `if`, as `case [kind, name] if kind in ["d", "f"]:`
+match pair:\n    case (int(left), _): pass
+    a `case` doesn't test for a built-in type
+    take the value by a name and ask with `is`, as `case (left, right) if left is int:`
+yield 1, 2
+    `yield` gives one value
+    put several in brackets, as `yield (name, age)`
+match left, right:\n    case (1, 2): pass
+    a `match` takes one value
+    put several in brackets, as `match (left, right):`, with `case (1, 2):` under it
+if left, right == 1, 2: pass
+    an `if` asks about one value
+    compare several at once in brackets, as `(left, right) == (1, 2)`, or join two questions with `and`
+while left, right: pass
+    a `while` asks about one value
+    compare several at once in brackets, as `(left, right) == (1, 2)`, or join two questions with `and`
+match count:\n    case 1: pass\n    case else: pass
+    a `match`'s last case takes what the others leave
+    write `case _:`
 match count:\n    case 1 or 2: pass
     a `case` for several values has `|` between them
     write `case 1 | 2:`

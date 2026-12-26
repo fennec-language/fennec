@@ -513,6 +513,12 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
         "len" if matches!(ty, Type::Iterator(..)) => {
             diagnostic.with_help("its items are made as they're asked for: make a list of them first, as `len(list(items))`")
         }
+        "abs" if matches!(ty, Type::Sized(num) if num.is_unsigned()) => {
+            diagnostic.with_help(format!("{} is never below zero: use it as it is", a(ty)))
+        }
+        "abs" if matches!(ty, Type::Sized(_)) => {
+            diagnostic.with_help("make it an int first, which holds every answer: `abs(int(x))`")
+        }
         "length" | "size" | "count" => diagnostic.with_help("use `len(x)`"),
         "add" if matches!(ty, Type::Dict(key, _) if !key.is_known()) => {
             diagnostic.with_help("`{}` is an empty dict: start an empty set as `set[int]()`")
@@ -702,35 +708,105 @@ pub(crate) fn empty_dict_where_a_set_goes(wanted: &Type, span: Span) -> Diagnost
         .with_fix(span, made)
 }
 
-/// An int where a float goes, with the change that converts it.
-fn made_a_float(diagnostic: Diagnostic, span: Span) -> Diagnostic {
-    diagnostic
-        .with_help("convert it with `float(...)`: only a whole number written out is a float by itself")
-        .with_hint_edits(
-            "write `float(...)` around it",
-            vec![
-                fennec_syntax::Edit {
-                    span: Span { start: span.start, end: span.start },
-                    text: "float(".to_owned(),
-                },
-                fennec_syntax::Edit { span: Span { start: span.end, end: span.end }, text: ")".to_owned() },
-            ],
-        )
+/// A number where one of another size goes, as an int where a float or a `u8` does, with the change
+/// that converts it. What isn't two numbers is left as it was.
+pub(crate) fn converted(diagnostic: Diagnostic, wanted: &Type, given: &Type, span: Span) -> Diagnostic {
+    let whole = |ty: &Type| matches!(ty, Type::Int) || matches!(ty, Type::Sized(num) if !num.is_float());
+    let half = |ty: &Type| matches!(ty, Type::Float) || matches!(ty, Type::Sized(num) if num.is_float());
+    let help = match (wanted, given) {
+        (Type::Float, Type::Int) => {
+            "convert it with `float(...)`: only a whole number written out is a float by itself".to_owned()
+        }
+        (Type::Int, given) if half(given) => {
+            return diagnostic.with_help("convert it with int(...), round(...) or math.floor(...)");
+        }
+        (wanted, given) if whole(wanted) && half(given) => {
+            return diagnostic.with_help(format!("make it a whole number first, as `{wanted}(round(x))`"));
+        }
+        (wanted, given) if whole(wanted) && whole(given) && !always_fits(wanted, given) => {
+            format!("convert it with `{wanted}(...)`, which stops the program where the number doesn't fit")
+        }
+        (wanted, given) if (whole(wanted) || half(wanted)) && (whole(given) || half(given)) => {
+            format!("convert it with `{wanted}(...)`: numbers of different sizes never mix on their own")
+        }
+        _ => return diagnostic,
+    };
+    wrapped(diagnostic.with_help(help), wanted, span, "it")
+}
+
+/// How a number is made one of another size, as `u64(...)`, where both are numbers.
+pub(crate) fn conversion(wanted: &Type, given: &Type) -> Option<String> {
+    let number = |ty: &Type| matches!(ty, Type::Int | Type::Float | Type::Sized(_));
+    let half = |ty: &Type| matches!(ty, Type::Float) || matches!(ty, Type::Sized(num) if num.is_float());
+    (number(wanted) && number(given)).then(|| match wanted {
+        Type::Sized(num) if !num.is_float() && half(given) => format!("{wanted}(round(...))"),
+        _ => format!("{wanted}(...)"),
+    })
+}
+
+/// Whether every `given` is a `wanted`, both of them integers.
+fn always_fits(wanted: &Type, given: &Type) -> bool {
+    let size = |ty: &Type| match ty {
+        Type::Sized(num) => (num.bits(), !num.is_unsigned()),
+        _ => (64, true),
+    };
+    let ((wanted, wanted_signed), (given, given_signed)) = (size(wanted), size(given));
+    if wanted_signed == given_signed { wanted >= given } else { wanted_signed && wanted > given }
+}
+
+/// `1 << count` or `~1` where a sized integer goes: the number written out says the size, so that's
+/// what's converted. Converting the whole, as `u64(1 << 63)` or `u8(~1)`, would stop the program,
+/// since it's a negative int by then.
+pub(crate) fn sized_inside(diagnostic: Diagnostic, wanted: &Type, inside: Inside) -> Diagnostic {
+    let (help, at, named) = match inside {
+        Inside::Shifted(at) => {
+            let help =
+                format!("a shift keeps the size of what it shifts: convert that, as `{wanted}(1) << count`");
+            (help, at, "the number shifted")
+        }
+        Inside::Flipped(at) => {
+            let help = format!("`~` keeps the size of what it flips: convert that, as `~{wanted}(1)`");
+            (help, at, "the number flipped")
+        }
+    };
+    wrapped(diagnostic.with_help(help), wanted, at, named)
+}
+
+/// A whole number written out whose size is that of the bit work around it, by its span: the `1` of
+/// `1 << count`, and of `~1`.
+#[derive(Clone, Copy)]
+pub(crate) enum Inside {
+    Shifted(Span),
+    Flipped(Span),
+}
+
+/// The change that writes a conversion to `wanted` around what's at `span`, which `named` names.
+fn wrapped(diagnostic: Diagnostic, wanted: &Type, span: Span, named: &str) -> Diagnostic {
+    let edit = |at, text| fennec_syntax::Edit { span: Span { start: at, end: at }, text };
+    diagnostic.with_hint_edits(
+        format!("write `{wanted}(...)` around {named}"),
+        vec![edit(span.start, format!("{wanted}(")), edit(span.end, ")".to_owned())],
+    )
 }
 
 /// How to turn a list of one type into a list of another, item by item.
-fn each_item_help(wanted: &Type, given: &Type) -> Option<&'static str> {
-    Some(match (wanted, given) {
-        _ if given.maybe_none() && !wanted.maybe_none() => {
-            "an item in it might be None: give each a default with `else`, or leave those out, as `[item for item in items if item is not None]`"
-        }
-        (Type::Int, Type::Sized(_)) => "make each an int, as `[int(each) for each in items]`",
+fn each_item_help(wanted: &Type, given: &Type) -> Option<String> {
+    if given.maybe_none() && !wanted.maybe_none() {
+        return Some(
+            "an item in it might be None: give each a default with `else`, or leave those out, as `[item for item in items if item is not None]`".to_owned(),
+        );
+    }
+    let turned = match (wanted, given) {
+        (Type::Int, Type::Sized(num)) | (Type::Sized(num), Type::Int) if !num.is_float() => wanted,
+        (Type::Sized(num), Type::Int | Type::Float | Type::Sized(_)) if num.is_float() => wanted,
+        (Type::Sized(_), Type::Sized(num)) if !num.is_float() => wanted,
+        (Type::Float, Type::Int | Type::Sized(_)) => wanted,
         (Type::Str, Type::Int | Type::Float | Type::Bool) => {
-            "make each text, as `[str(each) for each in items]`"
+            return Some("make each text, as `[str(each) for each in items]`".to_owned());
         }
-        (Type::Float, Type::Int) => "make each a float, as `[float(each) for each in items]`",
         _ => return None,
-    })
+    };
+    Some(format!("make each {}, as `[{turned}(each) for each in items]`", a(turned)))
 }
 
 pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -> Diagnostic {
@@ -764,12 +840,11 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
             a(expected),
             a(actual)
         )),
-        (Type::Float, Type::Int) => made_a_float(diagnostic, span),
         (Type::List(wanted), Type::List(given)) if let Some(help) = each_item_help(wanted, given) => {
             diagnostic.with_help(help)
         }
-        (Type::Int, Type::Float) => {
-            diagnostic.with_help("convert it with int(...), round(...) or math.floor(...)")
+        (Type::Int | Type::Float | Type::Sized(_), Type::Int | Type::Float | Type::Sized(_)) => {
+            converted(diagnostic, expected, actual, span)
         }
         (Type::Int | Type::Float, Type::Str) => {
             let number = if *expected == Type::Int { "int" } else { "float" };

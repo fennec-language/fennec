@@ -1264,6 +1264,24 @@ fn a_mistake_from_another_language_says_what_to_write() {
             "assert raises(int.parse(\"a\"))",
             "a test asks what a call fails with: write `assert f() fails Missing()`",
         ),
+        (
+            "ends, take = channel[int](4)",
+            "import it from std.concurrent, like `from std.concurrent import channel`",
+        ),
+        ("ages = {ada: 36}", "a key that's text goes in quotes, as `{\"ada\": ...}`"),
+        ("sleep(1s)", "write `clock.sleep(1s)`, and take `clock: Clock` as a parameter of `main`"),
+        (
+            "with launch as tasks:\n        stdout.print(1)",
+            "write `with launch(() => work())?:`: the task has ended when the block does",
+        ),
+        (
+            "heapq.heappop(1)",
+            "`Heap` is in `std.collections`: `heap = Heap.of([3, 1, 2])`, then `heap.push(5)` and `heap.pop()`",
+        ),
+        (
+            "ends = channel[int](4)",
+            "import it from std.concurrent, like `from std.concurrent import channel`",
+        ),
     ] {
         assert_eq!(helps(&format!("def main(stdout: Stdout):\n    {body}\n")), [help], "{body}");
     }
@@ -1398,9 +1416,14 @@ fn a_mistake_with_a_type_that_has_cases_names_its_cases() {
             "def go(rows: list[list[int]]) -> int:\n    return rows[0, 1]\n",
             "index one at a time, as `rows[0][1]`",
         ),
+        ("Names = list[str]\n", "write `type Names = list[str]`"),
+        ("Grid = dict[str, list[(int, Side)]]\n", "write `type Grid = dict[str, list[(int, Side)]]`"),
+        ("Pair = tuple[int, str]\n", "write `type Pair = (int, str)`"),
+        ("Number = int | float\n", "write `type Number = int | float`"),
+        ("Hero = Side\n", "write `type Hero = Side`"),
         (
-            "Names = list[str]\n",
-            "call it to make one, as `list[str]()`, or name the type, as `type Held = list[str]`",
+            "def go():\n    held = dict[str, int]\n    _ = held\n",
+            "call it to make one, as `dict[str, int]()`, or name the type, as `type Held = dict[str, int]`",
         ),
         (
             "Names = 3\n\ndef go(names: Names):\n    _ = names\n",
@@ -1520,4 +1543,20 @@ fn a_name_for_a_type_is_no_value() {
     ] {
         assert_eq!(told(value), (vec![problem.to_owned()], vec![help.to_owned()]));
     }
+}
+
+/// What an import that failed would have brought in is said to be missing once, there.
+#[test]
+fn a_name_whose_import_failed_is_told_of_once() {
+    let program = "from std.concurrent import channel, Receiver\n\ndef take(from_: Receiver[int]) -> Receiver[int]:\n    \
+        return from_\n\ndef main():\n    ends, into = channel[int](4)\n    _ = ends\n    _ = into\n";
+    let told = problems(program);
+    let first: Vec<&str> = told.iter().filter_map(|problem| problem.split(" @ ").next()).collect();
+    assert_eq!(
+        first,
+        [
+            "`std.concurrent` has nothing called `Receiver`",
+            "this lends a Channel[int] for a block, so it's used in a `with`"
+        ]
+    );
 }

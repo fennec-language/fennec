@@ -1154,7 +1154,9 @@ impl Checker {
         if !library && diagnostics.iter().any(|problem| !problem.span.in_prelude()) {
             diagnostics.retain(|problem| !problem.span.in_prelude());
         }
-        diagnostics.sort_by(|a, b| (a.span.start, &a.message).cmp(&(b.span.start, &b.message)));
+        diagnostics.sort_by(|a, b| {
+            (a.span.start, &a.message, a.span.end).cmp(&(b.span.start, &b.message, b.span.end))
+        });
         // The same thing said twice of one place is said once, with the fix either has.
         diagnostics.dedup_by(|again, said| {
             let same = (again.span, &again.message, &again.help, &again.elsewhere)
@@ -2434,9 +2436,19 @@ impl Checker {
                 !signature.returns.is_known() || signature.params.iter().any(|param| !param.ty.is_known())
             })
             .filter_map(|(key, _)| self.program.functions.get(key))
-            .map(|entry| {
-                Diagnostic::new(format!("can't work out the types of `{}`", entry.def.name), entry.def.span)
-                    .with_help("write its parameters' types and its return type")
+            .map(|entry| match entry.def.params.first() {
+                // `def heal(self):` at the left edge of the file.
+                Some(first) if first.is_self && entry.owner.is_none() => {
+                    let name = &entry.def.name;
+                    Diagnostic::new("only a method has a `self`", first.span).with_help(format!(
+                        "put `def {name}` under a type's fields, 4 spaces in, or take a value by a name with its type, as `def {name}(unit: Unit)`"
+                    ))
+                }
+                _ => {
+                    let message = format!("can't work out the types of `{}`", entry.def.name);
+                    Diagnostic::new(message, entry.def.span)
+                        .with_help("write its parameters' types and its return type")
+                }
             })
             .collect();
         self.diagnostics.extend(unknown_signatures);

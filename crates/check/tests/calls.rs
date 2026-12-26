@@ -1372,6 +1372,10 @@ fn a_function_is_told_which_way_out_gives_nothing() {
             "a `case` gives a copy: to change what's matched where it is, write `ref n` in the `case`, or make your own on a line under it, as `mut next = n`",
         ),
         (
+            "def heal(self):\n    pass\n",
+            "put `def heal` under a type's fields, 4 spaces in, or take a value by a name with its type, as `def heal(unit: Unit)`",
+        ),
+        (
             "struct Node:\n    value: int\n    next: Node\n\ndef first() -> Node: return Node(value=1)\n",
             "a `Node` that always holds another never ends: write its type as `Node?`, and pass `None` for the last",
         ),
@@ -1379,4 +1383,42 @@ fn a_function_is_told_which_way_out_gives_nothing() {
     for (text, help) in functions {
         assert_eq!(helps(text), [help], "{text}");
     }
+}
+
+#[test]
+fn an_arrow_function_that_doesnt_fit_where_it_goes_is_told_why() {
+    let program = "
+        prices = {'tea': 3, 'cake': 5}
+        dearest = max(prices.items(), key=(name, price) => price)
+        first = sorted([1, 2], key=(a, b) => a - b)
+        told = label((found) => 'x')
+        held = every([1, 2])
+    ";
+    let label = "def label(text: str) -> str:\n    return text\n\n\
+        def every[T](items: Iterator[T]) -> list[T]:\n    return list(items)";
+    assert_eq!(
+        crate::in_main_after(label, program),
+        [
+            "this arrow function is given 1 value, but it names 2 @ (name, price) => price",
+            "this arrow function is given 1 value, but it names 2 @ (a, b) => a - b",
+            "a str goes here, not a function @ (found) => \"x\"",
+            "`items` should be an Iterator, but this is a list[int] @ [1, 2]",
+        ]
+    );
+}
+
+/// A function with a value nothing is known of may be checked twice, and what each round says of
+/// one place, here two of them that start together, is said once.
+#[test]
+fn a_chain_of_calls_that_each_change_a_value_is_told_once_of_each() {
+    let program = "struct Pile[T]:\n    items = list[T]()\n\n    \
+        def add(ref self, item: T) -> Pile[T]:\n        self.items.append(item)\n        return self\n\n\
+        def main(stdout: Stdout):\n    \
+        for key in list[int](): stdout.print(((n) => \"\" * n), \"\")\n    \
+        mut pile = Pile[int]()\n    _ = pile.add(1).add(2).add(3)\n    \
+        for at in [(\"a\",)]: stdout.print(at)\n";
+    let told = problems(program);
+    let chained: Vec<&String> = told.iter().filter(|problem| problem.starts_with("`add` changes")).collect();
+    let said = "`add` changes its value, so call it on something held in a mut name @ pile.add(1)";
+    assert_eq!(chained, [said, &format!("{said}.add(2)")]);
 }

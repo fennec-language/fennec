@@ -262,6 +262,21 @@ const FUNCTIONS: &[(&[&str], &str)] = &[
         &["asyncio", "threading"],
         "write `for item in parallel(items):`, or `with launch(() => work())?:` for one task beside a block",
     ),
+    (&["launch"], "write `with launch(() => work())?:`: the task has ended when the block does"),
+    (&["sleep"], "write `clock.sleep(1s)`, and take `clock: Clock` as a parameter of `main`"),
+    (&["logging", "logger"], "make one with `log = Log(out=stdout)`, after `from std.log import Log`"),
+    (
+        &["heapq"],
+        "`Heap` is in `std.collections`: `heap = Heap.of([3, 1, 2])`, then `heap.push(5)` and `heap.pop()`",
+    ),
+    (
+        &["Queue", "SimpleQueue"],
+        "`Deque` is in `std.collections`, and tasks hand values on through a `channel`, from `std.concurrent`",
+    ),
+    (
+        &["np", "numpy"],
+        "numbers are held in a `list[float]`, or an `array[float, 3]` where there are always as many: write `[x * 2.0 for x in xs]`",
+    ),
     (
         &["requests", "urllib", "socket"],
         "the network comes through `net: Net` in `main`'s parameters, as `net.get(\"https://example.com\")?`",

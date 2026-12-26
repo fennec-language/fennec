@@ -400,7 +400,17 @@ impl Lexer<'_> {
         let after = rest.get(c.len_utf8()..).unwrap_or("");
         let one = Span::new(start, start + c.len_utf8()).shifted(self.base);
         match c {
-            ';' => Diagnostic::new("Fennec doesn't use `;`", one).with_help("put each statement on its own line"),
+            ';' => {
+                let line = self.source.get(..start).unwrap_or("").rsplit('\n').next().unwrap_or("");
+                // `for (i = 0; i < 3; i++)`.
+                let line = line.trim_start();
+                let counts = (line.starts_with("for ") || line.starts_with("for(")) && !line.contains(':');
+                Diagnostic::new("Fennec doesn't use `;`", one).with_help(if counts {
+                    "a `for` goes over values: write `for i in range(3):`"
+                } else {
+                    "put each statement on its own line"
+                })
+            }
             '\'' => {
                 let line = after.split('\n').next().unwrap_or("");
                 // The text up to the closing `'` on this line, when it can go in `"`s as it is.

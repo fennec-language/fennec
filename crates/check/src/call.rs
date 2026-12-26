@@ -308,6 +308,15 @@ impl FnCx<'_> {
         {
             return Type::Unknown;
         }
+        if let (ExprKind::Lambda { params: names, body }, Some(expected)) = (&arg.value.kind, expected)
+            && !names.is_empty()
+            && let expected = self.checker.settled(expected)
+            && is_plain(&expected)
+        {
+            self.error(crate::messages::arrow_for_a_value(&expected, arg.value.span));
+            self.lambda(names, body, (&vec![Type::Unknown; names.len()], None), arg.value.span);
+            return Type::Unknown;
+        }
         match (&arg.value.kind, expected) {
             (ExprKind::Lambda { params: names, body }, _) => {
                 let expected_now = expected.map(|expected| self.checker.settled(expected).without_none());
@@ -2402,6 +2411,25 @@ fn plain_default(default: &Expr) -> Expr {
 /// A parameter of something called by value, whose type doesn't name its parameters.
 fn argument_param(at: usize, ty: Type) -> ParamType {
     ParamType { name: format!("argument {}", at + 1), ty, is_mut: false, default: None }
+}
+
+/// Whether a type is a builtin one that no function goes in, or that or `None`.
+fn is_plain(ty: &Type) -> bool {
+    matches!(
+        ty.clone().without_none(),
+        Type::Bool
+            | Type::Int
+            | Type::Float
+            | Type::Sized(_)
+            | Type::Str
+            | Type::LiteralStr
+            | Type::Bytes
+            | Type::List(_)
+            | Type::Array(..)
+            | Type::Set(_)
+            | Type::Dict(..)
+            | Type::Tuple(_)
+    )
 }
 
 /// A call that leaves out an argument with no default, which takes `wanted`.

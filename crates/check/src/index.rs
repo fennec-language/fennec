@@ -12,8 +12,7 @@ impl FnCx<'_> {
     /// isn't there, it's right as it is.
     fn names_a_type(&mut self, index: &Expr) -> bool {
         let named = if let ExprKind::Index { object, .. } = &index.kind { object } else { index };
-        let built_in =
-            matches!(&named.kind, ExprKind::Name(name) if matches!(name.as_str(), "list" | "dict" | "set"));
+        let built_in = matches!(&named.kind, ExprKind::Name(name) if crate::program::is_built_in_type(name));
         built_in || self.as_type_name(named).is_some()
     }
 
@@ -60,11 +59,13 @@ impl FnCx<'_> {
         if !matches!(name.as_str(), "list" | "dict" | "set") || self.lookup(name).is_some() {
             return false;
         }
-        let held = fennec_syntax::short_text(index).unwrap_or_else(|| "int".to_owned());
-        self
-            .error(Diagnostic::new(format!("`{name}[...]` is a type, not a value"), span).with_help(format!(
-            "call it to make one, as `{name}[{held}]()`, or name the type, as `type Held = {name}[{held}]`"
-        )));
+        let kind = ExprKind::Index { object: Box::new(object.clone()), index: Box::new(index.clone()) };
+        let written = Expr { kind, span }
+            .as_type()
+            .map_or_else(|| format!("{name}[int]"), |ty| fennec_syntax::written_type(&ty));
+        let help =
+            format!("call it to make one, as `{written}()`, or name the type, as `type Held = {written}`");
+        self.error(Diagnostic::new(format!("`{name}[...]` is a type, not a value"), span).with_help(help));
         true
     }
 

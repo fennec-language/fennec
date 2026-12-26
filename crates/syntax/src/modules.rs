@@ -416,7 +416,7 @@ const ELSEWHERE: &[(&[&str], &str)] = &[
 pub fn python_module(name: &str) -> Option<String> {
     if module(name).is_some() {
         return Some(format!(
-            "it's `std.{name}`: write `from std import {name}`, and `{name}.` reads as it does now"
+            "it's `std.{name}`: write `from std import {name}`, or `from std.{name} import ...` with the names it uses"
         ));
     }
     let name = name.strip_prefix("std.").unwrap_or(name);

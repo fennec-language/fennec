@@ -388,7 +388,11 @@ impl FnCx<'_> {
     /// one is held as its function type, so another that takes and gives back the same can go where
     /// it is.
     fn written_out(&mut self, expr: &Expr) -> Type {
+        let said = self.checker.diagnostics.len();
         let ty = self.written_out_kind(expr);
+        if let ExprKind::Dict(pairs) = &expr.kind {
+            self.keys_without_quotes(pairs, said);
+        }
         let (what, parts): (&str, Vec<&Expr>) = match &expr.kind {
             ExprKind::List(items) => ("this list", items.iter().collect()),
             ExprKind::Set(items) => ("this set", items.iter().collect()),
@@ -411,6 +415,19 @@ impl FnCx<'_> {
             return Type::Unknown;
         }
         ty
+    }
+
+    /// Has the keys of a dict that name nothing told of their quotes, as `{ada: 36}` is, written as
+    /// JavaScript does. Only what was said since there were `said` mistakes is looked at.
+    fn keys_without_quotes(&mut self, pairs: &[(Expr, Expr)], said: usize) {
+        for problem in self.checker.diagnostics.iter_mut().skip(said) {
+            let key = pairs.iter().map(|(key, _)| key).find(|key| key.span == problem.span);
+            if let Some(ExprKind::Name(name)) = key.map(|key| &key.kind)
+                && problem.help.as_ref().is_some_and(|help| help.starts_with("give it a value first"))
+            {
+                problem.help = Some(format!("a key that's text goes in quotes, as `{{\"{name}\": ...}}`"));
+            }
+        }
     }
 
     fn written_out_kind(&mut self, expr: &Expr) -> Type {
@@ -2432,7 +2449,11 @@ impl FnCx<'_> {
             let given = types.get(at).cloned();
             let ty = given.clone().unwrap_or(Type::Unknown);
             // A type that's unknown because of a mistake already reported says nothing new.
-            if given.is_none() {
+            if given.is_none() && !types.is_empty() {
+                if at == types.len() {
+                    self.error(crate::messages::arrow_given_fewer(params, types, span));
+                }
+            } else if given.is_none() {
                 self.error(
                     Diagnostic::new(format!("can't tell the type of `{param}`"), span).with_help(
                         "pass the arrow function straight to a call that gives it values, like `sorted(items, key=(x) => ...)`, or write a nested `def` with its parameters' types",

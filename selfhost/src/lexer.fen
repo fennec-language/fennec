@@ -327,10 +327,16 @@ struct Lexer:
         one = Span(start=self.offset(start), end=self.offset(start) + utf8_width(character))
         rest = self.text(start, len(self.chars)).rstrip()
         if character == ";":
+            mut first = start
+            while first > 0 and self.chars[first - 1] != "\n":
+                first -= 1
+            line = self.text(first, start).lstrip()
+            # `for (i = 0; i < 3; i++)`.
+            counts = (line.startswith("for ") or line.startswith("for(")) and ":" not in line
             return Diagnostic(
                 message="Fennec doesn't use `;`",
                 span=one,
-                help="put each statement on its own line",
+                help="a `for` goes over values: write `for i in range(3):`" if counts else "put each statement on its own line",
             )
         if character == "'": return self.single_quoted(start, one)
         if character == "\\" and self.ends_line(start + 1):

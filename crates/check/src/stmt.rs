@@ -1016,6 +1016,12 @@ impl FnCx<'_> {
                 self.checker.fits(ty, &tuple);
                 return parts;
             }
+            // A source called outside a `with`, as in `out, into = channel[int](4)`.
+            _ if self
+                .checker
+                .diagnostics
+                .last()
+                .is_some_and(|said| said.span == span && said.message.starts_with("this lends ")) => {}
             other => {
                 let message = format!("can't unpack {} into {count} names", article(&other.kind()));
                 let problem = Diagnostic::new(message, span);

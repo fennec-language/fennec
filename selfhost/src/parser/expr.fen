@@ -219,10 +219,14 @@ extend Parser:
             )
         pattern = self.pattern()?
         if not self.at_punct(":"):
+            # `except ValueError as why:`, as Python names one.
+            as_named = "write `except why:`: `why` is the failure, whichever it is, and a `case` for each under it tells them apart"
             fail Diagnostic(
                 message="`except` and its case need a `:`",
                 span=self.span(),
-                help="write the case, a `:` and what it gives, as `except InvalidValue(): 8080`",
+                help=as_named if self.peek() == .Keyword(
+                    "as",
+                ) else "write the case, a `:` and what it gives, as `except InvalidValue(): 8080`",
             )
         arm_start = self.advance().span
         body = self.block()?
@@ -619,7 +623,19 @@ extend Parser:
                     is_name(self.peek()) or self.peek() in [.Punct("["), .Punct("{"), .Punct("(")]
                 )
                 if (text == "*" or text == "**") and unpacks:
-                    fail python_unpacking(text, span.to(self.span()))
+                    whole = span.to(self.span())
+                    # `zip(*rows)`, Python's way to turn rows into columns.
+                    if (
+                        text == "*"
+                        and self.pos >= 3
+                        and self.tokens[self.pos - 3].tok == .Name("zip")
+                    ):
+                        fail Diagnostic(
+                            message="Fennec doesn't unpack with `*`",
+                            span=whole,
+                            help="to turn rows into columns, write `[[row[at] for row in rows] for at in range(len(rows[0]))]`",
+                        )
+                    fail python_unpacking(text, whole)
                 if text != ".":
                     self.pos = at
                     fail self.unexpected("a value")

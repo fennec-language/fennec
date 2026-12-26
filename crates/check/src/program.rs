@@ -795,14 +795,7 @@ impl Program {
         let builtin = is_built_in_type(name);
         let declared = parameter || self.types.contains_key(name) || self.aliases.contains_key(name);
         if !builtin && !declared {
-            let unknown = unknown_type(name, written.span);
-            return Err(if self.constants.contains_key(name) {
-                unknown.with_help(format!(
-                    "it's a constant: a type gets a name as `type {name} = list[int]` does"
-                ))
-            } else {
-                unknown
-            });
+            return self.undeclared_type(name, written.span);
         }
         let wanted = if parameter { 0 } else { self.wanted_args(name, written) };
         if written.args.len() != wanted {
@@ -853,6 +846,20 @@ impl Program {
             return Err(problem);
         }
         Ok(if written.optional { Type::optional(ty) } else { ty })
+    }
+
+    /// A type's name that nothing declares. One whose import brought nothing in was told of there.
+    fn undeclared_type(&self, name: &str, at: Span) -> Result<Type, Diagnostic> {
+        if self.imported_by(at, |imports| imports.failed.get(name)).is_some() {
+            return Ok(Type::Unknown);
+        }
+        let unknown = unknown_type(name, at);
+        Err(if self.constants.contains_key(name) {
+            unknown
+                .with_help(format!("it's a constant: a type gets a name as `type {name} = list[int]` does"))
+        } else {
+            unknown
+        })
     }
 
     /// Whether a program can write a type's name at `at`: it's built in, declared in the program,

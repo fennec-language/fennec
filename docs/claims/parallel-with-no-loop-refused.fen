@@ -1,0 +1,14 @@
+# `parallel` goes straight in the `for` or comprehension whose rounds it runs, or in a `sum`:
+# anywhere else it's a compile error, since nothing there would run at once.
+def total(items: list[int]) -> int:
+    return sum(items)
+
+def main(stdout: Stdout):
+    items = [1, 2, 3]
+    # error: `parallel` runs the rounds of a loop at once, and there's no loop straight over it here
+    kept = parallel(items)
+    # error: `parallel` runs the rounds of a loop at once, and there's no loop straight over it here
+    stdout.print(kept, total(parallel(items)))
+    # error: `parallel` runs the rounds of a loop at once, and there's no loop straight over it here
+    for left, right in zip(items, parallel(items)):
+        stdout.print(left, right)

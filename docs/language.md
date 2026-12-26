@@ -1363,6 +1363,8 @@ user = found else return f"Nobody here is called {name}."
   An arrow that can fail is refused where a builtin takes a function it calls, as `sorted`'s `key=`, which nothing there expects to fail. <!-- claim: arrow-can-fail-refused-where -->
   One a builtin keeps as a value, as `append` into a `list[() -> int fails Shut]`, goes where its type does. <!-- claim: one-builtin-keeps-as-value -->
 - A `parallel` call runs its rounds at the same time, so one round's sends, sleeps and waits overlap another's. <!-- claim: parallel-call-runs-rounds-same -->
+  It goes straight in the `for` or comprehension whose rounds it runs, or in a `sum`: anywhere else, as in `kept = parallel(items)`, it's a compile error, since nothing there would run at once. <!-- claim: goes-straight-in-for-comprehension -->
+  `for i, item in enumerate(parallel(items))` gives each round its item's position, and so does `for i, ref item`. <!-- claim: enumerate-parallel-gives-each-round -->
 - `?` means the same everywhere, `parallel` included: a failure in one round passes up out of the loop once the other rounds stop. <!-- claim: means-same-everywhere-parallel-included -->
   To let one piece fail alone, handle it in the body with `except why:`. <!-- claim: let-one-piece-fail-alone -->
   A crash in a round is a crash of the code that made the call, and its report says the calls the crash left in the round before the caller's. <!-- claim: crash-in-round-is-callers -->

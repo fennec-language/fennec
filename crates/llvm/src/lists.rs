@@ -53,6 +53,10 @@ pub(crate) const FIELDS_OFFSET: u32 = FIELDS.unsigned_abs();
 /// The room a string that pieces are added to starts with, in bytes.
 const PIECES_ROOM: u32 = 64;
 
+/// How many items a list a loop fills is made with room for, at most, when the loop may leave long
+/// before its last turn.
+const SOME_ROOM: u32 = 4096;
+
 impl Emit<'_, '_, '_> {
     /// The address `offset` bytes into something.
     pub(crate) fn offset(&mut self, base: &str, offset: u32) -> String {
@@ -2308,6 +2312,7 @@ impl Emit<'_, '_, '_> {
         let index_operand = index;
         let (index, _) = self.operand(index)?;
         let list = match &taken {
+            Some(_) if self.known.taken_from_its_own(dest) => list,
             Some((home, path)) if over_loop && path.is_empty() && !self.sets_ask_the_log(*home) => {
                 self.unshared(*home)
             }
@@ -3006,10 +3011,23 @@ impl Emit<'_, '_, '_> {
 
     /// Makes an empty list with room for what the loop after this block adds, or, for a loop
     /// adding only zeros, the whole list, as a new one is zero.
-    pub(crate) fn reserve(&mut self, dest: LocalId, limit: &Operand) -> Result<(), String> {
+    pub(crate) fn reserve(&mut self, reserved: &Reserved) -> Result<(), String> {
+        let dest = LocalId(reserved.list);
         let kind = self.kind_of(dest)?.clone();
         let item = list_item(&kind)?;
-        let (count, _) = self.operand(limit)?;
+        let (mut count, _) = self.operand(&reserved.limit)?;
+        if let Some(from) = reserved.count {
+            let ((from, _), turns) = (self.operand(&Operand::Local(from))?, self.temp());
+            self.declare("declare i64 @llvm.ssub.sat.i64(i64, i64)");
+            self.line(&format!("{turns} = call i64 @llvm.ssub.sat.i64(i64 {count}, i64 {from})"));
+            count = turns;
+        }
+        if reserved.some {
+            let turns = self.temp();
+            self.declare("declare i64 @llvm.smin.i64(i64, i64)");
+            self.line(&format!("{turns} = call i64 @llvm.smin.i64(i64 {count}, i64 {SOME_ROOM})"));
+            count = turns;
+        }
         let (above, room) = (self.temp(), self.temp());
         self.line(&format!("{above} = icmp sgt i64 {count}, 0"));
         self.line(&format!("{room} = select i1 {above}, i64 {count}, i64 0"));

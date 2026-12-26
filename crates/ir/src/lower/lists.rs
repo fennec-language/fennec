@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use fennec_check::Type;
-use fennec_syntax::{BinOp, CompKind, Expr, ExprKind, FStrPart, Span, Stmt, UnaryOp};
+use fennec_syntax::{BinOp, CompKind, Expr, ExprKind, FStrPart, Span, Stmt, StmtKind, UnaryOp};
 
 use super::calls::owner_name;
 use super::generics::FunctionInstance;
@@ -29,6 +29,15 @@ pub(super) struct Back {
     place: Place,
     /// It goes through `Table` items by their `Id`s, not by position.
     by_id: bool,
+    /// The place is a local holding a list made its place's own, whose items go straight back in.
+    its_own: bool,
+}
+
+impl Back {
+    /// Items that go straight back into a list made its place's own (see `where_it_is`).
+    pub(super) fn into_its_own(list: LocalId) -> Back {
+        Back { place: Place::new(list, Vec::new()), by_id: false, its_own: true }
+    }
 }
 
 /// A `Table` a loop goes through by its slots: read once, or from its place each time it's asked.
@@ -929,6 +938,9 @@ impl Lowering<'_> {
         body: &[Stmt],
         span: Span,
     ) -> Lowered<()> {
+        if is_mut && let ([at, item], Some(call)) = (names, super::parallel::numbered_rounds(iter)) {
+            return self.numbered_in_order((at, item), call, body, span);
+        }
         // A `for mut` over `parallel(xs)` changes the items of `xs` where they are, and running
         // its iterations in order is a correct way to run it. So is going through a server's
         // connections in order, when they aren't each given a task.
@@ -951,10 +963,41 @@ impl Lowering<'_> {
         let changes_items = is_mut
             && names.len() == 1
             && (by_id || matches!(self.type_at(iter.span), Some(Type::List(_) | Type::Array(..))));
-        let back =
-            if changes_items { Some(Back { place: self.looped_place(iter, span)?, by_id }) } else { None };
+        let place = if changes_items { Some(self.looped_place(iter, span)?) } else { None };
+        if let Some(place) = &place
+            && self.looped_where_it_is(names, (iter, place), body, span)?
+        {
+            return Ok(());
+        }
+        let back = place.map(|place| Back { place, by_id, its_own: false });
         let over = Over { names, iter, back };
         self.looping(over, span, |lowering| lowering.stmts(body, Tail::Drop))
+    }
+
+    /// `for at, mut item in enumerate(parallel(items))` whose rounds run in order: a count, up by one
+    /// as each starts, and a `for mut` over `parallel(items)`, which is `call`.
+    fn numbered_in_order(
+        &mut self,
+        (at, item): (&str, &String),
+        call: &Expr,
+        body: &[Stmt],
+        span: Span,
+    ) -> Lowered<()> {
+        const COUNT: &str = "\0parallel.count";
+        let name = |name: &str| Expr { kind: ExprKind::Name(name.to_owned()), span };
+        let given = |target: &str, op: Option<BinOp>, value: Expr| {
+            let kind = StmtKind::Assign { target: name(target), op, value, declare_mut: false, ty: None };
+            Stmt { kind, span }
+        };
+        let one = Expr { kind: ExprKind::Int(1), span };
+        let mut counted = vec![given(COUNT, Some(BinOp::Add), one), given(at, None, name(COUNT))];
+        counted.extend(body.iter().cloned());
+        self.scopes.push(HashMap::new());
+        let dest = self.declare(COUNT, Type::Int);
+        self.emit(InstKind::Copy { dest, value: Operand::Int(-1) }, span);
+        let lowered = self.for_stmt((std::slice::from_ref(item), true), call, &counted, span);
+        self.scopes.pop();
+        lowered
     }
 
     /// `xs = [f(x) for x in xs]`, as `for mut x in xs: x = f(x)`: each item is replaced where it
@@ -984,7 +1027,7 @@ impl Lowering<'_> {
         if self.steps_type(&place)? != Type::List(held.clone()) {
             return Ok(false);
         }
-        let back = Some(Back { place, by_id: false });
+        let back = Some(Back { place, by_id: false, its_own: false });
         let over = Over { names, iter, back };
         self.looping(over, span, |lowering| {
             let made = lowering.expr(elem)?;
@@ -1451,6 +1494,9 @@ impl Lowering<'_> {
         let bound = self.bind_item(names, items, count, by_id, span);
         let item = names.first().and_then(|name| self.lookup(name));
         let leaving = match (back, item, &bound) {
+            (Some(back), Some(item), Ok(_)) if back.its_own => {
+                Some(Leaving::OwnItem { list: back.place.local, item, at: count })
+            }
             (Some(back), Some(item), Ok(index)) => {
                 Some(Leaving::Item { place: back.place, item, index: index.clone() })
             }

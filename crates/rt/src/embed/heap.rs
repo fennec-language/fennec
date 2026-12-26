@@ -1650,6 +1650,11 @@ impl Heap {
         usize::try_from(address).is_ok_and(|at| self.lent.as_ref().is_some_and(|lent| lent.get(at).is_some()))
     }
 
+    /// Whether what the range running here has kept holds any block that's lent to it.
+    pub(super) fn keeps_lent(&self) -> bool {
+        self.lent_owners.values().any(|by| *by != 0)
+    }
+
     /// Takes a block whose last owner let it go out of this thread's own table, not one behind it,
     /// looking it up once, and says what it is: a block that holds nothing (`Taken::Plain`), a
     /// list of strings' headers for the caller to let go of (`Taken::Texts`), or any other, for the

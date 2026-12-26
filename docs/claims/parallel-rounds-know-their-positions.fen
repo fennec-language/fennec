@@ -1,0 +1,14 @@
+# `for i, item in enumerate(parallel(items))` gives each round its item's position, and so does
+# `for i, ref item`.
+struct Seat:
+    name: str
+    number = 0
+
+def main(stdout: Stdout):
+    names = ["Ada", "Bo", "Cy"]
+    stdout.print([f"{i} {name}" for i, name in enumerate(parallel(names))])
+    mut seats = [Seat(name) for name in names]
+    for i, ref seat in enumerate(parallel(seats)):
+        seat.number = i + 1
+    stdout.print([seat.number for seat in seats])
+    stdout.print(sum(i * len(name) for i, name in enumerate(parallel(names))))

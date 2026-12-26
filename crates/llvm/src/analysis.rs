@@ -87,6 +87,8 @@ pub(crate) struct Analysis {
     path_waiting: HashSet<usize>,
     /// `for mut` items taken out for the whole of the loop's body.
     loop_taken: HashSet<usize>,
+    /// Those of them taken out of a list their loop made its place's own (`PUT_BACK`).
+    own_taken: HashSet<usize>,
     /// Locals holding a place a call changes, which is taken out for it: each place in order
     /// in the function's table.
     places_taken: HashMap<usize, usize>,
@@ -213,6 +215,7 @@ impl Analysis {
             path_waits,
             path_waiting,
             loop_taken,
+            own_taken,
             places_taken,
             place_parts,
             place_paths,
@@ -268,6 +271,7 @@ impl Analysis {
         hash_map(path_waits, state);
         hash_set(path_waiting, state);
         hash_set(loop_taken, state);
+        hash_set(own_taken, state);
         hash_map(places_taken, state);
         hash_map(place_parts, state);
         hash_map(place_paths, state);
@@ -3479,6 +3483,9 @@ fn find_loop_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
                 && known.take_item(*dest, (root, path), grown)
             {
                 known.loop_taken.insert(dest.0);
+                if put_back_in_its_own(function, *dest) {
+                    known.own_taken.insert(dest.0);
+                }
             }
         }
     }
@@ -3807,18 +3814,42 @@ fn find_slot_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
 
 /// Where a local read from a list at `index` is written back to, when that's one place.
 fn written_back_to(function: &Function, item: LocalId, index: &Operand) -> Option<(LocalId, Vec<String>)> {
-    let mut home: Option<(LocalId, &Vec<String>)> = None;
+    let mut home: Option<(LocalId, &[String])> = None;
     for inst in function.blocks.iter().flat_map(|block| &block.insts) {
-        if let InstKind::SetIndex { object, path, index: at, value: Operand::Local(put) } = &inst.kind
-            && *put == item
-        {
-            if at != index || home.is_some_and(|(root, known)| root != *object || known != path) {
-                return None;
-            }
-            home = Some((*object, path));
+        let Some((object, path, at)) = put_back_at(&inst.kind, item) else { continue };
+        if at != index || home.is_some_and(|(root, known)| root != object || known != path) {
+            return None;
         }
+        home = Some((object, path));
     }
-    home.map(|(root, path)| (root, path.clone()))
+    home.map(|(root, path)| (root, path.to_vec()))
+}
+
+/// Where an instruction puts `item` back, if it does: into a list or an array at a field path from
+/// a local, or into a list its loop made its place's own.
+fn put_back_at(inst: &InstKind, item: LocalId) -> Option<(LocalId, &[String], &Operand)> {
+    match inst {
+        InstKind::SetIndex { object, path, index, value } if *value == Operand::Local(item) => {
+            Some((*object, path, index))
+        }
+        InstKind::Builtin { name, args, .. } if name == PUT_BACK => match args.as_slice() {
+            [Operand::Local(list), at, value] if *value == Operand::Local(item) => Some((*list, &[], at)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What puts an item back in a list its loop made its place's own: a `for ref` over one further in
+/// than a field, or a `parallel` range.
+const PUT_BACK: &str = "list.put_back";
+
+/// Whether an item goes back in a list its loop made its place's own, whoever else reads it.
+fn put_back_in_its_own(function: &Function, item: LocalId) -> bool {
+    function.blocks.iter().flat_map(|block| &block.insts).any(|inst| {
+        matches!(&inst.kind, InstKind::Builtin { name, .. } if name == PUT_BACK)
+            && put_back_at(&inst.kind, item).is_some()
+    })
 }
 
 /// Whether a list being read is the one at this place: a loop's copy that's the list itself,
@@ -3851,7 +3882,7 @@ fn stays_apart(
     (root, path): (LocalId, &[String]),
 ) -> bool {
     let whole = known.alias(list).unwrap_or(list);
-    let is_back = |inst: &InstKind| matches!(inst, InstKind::SetIndex { value: Operand::Local(put), .. } if *put == item);
+    let is_back = |inst: &InstKind| put_back_at(inst, item).is_some();
     // Another field of what holds the list is apart from it.
     let other_field = |inst: &InstKind| match (inst, path.first()) {
         (InstKind::GetField { object: Operand::Local(held), field, .. }, Some(first)) => {
@@ -4394,6 +4425,11 @@ fn lender_changed_in(body: &[&InstKind], known: &Analysis, list: LocalId, change
 pub(crate) struct Reserved {
     pub(crate) list: usize,
     pub(crate) limit: Operand,
+    /// The loop's count, when it doesn't start at 0: it turns as many times as the limit is past it.
+    pub(crate) count: Option<LocalId>,
+    /// Room for some turns is made, not for every one: the loop may leave long before the last, and
+    /// its limit is any number, as in `for n in range(1_000_000_000_000):` with a `break`.
+    pub(crate) some: bool,
     /// The empty list made just before, and copied into `list`, when the list is made that way.
     pub(crate) copied_from: Option<usize>,
 }
@@ -4404,15 +4440,16 @@ fn find_reservations(function: &Function, stepped: &HashSet<usize>, known: &mut 
         let Terminator::Jump(header_at) = &block.end else { continue };
         let Some(header) = function.blocks.get(header_at.0) else { continue };
         let Terminator::Branch { cond: Operand::Local(cond), then, .. } = &header.end else { continue };
-        let limit = header.insts.iter().find_map(|inst| match &inst.kind {
+        let compared = header.insts.iter().find_map(|inst| match &inst.kind {
             InstKind::Binary { dest, op: BinOp::Lt, lhs: Operand::Local(count), rhs }
                 if dest == cond && stepped.contains(&count.0) =>
             {
-                Some(rhs.clone())
+                Some((*count, rhs.clone()))
             }
             _ => None,
         });
-        let Some(limit) = limit else { continue };
+        let Some((count, limit)) = compared else { continue };
+        let from_zero = starts_from(block, count) == Some(Operand::Int(0));
         let Some(body) = function.blocks.get(then.0) else { continue };
         // Every list the loop appends to, in any of its own blocks: one block a turn, as a walk
         // through a `Table`'s live slots appends past the test of whether a slot is live.
@@ -4449,7 +4486,11 @@ fn find_reservations(function: &Function, stepped: &HashSet<usize>, known: &mut 
             };
             let zeros_counted = fills_with_zeros(function, block, (header, body), list, known);
             let zeros = zeros_counted.is_some();
+            // Every list it goes through is in memory already, so room for as many items is no more.
+            let some =
+                !leaves_by_its_header(function, &looped, header_at.0) && !is_a_length(function, &limit);
             match appends_within_room(function, (block, header_at.0), then.0, list) {
+                _ if some => {}
                 Some(Within::Room) => {
                     known.room_enough.insert(list);
                 }
@@ -4465,6 +4506,8 @@ fn find_reservations(function: &Function, stepped: &HashSet<usize>, known: &mut 
             known.reservations.entry(at).or_default().push(Reserved {
                 list,
                 limit: limit.clone(),
+                count: (!from_zero).then_some(count),
+                some,
                 copied_from,
             });
             if let Some(count) = zeros_counted {
@@ -4473,6 +4516,40 @@ fn find_reservations(function: &Function, stepped: &HashSet<usize>, known: &mut 
             }
         }
     }
+}
+
+/// What `block` last sets a loop's `count` to.
+fn starts_from(block: &Block, count: LocalId) -> Option<Operand> {
+    block.insts.iter().rev().find_map(|inst| match &inst.kind {
+        InstKind::Copy { dest, value } if *dest == count => Some(value.clone()),
+        _ => None,
+    })
+}
+
+/// Whether a loop, of the blocks `looped`, leaves only by its header.
+fn leaves_by_its_header(function: &Function, looped: &[usize], header_at: usize) -> bool {
+    looped.iter().filter(|at| **at != header_at).all(|at| {
+        function.blocks.get(*at).is_some_and(|block| {
+            matches!(block.end, Terminator::Jump(_) | Terminator::Branch { .. })
+                && block.end.targets().iter().all(|next| looped.contains(&next.0))
+        })
+    })
+}
+
+/// Whether a loop's limit is only ever the length of something, straight from it or copied once.
+fn is_a_length(function: &Function, limit: &Operand) -> bool {
+    let writes = |local: LocalId| {
+        let insts = function.blocks.iter().flat_map(|block| &block.insts);
+        insts.filter(move |inst| inst.kind.dest() == Some(local)).map(|inst| &inst.kind)
+    };
+    let measured = |kind: &InstKind| matches!(kind, InstKind::Builtin { name, .. } if name.split('.').next_back() == Some("len"));
+    let Operand::Local(limit) = limit else { return false };
+    writes(*limit).all(|kind| match kind {
+        InstKind::Copy { value: Operand::Local(from), .. } => {
+            writes(*from).all(measured) && writes(*from).next().is_some()
+        }
+        kind => measured(kind),
+    }) && writes(*limit).next().is_some()
 }
 
 /// Whether `inst` appends to `list`.
@@ -4640,8 +4717,8 @@ fn turns_inside(function: &Function, looped: &[usize], (header_at, at): (usize, 
 }
 
 /// Whether the loop after `before`, at `header`, appends to `list` at most as many times as
-/// the room reserved for it: it counts up by 1 from a constant of 0 or more, set just before,
-/// to a limit nothing in the loop changes, so it turns at most `limit` times; its body, entered
+/// the room reserved for it: it counts up by 1 from what it's set to just before, to a limit
+/// nothing in the loop changes, so it turns as many times as the limit is past that; its body, entered
 /// only from the header, appends once; and nothing else in the loop mentions the list, so it
 /// isn't grown, shared or changed any other way while it's filled.
 fn appends_within_room(
@@ -4662,13 +4739,7 @@ fn appends_within_room(
     if !function.counts.iter().any(|found| found.count == count && !found.down) {
         return None;
     }
-    let start = before.insts.iter().rev().find_map(|inst| match &inst.kind {
-        InstKind::Copy { dest, value } if *dest == count => Some(value.clone()),
-        _ => None,
-    });
-    if !matches!(start, Some(Operand::Int(start)) if start >= 0) {
-        return None;
-    }
+    starts_from(before, count)?;
     let ways_in = function
         .blocks
         .iter()
@@ -4714,12 +4785,7 @@ fn appends_within_room(
     }
     // Whether it leaves only by the header, to a block nothing else comes to: then the length
     // can be kept aside while it fills, and written there.
-    let only_header = looped.iter().filter(|at| **at != header_at).all(|at| {
-        function.blocks.get(*at).is_some_and(|block| {
-            matches!(block.end, Terminator::Jump(_) | Terminator::Branch { .. })
-                && block.end.targets().iter().all(|next| looped.contains(&next.0))
-        })
-    });
+    let only_header = leaves_by_its_header(function, &looped, header_at);
     let into_after = function.blocks.iter().filter(|block| block.end.targets().contains(otherwise)).count();
     Some(if only_header && into_after == 1 { Within::RoomLeavingTo(otherwise.0) } else { Within::Room })
 }
@@ -4798,6 +4864,7 @@ impl Analysis {
             path_waits: HashMap::new(),
             path_waiting: HashSet::new(),
             loop_taken: HashSet::new(),
+            own_taken: HashSet::new(),
             places_taken: HashMap::new(),
             place_parts: HashMap::new(),
             place_paths: HashMap::new(),
@@ -5046,6 +5113,12 @@ impl Analysis {
     /// the step from the one to the other.
     pub(crate) fn step_into(&self, local: LocalId) -> Option<&(LocalId, String)> {
         self.step_into.get(&local.0)
+    }
+
+    /// Whether a local is an item taken out of a list its loop made its place's own. The place holds
+    /// the list too, and so do the other ranges of a `parallel` loop, but none reads this item.
+    pub(crate) fn taken_from_its_own(&self, local: LocalId) -> bool {
+        self.own_taken.contains(&local.0)
     }
 
     /// Where the list is that a local took an item out of.
@@ -6868,11 +6941,11 @@ def tree_of() -> Tree:
         Ok(!known.room_enough.is_empty())
     }
 
-    /// A comprehension over a count from 0 or more fills its list with no room check: room
+    /// A comprehension over a count fills its list with no room check: room
     /// for every turn is made first, and nothing else touches the list while it's filled. So
     /// does a walk through a `Table`'s live slots, and a named list, filled by one loop. One
-    /// counting from below 0 or from a variable could outgrow its room, and one appending in a
-    /// loop inside the loop could append more than once a turn, so those keep the check. A
+    /// that may leave early is made room for some turns only, and one appending in a loop inside the
+    /// loop could append more than once a turn, so those keep the check. A
     /// filter may append on few turns, so no room is made for every one. What's known of a list
     /// while its loop fills it goes by its local, so a list appended to outside the loop, after
     /// it or in a second loop, keeps the check everywhere.
@@ -6882,6 +6955,8 @@ def tree_of() -> Tree:
         for body in [
             "    xs = [i * 2 for i in range(n)]\n",
             "    xs = [i for i in range(1, n)]\n",
+            "    xs = [i for i in range(-3, n)]\n",
+            "    start = n - 5\n    xs = [i for i in range(start, n)]\n",
             "    mut xs = list[int]()\n    for i in range(n):\n        xs.append(i)\n",
         ] {
             assert!(within_room(&filled(body))?, "kept the check: {body}");
@@ -6889,8 +6964,7 @@ def tree_of() -> Tree:
         let walked = "from std.collections import Table\n\nstruct Unit:\n    hp: int\n\ndef go(units: Table[Unit]) -> int:\n    hps = [unit.hp for unit in units]\n    return len(hps)\n";
         assert!(within_room(walked)?, "kept the check: a walk through a Table");
         for body in [
-            "    xs = [i for i in range(-3, n)]\n",
-            "    start = n - 5\n    xs = [i for i in range(start, n)]\n",
+            "    mut xs = list[int]()\n    for i in range(n):\n        xs.append(i)\n        if i == 5: break\n",
             "    mut xs = list[int]()\n    for i in range(n):\n        for j in range(i):\n            xs.append(j)\n",
             "    xs = [i for i in range(n) if i % 2 == 0]\n",
             "    mut xs = list[int]()\n    for i in range(n):\n        if i > 3:\n            continue\n        xs.append(i)\n",
@@ -7142,6 +7216,7 @@ fennec_syntax::codec_fields!(Analysis {
     path_waits,
     path_waiting,
     loop_taken,
+    own_taken,
     places_taken,
     place_parts,
     place_paths,
@@ -7178,4 +7253,4 @@ fennec_syntax::codec_fields!(Analysis {
 fennec_syntax::codec_fields!(Versioned { header, before, blocks, scan });
 fennec_syntax::codec_fields!(RangeScan { bounds, read, before, count, stop, early });
 fennec_syntax::codec_fields!(AloneInLoop { entry, blocks, locals });
-fennec_syntax::codec_fields!(Reserved { list, limit, copied_from });
+fennec_syntax::codec_fields!(Reserved { list, limit, count, some, copied_from });

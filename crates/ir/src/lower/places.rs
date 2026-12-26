@@ -7,6 +7,7 @@ use fennec_check::Type;
 use fennec_syntax::{BinOp, Expr, ExprKind, Span, WithName};
 
 use super::order::Reads;
+use super::where_it_is::PUT_BACK;
 use super::{Lowered, Lowering};
 use crate::{BlockId, FormatPart, InstKind, LocalId, Operand, Terminator};
 
@@ -74,6 +75,8 @@ impl Place {
 pub(super) enum Leaving {
     /// A `for mut` loop writes its item back to where it came from.
     Item { place: Place, item: LocalId, index: Operand },
+    /// One over a list made its place's own puts its item straight back in it.
+    OwnItem { list: LocalId, item: LocalId, at: LocalId },
     /// A `for mut` loop over positions writes its item back to the place the position is.
     Place { place: Place, item: LocalId },
     /// A `with` block gives back the locks of the `shared` handles it holds.
@@ -804,6 +807,10 @@ impl Lowering<'_> {
                 let mut steps = place.steps.clone();
                 steps.push(Step::Index(index.clone()));
                 self.store(place.local, &steps, Operand::Local(*item), span)
+            }
+            Leaving::OwnItem { list, item, at } => {
+                self.put(PUT_BACK, (*list, *at), Operand::Local(*item), span);
+                Ok(())
             }
             Leaving::Place { place, item } => {
                 self.store(place.local, &place.steps, Operand::Local(*item), span)

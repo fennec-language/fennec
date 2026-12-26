@@ -68,4 +68,26 @@ def main(stdout: Stdout):
     for at in range(5):
         parts.append(f"{at},")
     stdout.print("".join(parts))
+    # Filled by a loop that starts far along, below 0, or from a name: as long as its turns, not its end.
+    far = 100_000_000_000_000
+    stdout.print([at for at in range(100_000_000_000_000, 100_000_000_000_003)])
+    stdout.print(
+        [at for at in range(far - 1, far + 2)],
+        [at for at in range(-3, 2)],
+        [at for at in range(far, 5)],
+    )
+    # Left long before its last turn.
+    mut early = list[int]()
+    for at in range(1_000_000_000_000):
+        early.append(at)
+        if at == 5000: break
+    stdout.print(len(early), early[5000])
+    stdout.print(until(far, 3))
     return
+
+def until(end: int, last: int) -> list[int]:
+    mut found = list[int]()
+    for at in range(end):
+        found.append(at)
+        if at == last: return found
+    return []

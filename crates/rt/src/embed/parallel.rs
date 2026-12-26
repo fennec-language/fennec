@@ -929,7 +929,7 @@ fn map_of_task(
 ///
 /// A `for ref` (`in_place`) writes its items into the copy's list. When the ranges have finished,
 /// the task's list and the copy's swap their items: the task's holds what the ranges wrote, as
-/// `main`'s list would, and its old items go with the copy. `parallel.own` made the list the
+/// `main`'s list would, and its old items go with the copy. `list.own` made the list the
 /// loop's own, so nothing else reads its items meanwhile. `None` anywhere else, as `map_of_task`
 /// says, and the ranges then run here.
 fn for_of_task(
@@ -1130,7 +1130,7 @@ pub extern "C" fn parallel_reduce_waiting(
 }
 
 // The `_in_place` entry points are for `for ref x in parallel(list)`, which writes each item back
-// into its list where it is. The compiler makes the list the loop's alone first (`parallel.own`).
+// into its list where it is. The compiler makes the list the loop's alone first (`list.own`).
 // A plain `for` gives nothing back through what it captures, so a launched task's ranges read a
 // copy of it, as its comprehension's do. A `for ref`'s write into the copy's list, which the
 // task's list takes the items of when they've finished (see `for_of_task`).
@@ -1152,9 +1152,25 @@ pub extern "C" fn parallel_for_in_place_waiting(list: i64, body: Body, env: i64)
     run_for(list, (body, env), Weight::Waiting, true)
 }
 
-/// `fennec_parallel_stream_waiting`: `parallel_stream`, for a body that may wait.
+/// `fennec_parallel_stream(list, body, env, element) -> stream`: `(f(x) for x in
+/// parallel(list))`, read in order with `fennec_stream_next` and ended with
+/// `fennec_stream_end`. `body(env, from, to, thread, out)` writes the item for each position
+/// `from + i` at `i` in `out`, a list the runtime made of `to - from` items of the element
+/// numbered `element`. The first chunks start on the pool straight away.
+pub extern "C" fn parallel_stream(list: i64, body: MapBody, env: i64, element: i64) -> i64 {
+    stream::start(list, (body, env), element, Weight::Light)
+}
+
+/// `fennec_parallel_stream_heavy`: `parallel_stream`, for a body with a loop or a call in it.
+pub extern "C" fn parallel_stream_heavy(list: i64, body: MapBody, env: i64, element: i64) -> i64 {
+    stream::start(list, (body, env), element, Weight::Heavy)
+}
+
+/// `fennec_parallel_stream_waiting`: `parallel_stream`, for a body that may wait. Its chunks hold
+/// their workers as they wait, so they're as few as a light body's: one made of them for each item
+/// could hold every worker, with what it waits for behind it.
 pub extern "C" fn parallel_stream_waiting(list: i64, body: MapBody, env: i64, element: i64) -> i64 {
-    parallel_stream(list, body, env, element)
+    stream::start(list, (body, env), element, Weight::Light)
 }
 
 /// The most workers the runtime makes, whatever `FENNEC_THREADS` asks for. Each is a thread and a
@@ -1328,7 +1344,7 @@ mod pool {
     }
 
     /// Without threads, a stream's reader runs every chunk itself.
-    pub(super) fn window(_words: usize) -> usize {
+    pub(super) fn window(_length: usize, _words: usize, _heavy: bool) -> usize {
         0
     }
 
@@ -1342,7 +1358,7 @@ mod pool;
 
 mod stream;
 
-pub use stream::{parallel_stream, stream_end, stream_next};
+pub use stream::{stream_end, stream_next};
 
 #[cfg(test)]
 pub(in crate::embed) use pool::with_setup;

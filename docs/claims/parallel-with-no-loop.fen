@@ -1,0 +1,7 @@
+# `parallel` goes straight in the `for` or comprehension whose rounds it runs, or in a `sum`.
+def main(stdout: Stdout):
+    items = [1, 2, 3]
+    mut doubled = items
+    for ref item in parallel(doubled):
+        item *= 2
+    stdout.print(doubled, [item + 1 for item in parallel(items)], sum(parallel(items)))

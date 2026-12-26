@@ -112,9 +112,10 @@ fn hoist(
     generators: &dyn Fn(&str) -> bool,
     out: &mut Vec<Stmt>,
 ) {
-    // `enumerate` and `zip` stay with the loop they're in, which says how they ask for their items:
-    // one at a time, of a type with an `iter` of its own. What they're given is worked out now.
-    if is_stage(value, generators) || is_paired(value) {
+    // `enumerate`, `zip` and `parallel` stay with the loop they're in, which says how they ask for
+    // their items: one at a time, of a type with an `iter` of its own, or its rounds at once. What
+    // they're given is worked out now.
+    if is_stage(value, generators) || is_asked_by_its_loop(value) {
         hoist_sources(value, steady, generators, out);
         return;
     }
@@ -126,9 +127,10 @@ fn hoist(
     }
 }
 
-/// Whether this is an `enumerate` or a `zip`.
-fn is_paired(value: &Expr) -> bool {
-    matches!(&value.kind, ExprKind::Call { callee, .. } if is_name(callee, "enumerate") || is_name(callee, "zip"))
+/// Whether this is an `enumerate`, a `zip` or a `parallel`.
+fn is_asked_by_its_loop(value: &Expr) -> bool {
+    let ExprKind::Call { callee, .. } = &value.kind else { return false };
+    ["enumerate", "zip", "parallel"].iter().any(|called| is_name(callee, called))
 }
 
 /// Whether working this out later gives the same as now, at no cost: a name that keeps its

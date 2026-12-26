@@ -1,0 +1,33 @@
+# The loop that reads a generator over `parallel` changes the list it goes over and the one its items
+# read, and leaves early: the items are made from what both held as it started.
+struct Unit:
+    name: str
+    tags: list[str]
+
+def shown(unit: Unit, names: list[str], by: str) -> Unit:
+    mut made = unit
+    made.tags.append(by)
+    for name in names:
+        if len(name) > 3:
+            made.tags.append(name)
+    return made
+
+def main(stdout: Stdout):
+    mut units = [Unit(f"a unit called {i}", [f"tag number {i}"]) for i in range(24)]
+    mut names = ["alpha", "bo", "gamma"]
+    for round in range(6):
+        mut at = 0
+        mut kept = list[Unit]()
+        for made in (shown(unit, names, "seen") for unit in parallel(units)):
+            units[at % 24].name = made.name + "!"
+            names.append(made.name)
+            units[(at + 1) % 24].tags = made.tags[:2]
+            kept.append(made)
+            at += 1
+            if at == 20 - round % 7: break
+        for one in kept[:2]:
+            stdout.print(round, one.name, len(one.tags), one.tags[-1])
+        names = names[:3]
+        stored = (shown(unit, names, "stored") for unit in parallel(units[2:9]))
+        units = [Unit(unit.name[:14], unit.tags[:2]) for unit in units]
+        stdout.print(sum(len(one.tags) + len(one.name) for one in stored))

@@ -1434,7 +1434,8 @@ fn with_article(name: &str) -> String {
     format!("{} `{name}`", if said_with_a_vowel { "an" } else { "a" })
 }
 
-fn joined(items: &[String]) -> String {
+/// Items as a sentence lists them: "a, b and c".
+pub(crate) fn joined(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),

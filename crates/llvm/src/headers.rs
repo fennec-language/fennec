@@ -2309,15 +2309,15 @@ entry:
     }
 
     /// Which of two headers comes first, as -1, 0 or 1. Two inline ones compare here: their
-    /// bytes, zero after the end, as big-endian words, then their lengths. Others go to the
-    /// runtime.
+    /// bytes, zero after the end, as big-endian words, then their lengths. Others are compared
+    /// where their bytes are.
     pub(crate) fn header_order(&mut self, a: &str, b: &str) -> String {
         let (a_block, b_block) = (self.header_in_block(a), self.header_in_block(b));
         let either = self.temp();
         self.line(&format!("{either} = or i1 {a_block}, {b_block}"));
-        let (words, runtime, done) =
-            (self.label("order_words"), self.label("order_runtime"), self.label("order_done"));
-        self.line(&format!("br i1 {either}, label %{runtime}, label %{words}"));
+        let (words, by_bytes, done) =
+            (self.label("order_words"), self.label("order_bytes"), self.label("order_done"));
+        self.line(&format!("br i1 {either}, label %{by_bytes}, label %{words}"));
         self.start_block(&words);
         self.declare("declare i64 @llvm.bswap.i64(i64)");
         let mut ordering = String::new();
@@ -2353,13 +2353,47 @@ entry:
         }
         let words_end = self.current.clone();
         self.line(&format!("br label %{done}"));
-        self.start_block(&runtime);
-        let counted = self.on_blocks([a, b], |emit, [x, y]| emit.text_order(&x, &y));
-        let runtime_end = self.current.clone();
+        self.start_block(&by_bytes);
+        let counted = self.texts_order(a, b);
+        let bytes_end = self.current.clone();
         self.line(&format!("br label %{done}"));
         self.start_block(&done);
         let result = self.temp();
-        self.line(&format!("{result} = phi i64 [ {ordering}, %{words_end} ], [ {counted}, %{runtime_end} ]"));
+        self.line(&format!("{result} = phi i64 [ {ordering}, %{words_end} ], [ {counted}, %{bytes_end} ]"));
         result
+    }
+
+    /// Which of two headers comes first, wherever each holds its text, read where it is: an inline
+    /// one compared with one in a block needs no block of its own.
+    fn texts_order(&mut self, a: &str, b: &str) -> String {
+        self.declare("declare i32 @memcmp(ptr, ptr, i64)");
+        self.declare("declare i64 @llvm.umin.i64(i64, i64)");
+        self.module.add_helper(
+            "fen_order_bytes",
+            "define internal i64 @fen_order_bytes(ptr %a, i64 %an, ptr %b, i64 %bn) #0 {
+entry:
+  %both = call i64 @llvm.umin.i64(i64 %an, i64 %bn)
+  %order = call i32 @memcmp(ptr %a, ptr %b, i64 %both)
+  %wide = sext i32 %order to i64
+  %alike = icmp eq i32 %order, 0
+  %longer = sub i64 %an, %bn
+  %which = select i1 %alike, i64 %longer, i64 %wide
+  %after = icmp sgt i64 %which, 0
+  %before = icmp slt i64 %which, 0
+  %low = select i1 %before, i64 -1, i64 0
+  %result = select i1 %after, i64 1, i64 %low
+  ret i64 %result
+}
+
+"
+            .to_owned(),
+        );
+        let (a_bytes, a_length) = (self.header_bytes(a), self.header_byte_length(a));
+        let (b_bytes, b_length) = (self.header_bytes(b), self.header_byte_length(b));
+        let ordering = self.temp();
+        self.line(&format!(
+            "{ordering} = call i64 @fen_order_bytes(ptr {a_bytes}, i64 {a_length}, ptr {b_bytes}, i64 {b_length})"
+        ));
+        ordering
     }
 }

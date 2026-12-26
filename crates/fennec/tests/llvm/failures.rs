@@ -4471,6 +4471,8 @@ def named(present: bool) -> str?:
         "False",
         "1 == 1 and 1 == 2",
         "not True",
+        "not (2 in [1, 2])",
+        "not (seen(True) == 3)",
     ]
     .into_iter()
     .enumerate()

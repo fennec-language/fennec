@@ -63,6 +63,13 @@ pub fn checks_left(program: &Program) -> Vec<CheckLeft> {
         .collect()
 }
 
+/// Whether what an instruction takes was found by a test just before it. `items.pop()`,
+/// `items.pop(at)` and `ages.pop(name)` give `None` where there's nothing to take, so each is
+/// lowered behind a test that there is, and what it runs then never misses.
+pub(crate) fn tested_before(inst: &InstKind) -> bool {
+    matches!(inst, InstKind::Builtin { name, .. } if matches!(name.as_str(), "list.pop" | "dict.pop"))
+}
+
 /// The checks the analysis emit uses says are kept, for a program emit can't write.
 fn checks_from_analysis(program: &Program) -> Vec<CheckLeft> {
     let everything = whole(program);
@@ -73,6 +80,9 @@ fn checks_from_analysis(program: &Program) -> Vec<CheckLeft> {
             found.push(CheckLeft { function: function.name.clone(), span, what });
         };
         for inst in function.blocks.iter().flat_map(|block| &block.insts) {
+            if tested_before(&inst.kind) {
+                continue;
+            }
             for what in checks_in(program, function, known, &inst.kind) {
                 add(inst.span, what);
             }

@@ -378,6 +378,21 @@ fn file_system_methods_give_back_their_types() {
     assert_eq!(problems(program), ["`list_dir` takes 1 argument, but this gives it 0 @ fs.list_dir()"]);
 }
 
+/// What a method takes by name past its plain arguments is listed when it's given one too many:
+/// `net.post(url, data)` was told only that `post` is written `Net.post(str)`.
+#[test]
+fn one_argument_too_many_is_told_what_goes_by_name() {
+    let program = "from std.net import NetError\n\n\
+                   def main(net: Net) fails NetError:\n    _ = net.post('http://a.b', 'text')?\n";
+    assert_eq!(problems(program), ["`post` takes 1 argument, but this gives it 2 @ \"text\""]);
+    assert_eq!(
+        helps(program),
+        [
+            "what else it takes goes by name: `body=`, `headers=`, `json=`, `most_body=`, `params=` and `timeout=`"
+        ]
+    );
+}
+
 #[test]
 fn bytes_hold_ints_and_decode_to_text_that_might_fail() {
     let program = "

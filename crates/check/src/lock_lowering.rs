@@ -33,6 +33,31 @@ pub fn held_name(handle: &str) -> Option<&str> {
     handle.strip_suffix(HELD)
 }
 
+/// A place as the program writes it, its names as they were before anything told them apart: `mine`
+/// for `mine__lend1`, whose `with` source was written in where it's called, `unit` for `unit'1`, and
+/// `log[at]` for `log__lock.value[at]`, what a `lock` holds.
+#[must_use]
+pub fn place_as_written(place: &str) -> String {
+    let in_name = |c: char| c.is_alphanumeric() || c == '_' || c == fennec_syntax::visit::HIDDEN;
+    let mut shown = String::with_capacity(place.len());
+    let mut rest = place;
+    while !rest.is_empty() {
+        let (name, after) = rest.split_at(rest.find(|c| !in_name(c)).unwrap_or(rest.len()));
+        let name = fennec_syntax::reused::as_written(crate::lend_lowering::before_hidden(name));
+        rest = after;
+        if let Some(held) = held_name(name) {
+            shown.push_str(held);
+            rest = after.strip_prefix(".value").unwrap_or(after);
+        } else {
+            shown.push_str(name);
+        }
+        let between = rest.find(in_name).unwrap_or(rest.len());
+        shown.push_str(rest.get(..between).unwrap_or_default());
+        rest = rest.get(between..).unwrap_or_default();
+    }
+    shown
+}
+
 /// Lowers every `shared T`, `shared s = e` and `lock` in `module`, saying whether there were any.
 pub(crate) fn lower(module: &mut Module, declared: &BTreeMap<(u32, u32), Type>) -> bool {
     let mut lowering = Lowering { declared, holds: false, changed: false };
@@ -257,5 +282,22 @@ fn handle_span(named: Span) -> Span {
         crate::lend_lowering::here(named)
     } else {
         Span { start: named.start, end: named.start }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_place_is_shown_as_the_program_writes_it() {
+        for (place, written) in [
+            ("mine__lend1", "mine"),
+            ("unit'1.tags", "unit.tags"),
+            ("log__lock.value", "log"),
+            ("log__lock__lend2.value.rows[at'3].name", "log.rows[at].name"),
+            ("held.value", "held.value"),
+            ("rows[...][0]", "rows[...][0]"),
+        ] {
+            assert_eq!(super::place_as_written(place), written);
+        }
     }
 }

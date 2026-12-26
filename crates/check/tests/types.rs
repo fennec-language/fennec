@@ -1803,3 +1803,29 @@ fn text_given_to_int_is_one_mistake_wherever_it_goes() {
         assert!(found.iter().all(|said| *said == format!("{never}text")), "{line}: {found:?}");
     }
 }
+
+/// A failing generator's function given where another kind goes says how it fails once, as its type
+/// is written.
+#[test]
+fn a_failing_generators_function_type_says_how_it_fails_once() {
+    let program = "
+        error Shut:
+            pass
+
+        def counted(name: str) -> Iterator[int] fails Shut:
+            if name == \"\": fail Shut()
+            yield 1
+
+        def used(make: (str) -> Iterator[int]) -> int:
+            return len(list(make(\"a\")))
+
+        def main(stdout: Stdout):
+            stdout.print(used(counted))
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "`make` should be a (str) -> Iterator[int], but this is a (str) -> Iterator[int] fails Shut @ counted"
+        ]
+    );
+}

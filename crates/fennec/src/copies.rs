@@ -149,7 +149,10 @@ pub(crate) fn copies(path: &str) -> ExitCode {
         }
     };
     let lowered = fennec_ir::lower(&program.module, &checked);
-    let findings = without_what_changes_in_place(fennec_ir::costs(&lowered), &lowered);
+    let findings = without_what_changes_in_place(
+        fennec_ir::costs_without(&lowered, &fennec_llvm::unmade(&lowered)),
+        &lowered,
+    );
     for finding in &findings {
         let (file, line, column, text) = program.sources.locate(finding.span).unwrap_or(("?", 0, 0, ""));
         let hot = match (finding.loops, &finding.called_from_loop) {

@@ -58,10 +58,9 @@ fn text_left_open(line: &str, open: Option<bool>) -> Option<bool> {
         rest = if let Some(text) = from.strip_prefix(TEXT_OF_LINES) {
             let Some(after) = past(text, TEXT_OF_LINES, raw) else { return Some(raw) };
             after
-        } else if let Some(text) = from.strip_prefix('"') {
-            past(text, "\"", raw)?
         } else {
-            return None;
+            // After a `#`, the rest of the line is a comment.
+            past(from.strip_prefix('"')?, "\"", raw)?
         };
     }
     None

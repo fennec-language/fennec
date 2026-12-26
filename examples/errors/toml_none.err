@@ -1,15 +1,7 @@
 error: TOML has no None, so it can write one only as a field's value
  --> examples/errors/toml_none.fen:4:18
   |
-4 |     stdout.write(dumps({"name": "fox", "pet": None}))
-  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+4 |     stdout.write(dumps({"pets": ["fox", None]}))
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
   = help: a field that's `None` is written by leaving its key out; a list, a dict or a tuple can't hold one
-
-error: a dict can't hold optional values
- --> examples/errors/toml_none.fen:4:24
-  |
-4 |     stdout.write(dumps({"name": "fox", "pet": None}))
-  |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  |
-  = help: leave the key out instead, since not being in the dict already means missing

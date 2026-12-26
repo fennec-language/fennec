@@ -267,11 +267,6 @@ fn except_drops_no_failure_without_a_word() {
         ["`case other:` names the failure again, which `why` already names"]
     );
     assert_eq!(body("x = load(n) except _: 0"), ["`except _` drops every failure"]);
-    // One inside another's block is told the same, never about the name its failure is held by.
-    assert_eq!(
-        body("x = load(n) except _:\n        y = load(n) except _:\n            return 0\n        return y"),
-        ["`except _` drops every failure", "`except _` drops every failure"]
-    );
     assert_eq!(
         body("x = load(n) except Bad(): 0"),
         ["`Bad()` takes every case of `Bad`, which drops them all"]
@@ -293,6 +288,17 @@ fn except_drops_no_failure_without_a_word() {
         body("x = (load(n) if n > 0 else load(1)) except why:\n        return len(why.notes())")
             .contains(&"`except` goes right after the call it handles".to_owned())
     );
+}
+
+/// An `except _:` inside another's block is told what the outer one is, never about the name nobody
+/// wrote that holds its failure.
+#[test]
+fn an_except_of_everything_inside_another_is_told_the_same() {
+    let program = "def main(stdout: Stdout):\n    x = int.parse(\"a\") except _:\n        \
+        y = int.parse(\"b\") except _:\n            return\n        y\n    stdout.print(x)\n";
+    let found = problems(program);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().all(|one| one.starts_with("`except _` drops every failure @ ")), "{found:?}");
 }
 
 /// A function that can fail says so in its signature, with `fails`, and `fennec fix` writes

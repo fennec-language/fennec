@@ -808,6 +808,77 @@ fn a_parallel_round_cant_do_what_needs_its_rounds_one_at_a_time() {
     assert_eq!(problems(fine), empty);
 }
 
+/// `parallel(xs)` runs the rounds of the loop or comprehension straight over it, or adds a `sum`'s
+/// parts at once. Anywhere else it was a list that something went through one item at a time.
+#[test]
+fn parallel_with_no_loop_straight_over_it_is_refused() {
+    let alone = "`parallel` runs the rounds of a loop at once, and there's no loop straight over it here";
+    let said = |line: &str| {
+        problems(&format!(
+            "def total(items: list[int]) -> int:\n    return sum(items)\n\n\
+             def main(stdout: Stdout):\n    mut items = [1, 2, 3]\n    {line}\n"
+        ))
+    };
+    for line in [
+        "stdout.print(max(parallel(items)))",
+        "stdout.print(list(parallel(items)))",
+        "stdout.print(total(parallel(items)))",
+        "kept = parallel(items)\n    stdout.print(kept)",
+        "for left, right in zip(items, parallel(items)):\n        stdout.print(left, right)",
+        "for item in reversed(parallel(items)):\n        stdout.print(item)",
+        "for item in parallel(parallel(items)):\n        stdout.print(item)",
+        "for item in (parallel(items) if len(items) > 2 else items):\n        stdout.print(item)",
+        "stdout.print([at + len(pair) for at, pair in enumerate([parallel(items)])])",
+    ] {
+        assert_eq!(said(line), [format!("{alone} @ parallel(items)")], "{line}");
+    }
+    for line in [
+        "stdout.print(sum(parallel(items)), sum(parallel(items), start=2))",
+        "stdout.print([at * item for at, item in enumerate(parallel(items))], list(item for item in parallel(items)))",
+        "for at, item in enumerate(parallel(items)):\n        stdout.print(at, item)",
+        "for at, ref item in enumerate(parallel(items)):\n        item += at",
+        "for pair in enumerate(parallel(items)):\n        stdout.print(pair)",
+        "for at, item in parallel(enumerate(items)):\n        stdout.print(at, item)",
+    ] {
+        assert_eq!(said(line), Vec::<String>::new(), "{line}");
+    }
+}
+
+/// `enumerate(parallel(items))` runs its rounds at once as `parallel(items)` does, so the same is
+/// refused in one, and its position is no more the round's to change than any loop's.
+#[test]
+fn a_round_that_knows_its_position_changes_only_its_item() {
+    let said = |line: &str| {
+        problems(&format!(
+            "def main(stdout: Stdout):\n    mut items = [1, 2, 3]\n    mut most = 0\n    {line}\n    stdout.print(most)\n"
+        ))
+    };
+    let outside = "a `parallel` loop can't change `most`, which is outside it @ most";
+    assert_eq!(said("for at, item in enumerate(parallel(items)):\n        most = at + item"), [outside]);
+    assert_eq!(
+        said("for at, ref item in enumerate(parallel(items)):\n        item = at\n        most += 1"),
+        [outside]
+    );
+    assert_eq!(
+        said("for at, ref item in enumerate(parallel(items)):\n        at += item"),
+        ["`at` isn't `ref` @ at"]
+    );
+    assert_eq!(
+        said("for at, ref item in enumerate(parallel(items)):\n        item = items[0] + at"),
+        [
+            "a `for ref` over `parallel(items)` can't read `items` in its body: its rounds run at once, and the others change it as it reads @ items"
+        ]
+    );
+    let served = "from std.net import Net, NetError\n\ndef main(net: Net, stdout: Stdout) fails NetError:\n    with net.listen(0)? as server:\n        \
+        for at, conn in enumerate(parallel(server)):\n            stdout.print(at, conn)\n";
+    assert_eq!(
+        problems(served),
+        [
+            "`enumerate` can't number a server's connections, whose rounds run as each one comes @ enumerate(parallel(server))"
+        ]
+    );
+}
+
 #[test]
 fn a_plain_name_read_from_a_place_says_where_to_write() {
     let types = "struct Stats:\n    mana = 1\n\nstruct Unit:\n    stats: Stats\n    health = 1\n\n    def heal(ref self):\n        self.health += 1\n";

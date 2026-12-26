@@ -1,0 +1,56 @@
+# What generators over `parallel` make is kept after they're done: values that lean on the items they were
+# made from, beside a `lock`, in a task, and in a generator inside another's item.
+from std.concurrent import Crashed
+
+WORDS = ["first word", "second word", "third word"]
+
+struct Unit:
+    name: str
+    tags: list[str]
+
+struct Seen:
+    names: list[str]
+
+def marked(unit: Unit, seen: shared Seen, by: dict[str, str]) -> Unit:
+    if len(unit.name) % 5 == 0:
+        lock seen as ref held:
+            held.names.append(unit.name)
+    return Unit(unit.name + WORDS[len(unit.name) % 3] + (by.get("mark") else ""), unit.tags)
+
+def gathered(units: list[Unit]) -> list[str]:
+    mut found = list[str]()
+    for one in (f"{unit.name} {unit.tags}" for unit in parallel(units)):
+        found.append(one)
+    return found
+
+def shown(units: list[Unit], stdout: Stdout):
+    found = gathered(units)
+    stdout.print(len(found), found[0], found[4999])
+
+def inner(names: list[str]) -> int:
+    return sum(len(one) for one in (name + "." for name in parallel(names)))
+
+def longest(names: list[str]) -> str:
+    mut best = ""
+    for one in (name for name in parallel(names)):
+        if len(one) > len(best):
+            best = one
+    return best
+
+def main(stdout: Stdout) fails Crashed:
+    units = [Unit(f"a unit called {i}", [f"tag number {i}", "b"]) for i in range(5000)]
+    shared seen = Seen(names=[])
+    by = {"mark": "a mark to put at the end"}
+    mut kept = list[Unit]()
+    for one in (marked(unit, seen, by) for unit in parallel(units)):
+        if len(kept) < 3 or one.tags[0] == "tag number 4999":
+            kept.append(one)
+    stdout.print(kept)
+    lock seen:
+        stdout.print(len(seen.names))
+    with launch(() => shown(units, stdout))?:
+        stdout.print("beside")
+    names = [[f"name {i} {j}" for j in range(i % 7)] for i in range(300)]
+    stdout.print(sum(count for count in (inner(each) for each in parallel(names))))
+    for best in (longest(each) for each in parallel(names[:9])):
+        stdout.print(best)

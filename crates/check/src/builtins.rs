@@ -1002,18 +1002,16 @@ impl FnCx<'_> {
             return ty;
         }
         if name == "replace" {
-            // The callee is the name the call starts with.
-            let callee = Span { start: span.start, end: span.start + 7 };
-            self.error(
-                Diagnostic::new("`replace` is called `copy` now: `copy(value, field=new)`", callee)
-                    .with_help("`fennec fix` writes `copy`")
-                    .with_fix(callee, "copy"),
-            );
+            self.error(replace_called(span));
             return self.replace(args, span);
         }
         if let Some(problem) = several_with_a_key(name, args, span) {
             self.error(problem);
             return Type::Unknown;
+        }
+        // A `sum` adds the parts of `parallel(xs)` at once.
+        if let ("sum", Some(first)) = (name, args.first()) {
+            self.runs_rounds_of(&first.value);
         }
         // An arrow function passed as `key` receives the items of the first argument.
         let first = args
@@ -1555,6 +1553,9 @@ impl FnCx<'_> {
             "reversed" if first == Type::Str => Type::Str,
             "parallel" => {
                 self.note_wait("`parallel`", span);
+                if !self.rounds_run.contains(&(span.start, span.end)) {
+                    self.error(crate::messages::parallel_with_no_rounds(span));
+                }
                 Type::list(items(self))
             }
             "sorted" | "list" | "reversed" => Type::list(items(self)),
@@ -1761,6 +1762,14 @@ fn get_with_default(object: &Expr, args: &[Arg], span: Span, (key, default): (Sp
         .with_help(format!("write `{written}`, in brackets: `fennec fix` makes this change"))
         .with_fix(Span { start: span.start, end: span.start }, "(")
         .with_fix(Span { start: key.end, end: default.start }, ") else ")
+}
+
+/// `replace(value, field=new)`, which `copy` does now: the callee is the name the call starts with.
+fn replace_called(span: Span) -> Diagnostic {
+    let callee = Span { start: span.start, end: span.start + 7 };
+    Diagnostic::new("`replace` is called `copy` now: `copy(value, field=new)`", callee)
+        .with_help("`fennec fix` writes `copy`")
+        .with_fix(callee, "copy")
 }
 
 /// `max(low, high, key=...)`, which has a list to go through written instead: a `key=` is for what

@@ -218,6 +218,9 @@ pub(crate) struct FnCx<'c> {
     /// There, one of a type with an `iter` of its own gives its items as the loop asks for them,
     /// as the type alone in the loop would.
     pub(crate) gone_through: Vec<Span>,
+    /// Each call to `parallel` whose rounds something runs, by span: a loop or a comprehension over
+    /// it, or a `sum` of it. Anywhere else there are no rounds to run at once, so it's refused.
+    pub(crate) rounds_run: std::collections::HashSet<(u32, u32)>,
     /// The arrow functions being checked, innermost last, by span: what each waits on and calls
     /// is kept for wherever it's called.
     pub(crate) arrows_open: Vec<(u32, u32)>,
@@ -346,6 +349,7 @@ impl<'c> FnCx<'c> {
             kept_generators: 0,
             looped_here: Vec::new(),
             gone_through: Vec::new(),
+            rounds_run: std::collections::HashSet::new(),
             arrows_open: Vec::new(),
             making: Vec::new(),
             task_arrow: None,
@@ -1218,8 +1222,22 @@ impl<'c> FnCx<'c> {
     /// The items of a `parallel` loop or comprehension over `iter`, when it's one: `parallel(xs)`
     /// written as the standard library's, and not a name of the program's own.
     pub(crate) fn parallel_over<'e>(&self, iter: &'e Expr) -> Option<&'e Expr> {
-        let outer = crate::parallel::called_as_outer(iter);
+        let outer = crate::parallel::called_as_outer(crate::parallel::parallel_call(iter)?);
         crate::parallel::parallel_items(iter).filter(|_| outer || self.lookup("parallel").is_none())
+    }
+
+    /// Notes that a loop or a comprehension over `iter` runs the rounds of the `parallel` in it.
+    pub(crate) fn runs_rounds_of(&mut self, iter: &Expr) {
+        if let Some(call) = crate::parallel::parallel_call(iter) {
+            self.rounds_run.insert((call.span.start, call.span.end));
+        }
+        if self.numbers_rounds(iter)
+            && let Some(items) = crate::parallel::parallel_items(iter)
+            && let Type::Named(name) = self.peek_type(items)
+            && name == "Server"
+        {
+            self.error(crate::messages::numbered_connections(iter.span));
+        }
     }
 
     /// `parallel` over items that hold a generator that can fail is refused: each item goes to

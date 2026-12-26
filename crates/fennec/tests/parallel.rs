@@ -108,6 +108,128 @@ fn a_for_mut_over_parallel_and_its_kin_run_as_parallel_calls_natively() -> std::
     Ok(())
 }
 
+/// Rounds that know their positions, over fields, pairs, a set and a dict too, in every kind of loop:
+/// each a parallel call, printing what the same loops without `parallel` do.
+const NUMBERED: &str = r#"struct Unit:
+    name: str
+    at = 0
+
+struct Squad:
+    units: list[Unit]
+
+    def placed(ref self, by: int):
+        for i, ref unit in enumerate(parallel(self.units)):
+            unit.at = i * by
+            unit.name += f"@{i}"
+
+error Lost:
+    at: int
+
+def found(units: list[Unit], name: str) -> int fails Lost:
+    for i, unit in enumerate(parallel(units)):
+        if unit.name == name:
+            fail Lost(i)
+    return -1
+
+def where(units: list[Unit], name: str) -> int:
+    return found(units, name) except why: why.at
+
+def main(stdout: Stdout):
+    names = [f"unit {n}" for n in range(3000)]
+    mut squad = Squad([Unit(name, i) for i, name in enumerate(parallel(names))])
+    stdout.print(sum(i * unit.at for i, unit in enumerate(parallel(squad.units))))
+    squad.placed(3)
+    stdout.print(squad.units[0], squad.units[2999], where(squad.units, "unit 7@7"), where(squad.units, "no"))
+    pairs = [(n, f"{n}") for n in range(2000)]
+    stdout.print(sum(n * len(text) for n, text in parallel(pairs)))
+    stdout.print([i * n for i, n in enumerate(parallel({7, 8, 9}))], [key for key in parallel({"a": 1, "b": 2})])
+    stdout.print(list(f"{i}{pair}" for i, pair in enumerate(parallel(pairs)))[-1])
+"#;
+
+#[test]
+fn rounds_that_know_their_positions_run_as_parallel_calls_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-numbered-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let executable = build_on_threads(&dir, NUMBERED, "numbered")?;
+    let wanted = "8995500500\nUnit(name=\"unit 0@0\", at=0) Unit(name=\"unit 2999@2999\", at=8997) 7 -1\n\
+                  7491505\n[0, 8, 18] [\"a\", \"b\"]\n1999(1999, \"1999\")\n";
+    for threads in ["1", "4"] {
+        let ran = Command::new(&executable)
+            .env("FENNEC_THREADS", threads)
+            .env("FENNEC_COUNTS", "1")
+            .output_within()?;
+        let counts = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{threads}: {counts}");
+        assert!(counts.contains("parallel_calls 9") && counts.contains("live 0"), "{threads}: {counts}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// Lists wherever they're held, and lists and texts in their items, each changed by a `for ref` over
+/// `parallel` with nothing else holding them: each loop is a parallel call, and none makes a copy.
+const NOTHING_COPIED: &str = r#"struct Unit:
+    at: int
+    tags: list[int]
+    name: str
+
+struct Spot:
+    x: int
+    y: int
+
+struct Squad:
+    units: list[Unit]
+    rows: dict[str, list[int]]
+    spare: list[Spot]?
+    speed: int
+
+    def step(ref self, by: int):
+        for ref unit in parallel(self.units):
+            unit.at += by * self.speed
+            unit.tags.append(by)
+        for ref cell in parallel(self.rows["a"]):
+            cell += self.speed
+        if self.spare is not None:
+            for i, ref spot in enumerate(parallel(self.spare)):
+                spot.x += i
+                spot.y = spot.x
+
+def main(stdout: Stdout):
+    units = [Unit(n, [n], f"unit number {n}") for n in range(4)]
+    mut squad = Squad(units, {"a": [1, 2]}, [Spot(0, 0), Spot(1, 1)], 2)
+    for turn in range(10):
+        squad.step(turn)
+    stdout.print(squad.units[3], squad.rows, squad.spare)
+"#;
+
+#[test]
+fn a_for_ref_over_parallel_copies_nothing_that_nothing_else_holds() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-uncopied-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let executable = build_on_threads(&dir, NOTHING_COPIED, "uncopied")?;
+    // On one thread: a block belongs to the thread that made it, so another copies it to change it.
+    let ran =
+        Command::new(&executable).env("FENNEC_THREADS", "1").env("FENNEC_COUNTS", "1").output_within()?;
+    let counts = String::from_utf8_lossy(&ran.stderr);
+    let wanted = "Unit(at=93, tags=[3, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9], name=\"unit number 3\") \
+                  {\"a\": [21, 22]} [Spot(x=0, y=0), Spot(x=11, y=11)]\n";
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{counts}");
+    assert!(counts.contains("parallel_calls 30") && counts.contains("live 0"), "{counts}");
+    assert!(counts.starts_with("copies 0 "), "{counts}");
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// Items that other names hold too, each changed by a `for ref` over `parallel`: a light body, one
 /// that waits, strings, and a list in a struct's field. Each item is made its own before it
 /// changes, as the same loop without `parallel` makes it, so `base`, `kept` and `held` keep their
@@ -2249,6 +2371,16 @@ const THROUGH_LISTS: &str = include_str!("fixtures/workers/through_lists.fen");
 /// changed and walked by a `for mut` body, which has a copy of its own.
 const WALKS: &str = include_str!("fixtures/workers/walks.fen");
 
+/// Generators over `parallel` whose items read the text and lists that the reader made, which only its
+/// own thread can find unless they're lent.
+const STREAMS_OF_TEXT: &str = include_str!("fixtures/workers/streams_of_text.fen");
+
+/// What such generators make, kept once they're done: it may lean on what was lent to make it.
+const STREAMS_KEPT: &str = include_str!("fixtures/workers/streams_kept.fen");
+
+/// The reader changes what such a generator reads while it's being read, and leaves it early.
+const STREAMS_READ_WHILE_CHANGED: &str = include_str!("fixtures/workers/streams_read_while_changed.fen");
+
 /// A server: what's captured is read from the thread that's waiting, each connection answers until
 /// the other side is done, and how a task fails ends only that task.
 const SERVER: &str = "\
@@ -2480,6 +2612,9 @@ fn every_parallel_program_prints_what_it_should_on_real_threads() -> std::io::Re
         ("places_lent", LENT_PLACES),
         ("through_lists", THROUGH_LISTS),
         ("walks", WALKS),
+        ("streams_of_text", STREAMS_OF_TEXT),
+        ("streams_kept", STREAMS_KEPT),
+        ("streams_read_while_changed", STREAMS_READ_WHILE_CHANGED),
     ];
     for (name, source) in programs {
         matches_what_was_pinned_on_workers(&dir, name, source)?;

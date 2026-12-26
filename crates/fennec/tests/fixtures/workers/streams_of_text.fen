@@ -1,0 +1,54 @@
+# Generators over `parallel`, each reading the text and the lists its items hold, on whichever thread
+# makes it. Each line counts what came out otherwise than the same thing worked out here.
+struct Unit:
+    name: str
+    tags: list[str]
+
+def main(stdout: Stdout):
+    units = [Unit(f"a unit called {i}", [f"tag number {i}", "b"]) for i in range(5000)]
+    known = {f"a unit called {i}": i for i in range(5000)}
+    mut wrong = 0
+    mut at = 0
+    for text in (f"{unit}" for unit in parallel(units)):
+        if text != f"{units[at]}":
+            wrong += 1
+        at += 1
+    stdout.print("text", wrong)
+    at = 0
+    for text in (unit.name.upper() + unit.name[2:5] for unit in parallel(units)):
+        if text != units[at].name.upper() + units[at].name[2:5]:
+            wrong += 1
+        at += 1
+    stdout.print("upper", wrong)
+    at = 0
+    for found in (known.get(unit.name) else -1 for unit in parallel(units)):
+        if found != at:
+            wrong += 1
+        at += 1
+    stdout.print("dict", wrong)
+    for found in (sorted(unit.tags)[0] for unit in parallel(units)):
+        if found != "b":
+            wrong += 1
+    stdout.print("sorted", wrong)
+    at = 0
+    for found in (unit == units[0] for unit in parallel(units)):
+        if found != (at == 0):
+            wrong += 1
+        at += 1
+    stdout.print("equal", wrong)
+    mut kept = list[str]()
+    for found in (unit.name for unit in parallel(units)):
+        kept.append(found)
+    stdout.print("kept", len(kept), sum(len(one) for one in kept))
+    at = 0
+    for found in (unit.tags + ["c"] for unit in parallel(units)):
+        if found != [f"tag number {at}", "b", "c"]:
+            wrong += 1
+        at += 1
+    stdout.print("spread", wrong)
+    at = 0
+    for found in (",".join(unit.tags) for unit in parallel(units)):
+        if found != f"tag number {at},b":
+            wrong += 1
+        at += 1
+    stdout.print("join", wrong)

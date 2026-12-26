@@ -1016,11 +1016,16 @@ pub(super) fn settle(changes: std::collections::HashMap<u64, i64>) {
     super::super::threads::settle(changes);
 }
 
-/// How many chunks a stream over this many words of items runs ahead of its reader, on the
-/// pool: twice its threads. 0 when it isn't worth threads, and the reader runs each chunk
-/// itself.
-pub(super) fn window(words: usize) -> usize {
-    let pool = (words >= SEQUENTIAL_WORDS && SETUP.get().is_some()).then(pool).flatten();
+/// How many chunks a stream over `length` items, this many words of them in all, runs ahead of its
+/// reader, on the pool: twice its threads. 0 when it isn't worth threads, and the reader runs each
+/// chunk itself. One whose body is `heavy` is worth them whenever there are two items, as for a
+/// call that isn't a stream.
+pub(super) fn window(length: usize, words: usize, heavy: bool) -> usize {
+    let big = || {
+        let worth = words >= SEQUENTIAL_WORDS || stressed();
+        (worth && SETUP.get().is_some()).then(pool).flatten()
+    };
+    let pool = if heavy { for_heavy(length).or_else(big) } else { big() };
     pool.map_or(0, |pool| 2 * pool.threads())
 }
 

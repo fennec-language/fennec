@@ -2002,6 +2002,7 @@ impl FnCx<'_> {
     ) -> (Type, Type) {
         let gone_before = self.gone_through.len();
         self.gone_through.extend(crate::stmt::paired_args(iter));
+        self.runs_rounds_of(iter);
         let iter_ty = self.expr(iter);
         self.gone_through.truncate(gone_before);
         let item = self.item_type(&iter_ty, iter.span);

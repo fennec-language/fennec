@@ -101,7 +101,8 @@ fn counted(each: &Stmt, cx: &mut Cx<'_>) -> Option<Vec<Stmt>> {
     let (ExprKind::Name(called), [Arg { value: items, .. }]) = (&callee.kind, args.as_slice()) else {
         return None;
     };
-    if called != "enumerate" {
+    // The rounds of a `parallel` one run at once, so nothing counts them up: each has its position.
+    if called != "enumerate" || crate::parallel::parallel_call(iter).is_some() {
         return None;
     }
     cx.made += 1;

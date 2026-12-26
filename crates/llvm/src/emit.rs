@@ -1904,7 +1904,7 @@ impl Emit<'_, '_, '_> {
             inside_left.insert(at, std::mem::take(&mut self.inside_items));
             done.insert(at);
             for reserved in self.reserved_at(at) {
-                self.reserve(LocalId(reserved.list), &reserved.limit)?;
+                self.reserve(&reserved)?;
             }
             // Every loop has a jump back to its start ([`back_edges`]), which is where a task
             // counts a turn: once a turn. A block numbered before the one going to it is often
@@ -4155,7 +4155,7 @@ impl Emit<'_, '_, '_> {
             "random.random_int" | "random.random_float" | "random_choice" | "random.random_choice" => {
                 self.random_builtin(dest, name, args, span)
             }
-            parallel if parallel.starts_with("parallel.") => {
+            loops if loops.starts_with("parallel.") || matches!(loops, "list.own" | "list.put_back") => {
                 self.parallel_builtin(dest, (name, changes), args, span)
             }
             channel if channel.starts_with("intrinsics.channel_") => self.channel_builtin(dest, name, args),

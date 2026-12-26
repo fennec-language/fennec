@@ -1029,6 +1029,8 @@ fn a_literal_str_list_takes_only_literal_text_at_every_store() {
         ("    parts.insert(0, text)\n", "`insert`'s argument should be a LiteralStr, but this is a str @ text".to_owned()),
         ("    parts.extend([text])\n", "this holds a LiteralStr, not a str @ text".to_owned()),
         ("    for ref part in parts:\n        part = text\n", format!("{literal} @ part")),
+        ("    for ref part in parallel(parts):\n        part = text\n", format!("{literal} @ part")),
+        ("    for _, ref part in enumerate(parallel(parts)):\n        part = text\n", format!("{literal} @ part")),
         ("    ref first = parts[0]\n    first = text\n", "`first` holds a LiteralStr, so it can't be given a str @ first".to_owned()),
         (
             "    grow(ref parts, text)\n",

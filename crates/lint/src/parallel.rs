@@ -49,9 +49,11 @@ fn in_block(stmts: &[Stmt], streams: &[&str], found: &mut BTreeSet<(u32, u32)>) 
     }
 }
 
-/// Whether a loop goes over `parallel(...)`.
+/// Whether a loop goes over `parallel(...)`, its items' positions counted or not.
 fn is_parallel(iter: &Expr) -> bool {
-    matches!(&iter.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Name(name) if name == "parallel"))
+    let ExprKind::Call { callee, args } = &iter.kind else { return false };
+    let ExprKind::Name(name) = &callee.kind else { return false };
+    name == "parallel" || (name == "enumerate" && args.first().is_some_and(|arg| is_parallel(&arg.value)))
 }
 
 /// Where `expr` calls a method of one of `streams`, as `stdout.print(...)` or `stderr.write(...)`.

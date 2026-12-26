@@ -6,9 +6,9 @@
 //! function, runs it over ranges covering the list, on as many threads as the backend likes:
 //! - `for x in parallel(xs): body` becomes `parallel.for(xs, range)`. The checker has made sure
 //!   the body writes only its own item and names, so its iterations are independent. A
-//!   `for mut x` puts each changed item back where it came from, with `parallel.put_back`, and
+//!   `for mut x` puts each changed item back where it came from, with `list.put_back`, and
 //!   `parallel.for` then changes the list, as `list.append` does. The list is made the loop's
-//!   own first (`parallel.own`), so the change reaches only it.
+//!   own first (`list.own`), so the change reaches only it.
 //! - `[f(x) for x in parallel(xs)]` becomes `parallel.map(xs, range)`. The range takes the new
 //!   list too, and puts each item's result at its position, with `parallel.put`.
 //! - `sum(f(x) for x in parallel(xs))` becomes `parallel.sum(xs, range, start)`. The range gives
@@ -17,7 +17,7 @@
 //!
 //! `put` and `put_back` write the list in place, never copying it, yet say `changes: false`.
 //! That's sound only because the list is the call's alone before any range runs (the runtime
-//! makes `put`'s list new, and `parallel.own` makes `put_back`'s the loop's own) and the
+//! makes `put`'s list new, and `list.own` makes `put_back`'s the loop's own) and the
 //! runtime's ranges never overlap, so no position is written twice and nothing else holds the
 //! list to see the write. A backend has to treat them as these stores, not as changes it may
 //! make a copy for.
@@ -39,15 +39,50 @@ use fennec_syntax::{BinOp, Expr, ExprKind, Span, Stmt, StmtKind, visit};
 
 use super::generics::FunctionInstance;
 use super::lists::Counting;
+use super::where_it_is::PUT_BACK;
 use super::{Lowered, Lowering, Tail};
 use crate::{InstKind, LocalId, Operand};
 
 /// What a loop goes over when it's `parallel(xs)` with one plain argument: `xs`.
 pub(super) fn parallel_items(iter: &Expr) -> Option<&Expr> {
-    let ExprKind::Call { callee, args } = &iter.kind else { return None };
+    only_given(iter, "parallel")
+}
+
+/// What `enumerate` counts in `enumerate(parallel(xs))`: `parallel(xs)`.
+pub(super) fn numbered_rounds(iter: &Expr) -> Option<&Expr> {
+    only_given(iter, "enumerate").filter(|call| parallel_items(call).is_some())
+}
+
+/// Whether what a loop goes over is `parallel(xs)`, each item's position with it or not.
+pub(super) fn has_rounds(iter: &Expr) -> bool {
+    parallel_items(numbered_rounds(iter).unwrap_or(iter)).is_some()
+}
+
+/// What a call to `called` is given, where that's one plain argument.
+fn only_given<'e>(call: &'e Expr, called: &str) -> Option<&'e Expr> {
+    let ExprKind::Call { callee, args } = &call.kind else { return None };
     let ExprKind::Name(name) = &callee.kind else { return None };
     let [first] = args.as_slice() else { return None };
-    (name == "parallel" && first.name.is_none() && !first.is_mut).then_some(&first.value)
+    (name == called && first.name.is_none() && !first.is_mut).then_some(&first.value)
+}
+
+/// What each round of a `parallel` loop, comprehension or sum takes.
+#[derive(Clone)]
+struct Rounds<'e> {
+    /// The name its item's position goes by, in `for at, item in enumerate(parallel(items))`.
+    at: Option<&'e String>,
+    /// The names its item goes by, or its item's parts do.
+    names: &'e [String],
+    /// The list the items are in, and what they are.
+    items: &'e Expr,
+    item: Type,
+}
+
+impl Rounds<'_> {
+    /// Every name a round has of its own.
+    fn own(&self) -> Vec<&str> {
+        self.at.into_iter().chain(self.names).map(String::as_str).collect()
+    }
 }
 
 /// Whether a body can be lifted into a function: it doesn't leave the loop early or the
@@ -244,23 +279,24 @@ impl Lowering<'_> {
             (true, ..) => return None,
         };
         let lifts = liftable(body, fails.is_some());
-        let (true, [name], true) = (self.context.options.outline_parallel, names, lifts) else {
+        if !(self.context.options.outline_parallel && lifts) {
             return None;
-        };
+        }
+        let rounds = self.rounds(names, iter)?;
         // The checker keeps a written body to its own item and names, but a loop the lowering
         // makes up, like a filtered sum's, may add into a name from outside it, which a range
         // would only change a copy of.
-        if self.writes_outside(body, name) {
+        if self.writes_outside(body, &rounds.own()) {
             return None;
         }
-        let (items, item) = self.parallel_list(iter)?;
-        // A `for mut` body changes its item, and the loop changes the list, which has to be a
-        // local here.
-        if is_mut && !matches!(&items.kind, ExprKind::Name(list) if self.lookup(list).is_some()) {
-            return None;
+        // A `for mut` body changes its item, and the loop changes the list, wherever that is. One
+        // over anything else, as a type with a `[]` of its own, goes through its positions in order.
+        if is_mut {
+            let made_a_list = parallel_items(rounds.items).is_some();
+            return (!made_a_list).then(|| self.rounds_in_place(&rounds, body, span));
         }
         if let Some(error) = fails {
-            let lifted = self.lift(name, (items, item), (&Runs::Failing(body), Some(&error)), span);
+            let lifted = self.lift((&rounds, None), (&Runs::Failing(body), Some(&error)), span);
             return Some(lifted.and_then(|(list, range)| {
                 let made = self.temporary(Type::List(Box::new(Type::Int)));
                 let args = vec![list, range];
@@ -274,13 +310,35 @@ impl Lowering<'_> {
                 self.pass_up_range_failure(made, &error, span)
             }));
         }
-        let lifted = self.lift(name, (items, item), (&Runs::Body(body, is_mut), None), span);
+        let lifted = self.lift((&rounds, None), (&Runs::Body(body, false), None), span);
         Some(lifted.map(|(list, range)| {
             let args = vec![list, range];
             let call =
-                InstKind::Builtin { dest: None, name: "parallel.for".to_owned(), args, changes: is_mut };
+                InstKind::Builtin { dest: None, name: "parallel.for".to_owned(), args, changes: false };
             self.emit(call, span);
         }))
+    }
+
+    /// `for mut x in parallel(xs)`: the list is made the loop's own before the range holds it too, so
+    /// changing its items in place reaches only this list. One in a field, or further in, is made its
+    /// place's own there, so a body that reads something beside it doesn't have it copied, then read
+    /// out, as for a call that changes it, and put back.
+    fn rounds_in_place(&mut self, rounds: &Rounds<'_>, body: &[Stmt], span: Span) -> Lowered<()> {
+        let mut write_backs = Vec::new();
+        let held = self.place(rounds.items, None, &mut write_backs)?;
+        let held = self.made_its_own(held, &mut write_backs, span)?;
+        let (list, range) = self.lift((rounds, Some(held)), (&Runs::Body(body, true), None), span)?;
+        let args = vec![list, range];
+        self.emit(
+            InstKind::Builtin { dest: None, name: "parallel.for".to_owned(), args, changes: true },
+            span,
+        );
+        let again: Vec<LocalId> = write_backs.iter().map(|(_, held, _)| *held).collect();
+        self.write_back(write_backs, span)?;
+        for held in again {
+            self.let_go_of(held, span);
+        }
+        Ok(())
     }
 
     /// `for conn in parallel(server)`, each connection a task the runtime runs, when the backend
@@ -305,7 +363,7 @@ impl Lowering<'_> {
         if self.type_at(server.span)? != Type::Named("Server".to_owned()) {
             return None;
         }
-        if self.writes_outside(body, name) {
+        if self.writes_outside(body, &[name]) {
             return None;
         }
         Some(self.lift_task(name, server, body, span))
@@ -501,7 +559,9 @@ impl Lowering<'_> {
         (elem, names, iter, cond): (&Expr, &[String], &Expr, Option<&Expr>),
         gives: Gives<'_>,
     ) -> Option<Lowered<Operand>> {
-        let (true, [name], None) = (self.context.options.outline_parallel, names, cond) else { return None };
+        if !self.context.options.outline_parallel || cond.is_some() {
+            return None;
+        }
         // An item that can fail, like `save(fs.read(path)?)?`, makes a list whose failure passes
         // up, as `?` does. A sum of them is made that list first, then added up in order.
         let fails = match (expr_tries(elem), &self.returns) {
@@ -509,7 +569,7 @@ impl Lowering<'_> {
             (true, Type::Result(_, error)) => Some((**error).clone()),
             (true, _) => return None,
         };
-        let (items, item) = self.parallel_list(iter)?;
+        let rounds = self.rounds(names, iter)?;
         let ty = self.type_at(expr.span)?;
         let runs = match (&ty, gives, &fails) {
             (Type::List(each), Gives::List, _) => Runs::Each(elem, (**each).clone()),
@@ -517,7 +577,7 @@ impl Lowering<'_> {
             (Type::Int | Type::Float, Gives::Sum(_), None) => Runs::Sum(elem, ty.clone()),
             _ => return None,
         };
-        let lifted = self.lift(name, (items, item), (&runs, fails.as_ref()), expr.span);
+        let lifted = self.lift((&rounds, None), (&runs, fails.as_ref()), expr.span);
         if let (Gives::Sum(start), Some(error)) = (gives, &fails) {
             return Some(lifted.and_then(|(list, range)| {
                 let made = self.temporary(Type::List(Box::new(ty.clone())));
@@ -610,20 +670,18 @@ impl Lowering<'_> {
         if !self.streams(expr) {
             return None;
         }
-        let [name] = names else { return None };
-        let (items, item) = self.parallel_list(iter)?;
+        let rounds = self.rounds(names, iter)?;
         let ty = self.type_at(expr.span)?;
         let Type::Iterator(each, _) = &ty else { return None };
         let each = (**each).clone();
         let runs = Runs::Chunk(elem, each.clone());
         let span = expr.span;
-        let lifted = self.lift(name, (items, item), (&runs, None), span);
+        let lifted = self.lift((&rounds, None), (&runs, None), span);
         Some(lifted.and_then(|(list, range)| self.stream_generator(&ty, &each, (list, range), span)))
     }
 
-    /// Whether `expr` is a generator expression lowered as a stream: over `parallel(xs)` of a
-    /// list, with one name, no `if`, and an item that can't fail, when the backend lifts
-    /// `parallel`. Such a stage isn't fused into the loop reading it, which would run it in order.
+    /// Whether `expr` is a generator expression lowered as a stream: over `parallel(xs)`, with no
+    /// `if`, and an item that can't fail, when the backend lifts `parallel`. Such a stage isn't fused into the loop reading it, which would run it in order.
     pub(super) fn streams(&self, expr: &Expr) -> bool {
         let ExprKind::Comprehension {
             kind: fennec_syntax::CompKind::Generator, elem, names, iter, cond, ..
@@ -632,10 +690,9 @@ impl Lowering<'_> {
             return false;
         };
         self.context.options.outline_parallel
-            && names.len() == 1
             && cond.is_none()
             && !expr_tries(elem)
-            && self.parallel_list(iter).is_some()
+            && self.rounds(names, iter).is_some()
             && matches!(self.type_at(expr.span), Some(Type::Iterator(..)))
     }
 
@@ -652,6 +709,7 @@ impl Lowering<'_> {
         let (Operand::Local(list_local), Operand::Local(range_local)) = (&list, &range) else {
             return Err("a stream's list and range aren't locals".to_owned());
         };
+        let runs = self.made_of(*range_local).ok_or("a stream's range isn't made here")?;
         let key = self.lifted_name("stream");
         let instance =
             FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
@@ -659,7 +717,7 @@ impl Lowering<'_> {
         lifted.begin_generator(each.clone());
         let held = lifted.declare(LIST, self.local_type(*list_local));
         let ranged = lifted.declare(RANGE, self.local_type(*range_local));
-        lifted.stream_body((held, ranged), each, span)?;
+        lifted.stream_body((held, ranged, runs), each, span)?;
         lifted.end_function(span)?;
         self.lifted.extend(lifted.finish_generator(&[held, ranged], ty, span)?);
         let dest = self.temporary(ty.clone());
@@ -667,9 +725,24 @@ impl Lowering<'_> {
         Ok(Operand::Local(dest))
     }
 
+    /// The function that a closure just made here, held in `local`, is of.
+    fn made_of(&self, local: LocalId) -> Option<String> {
+        let made = self.blocks.get(self.current.0)?.insts.iter().rev();
+        made.into_iter().find_map(|inst| match &inst.kind {
+            InstKind::MakeClosure { dest, function, .. } if *dest == local => Some(function.clone()),
+            _ => None,
+        })
+    }
+
     /// What a stream's generator does: starts the stream, then takes each chunk in turn and
-    /// yields its items, asking after each whether it's been let go.
-    fn stream_body(&mut self, (held, ranged): (LocalId, LocalId), each: &Type, span: Span) -> Lowered<()> {
+    /// yields its items, asking after each whether it's been let go. The call that starts it names the
+    /// function the range `runs`, which a backend sees only as a closure here, for how it's cut.
+    fn stream_body(
+        &mut self,
+        (held, ranged, runs): (LocalId, LocalId, String),
+        each: &Type,
+        span: Span,
+    ) -> Lowered<()> {
         let builtin = |dest: Option<LocalId>, name: &str, args: Vec<Operand>| InstKind::Builtin {
             dest,
             name: name.to_owned(),
@@ -677,7 +750,7 @@ impl Lowering<'_> {
             changes: false,
         };
         let stream = self.temporary(Type::Int);
-        let started = vec![Operand::Local(held), Operand::Local(ranged)];
+        let started = vec![Operand::Local(held), Operand::Local(ranged), Operand::Str(runs)];
         self.emit(builtin(Some(stream), "parallel.stream", started), span);
         let chunk_ty = Type::List(Box::new(each.clone()));
         let (next_chunk, read_chunk, ran_out) = (self.new_block(), self.new_block(), self.new_block());
@@ -776,33 +849,49 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// Whether `body` assigns to a name from outside it other than `item`, at any depth.
-    fn writes_outside(&self, body: &[Stmt], item: &str) -> bool {
+    /// Whether `body` assigns to a name from outside it other than its `own`, at any depth.
+    fn writes_outside(&self, body: &[Stmt], own: &[&str]) -> bool {
         body.iter().any(|stmt| match &stmt.kind {
             StmtKind::Assign { target, .. } => {
                 let mut roots = Vec::new();
                 assigned_roots(target, &mut roots);
-                roots.iter().any(|root| *root != item && self.lookup(root).is_some())
+                roots.iter().any(|root| !own.contains(root) && self.lookup(root).is_some())
             }
             StmtKind::If { branches, otherwise } => {
-                branches.iter().any(|(_, block)| self.writes_outside(block, item))
-                    || otherwise.as_deref().is_some_and(|block| self.writes_outside(block, item))
+                branches.iter().any(|(_, block)| self.writes_outside(block, own))
+                    || otherwise.as_deref().is_some_and(|block| self.writes_outside(block, own))
             }
             StmtKind::While { body, .. }
             | StmtKind::For { body, .. }
             | StmtKind::With { body, .. }
-            | StmtKind::OnFailure { body, .. } => self.writes_outside(body, item),
+            | StmtKind::OnFailure { body, .. } => self.writes_outside(body, own),
             _ => false,
         })
     }
 
-    /// The list `parallel(xs)` goes over and the type of its items, when `iter` is that.
-    fn parallel_list<'e>(&self, iter: &'e Expr) -> Option<(&'e Expr, Type)> {
-        let items = parallel_items(iter)?;
-        match self.type_at(items.span)? {
+    /// What the rounds of a loop over `iter` take, when that's `parallel(xs)`. A set, a dict or a
+    /// generator is made a list first, as its rounds go by position.
+    fn rounds<'e>(&self, names: &'e [String], iter: &'e Expr) -> Option<Rounds<'e>> {
+        let list = |items: &'e Expr| match self.type_at(items.span)? {
             Type::List(item) => Some((items, *item)),
             _ => None,
+        };
+        let listed = |call: &'e Expr| {
+            let items = parallel_items(call)?;
+            let served = self.type_at(items.span) == Some(Type::Named("Server".to_owned()));
+            list(items).or_else(|| list(call).filter(|_| !served))
+        };
+        if let (Some(call), [at, names @ ..]) = (numbered_rounds(iter), names)
+            && !names.is_empty()
+        {
+            let (items, item) = listed(call)?;
+            return Some(Rounds { at: Some(at), names, items, item });
         }
+        let (items, item) = match numbered_rounds(iter) {
+            Some(_) => list(iter)?,
+            None => listed(iter)?,
+        };
+        Some(Rounds { at: None, names, items, item })
     }
 
     /// Lifts the work for a range of positions into a function of its own, taking what the
@@ -810,26 +899,14 @@ impl Lowering<'_> {
     /// the new list: the list, and a closure of the function.
     fn lift(
         &mut self,
-        name: &str,
-        (items, item): (&Expr, Type),
+        (rounds, held): (&Rounds<'_>, Option<Operand>),
         (runs, fails): (&Runs<'_>, Option<&Type>),
         span: Span,
     ) -> Lowered<(Operand, Operand)> {
         // The list first, as it's written before the body, then what the body captures.
-        let list = self.expr(items)?;
-        if let (Runs::Body(_, true), Operand::Local(_)) = (runs, &list) {
-            // Made the loop's own before the range holds it too, so changing it in place
-            // reaches only this list.
-            let own = InstKind::Builtin {
-                dest: None,
-                name: "parallel.own".to_owned(),
-                args: vec![list.clone()],
-                changes: true,
-            };
-            self.emit(own, span);
-        }
+        let list = held.map_or_else(|| self.expr(rounds.items), Ok)?;
         let (names, returns) = named_in(runs);
-        let captures = self.captures(names, &[name]);
+        let captures = self.captures(names, &rounds.own());
         let key = self.lifted_name("parallel");
         // A range whose items can fail is a function that can, called by the one the runtime runs,
         // which hands its failure over and gives back that it failed.
@@ -845,7 +922,7 @@ impl Lowering<'_> {
         for (captured, local) in &captures {
             lifted.declare(captured, self.local_type(*local));
         }
-        let list_ty = Type::List(Box::new(item.clone()));
+        let list_ty = Type::List(Box::new(rounds.item.clone()));
         let held = lifted.declare(LIST, list_ty.clone());
         let (from, to) = (lifted.declare(FROM, Type::Int), lifted.declare(TO, Type::Int));
         let mut params = vec![Type::Int, Type::Int];
@@ -863,7 +940,7 @@ impl Lowering<'_> {
             _ => None,
         };
         lifted.scopes.push(HashMap::new());
-        lifted.range_body(name, (held, item, from, to, out), runs, span)?;
+        lifted.range_body(rounds, (held, from, to, out), runs, span)?;
         lifted.end_function(span)?;
         let count = captures.len() + 1 + params.len();
         self.lifted.extend(lifted.finished(count, Vec::new()));
@@ -893,21 +970,20 @@ impl Lowering<'_> {
     }
 
     /// The body of a range function: what `runs` says, for each position from `from` up to
-    /// `to` of the list `held`, whose items are `item`s, named `name`.
+    /// `to` of the list `held`, whose items `rounds` names.
     fn range_body(
         &mut self,
-        name: &str,
-        (held, item, from, to, out): (LocalId, Type, LocalId, LocalId, Option<LocalId>),
+        rounds: &Rounds<'_>,
+        (held, from, to, out): (LocalId, LocalId, LocalId, Option<LocalId>),
         runs: &Runs<'_>,
         span: Span,
     ) -> Lowered<()> {
-        let names = [name.to_owned()];
         let each = |first: Operand| Counting {
-            names: &names,
+            names: rounds.names,
             first,
             limit: Operand::Local(to),
             down: false,
-            items: Some((held, item.clone())),
+            items: Some((held, rounds.item.clone())),
             back: None,
         };
         match runs {
@@ -915,10 +991,11 @@ impl Lowering<'_> {
                 let counting = each(Operand::Local(from));
                 self.counting(counting, span, |lowering| {
                     // The range's own count, taken before the body, which may count loops of its own.
-                    let at = lowering.at()?;
+                    let at = lowering.position(rounds, span)?;
                     lowering.stmts(body, Tail::Drop)?;
                     if *changes {
-                        lowering.put("parallel.put_back", (held, at), name, None, span)?;
+                        let item = lowering.changed_item(rounds)?;
+                        lowering.put(PUT_BACK, (held, at), item, span);
                     }
                     Ok(())
                 })
@@ -926,30 +1003,34 @@ impl Lowering<'_> {
             Runs::Failing(body) => {
                 let out = out.ok_or("a failing loop's range has nowhere to put its items")?;
                 let counting = each(Operand::Local(from));
-                let placeholder = Expr { kind: ExprKind::Int(0), span };
                 self.counting(counting, span, |lowering| {
-                    let at = lowering.at()?;
+                    let at = lowering.position(rounds, span)?;
                     lowering.stmts(body, Tail::Drop)?;
-                    lowering.put("parallel.put", (out, at), name, Some(&placeholder), span)
+                    lowering.put("parallel.put", (out, at), Operand::Int(0), span);
+                    Ok(())
                 })
             }
             Runs::Each(elem, _) => {
                 let out = out.ok_or("a comprehension's range has nowhere to put its items")?;
                 let counting = each(Operand::Local(from));
                 self.counting(counting, span, |lowering| {
-                    let at = lowering.at()?;
-                    lowering.put("parallel.put", (out, at), name, Some(elem), span)
+                    let at = lowering.position(rounds, span)?;
+                    let value = lowering.expr(elem)?;
+                    lowering.put("parallel.put", (out, at), value, span);
+                    Ok(())
                 })
             }
             Runs::Chunk(elem, _) => {
                 let out = out.ok_or("a stream's range has nowhere to put its items")?;
                 let counting = each(Operand::Local(from));
                 self.counting(counting, span, |lowering| {
-                    let at = lowering.at()?;
+                    let at = lowering.position(rounds, span)?;
                     let within = lowering.temporary(Type::Int);
                     let (lhs, rhs) = (Operand::Local(at), Operand::Local(from));
                     lowering.emit(InstKind::Binary { dest: within, op: BinOp::Sub, lhs, rhs }, span);
-                    lowering.put("parallel.put", (out, within), name, Some(elem), span)
+                    let value = lowering.expr(elem)?;
+                    lowering.put("parallel.put", (out, within), value, span);
+                    Ok(())
                 })
             }
             Runs::Sum(elem, ty) => {
@@ -961,7 +1042,7 @@ impl Lowering<'_> {
                 self.counting(each(Operand::Local(from)), span, |lowering| {
                     // The range's own count, taken before the item, which may count loops of its
                     // own, like an inner `sum` (#2499).
-                    let at = lowering.at()?;
+                    let at = lowering.position(rounds, span)?;
                     let value = lowering.expr(elem)?;
                     let first = lowering.temporary(Type::Bool);
                     let (lhs, rhs) = (Operand::Local(at), Operand::Local(from));
@@ -986,30 +1067,34 @@ impl Lowering<'_> {
         }
     }
 
+    /// The position a round is at, under the name it goes by too, if it has one.
+    fn position(&mut self, rounds: &Rounds<'_>, span: Span) -> Lowered<LocalId> {
+        let at = self.at()?;
+        if let Some(name) = rounds.at {
+            let dest = self.declare(name, Type::Int);
+            self.emit(InstKind::Copy { dest, value: Operand::Local(at) }, span);
+        }
+        Ok(at)
+    }
+
+    /// The item a `for mut` round changes, which its position comes before.
+    fn changed_item(&self, rounds: &Rounds<'_>) -> Lowered<Operand> {
+        let item = rounds.names.last().and_then(|name| self.lookup(name));
+        item.map(Operand::Local).ok_or_else(|| "a range's item has no name".to_owned())
+    }
+
     /// The position the innermost counted loop is at.
     fn at(&self) -> Lowered<LocalId> {
         self.counts.last().map(|count| count.count).ok_or_else(|| "a range has no count".to_owned())
     }
 
-    /// Puts an item at position `at` of `list`: `elem`'s value into a new list, or the item
-    /// named `name`, changed, back into its list.
-    fn put(
-        &mut self,
-        builtin: &str,
-        (list, at): (LocalId, LocalId),
-        name: &str,
-        elem: Option<&Expr>,
-        span: Span,
-    ) -> Lowered<()> {
-        let value = match elem {
-            Some(elem) => self.expr(elem)?,
-            None => Operand::Local(self.lookup(name).ok_or("a range's item has no name")?),
-        };
+    /// Puts `value` at position `at` of `list`: an item of a new list, or one changed, back into
+    /// the list it's from.
+    pub(super) fn put(&mut self, builtin: &str, (list, at): (LocalId, LocalId), value: Operand, span: Span) {
         let args = vec![Operand::Local(list), Operand::Local(at), value];
         // Not marked as changing the list: it writes in place, on purpose, where a change would
         // copy a list something else also holds, which the runtime's list and the loop's are.
         self.emit(InstKind::Builtin { dest: None, name: builtin.to_owned(), args, changes: false }, span);
-        Ok(())
     }
 }
 

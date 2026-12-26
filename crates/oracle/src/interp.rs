@@ -1332,8 +1332,8 @@ impl Interp {
         body: &'static [Stmt],
         span: Span,
     ) -> Run<()> {
-        if let ([name], Some(call)) = (names, self.parallel_call(iter)?) {
-            return self.for_ref_parallel(name, call, body, span);
+        if let Some(call) = self.parallel_call(iter)? {
+            return self.for_ref_parallel(names, call, body, span);
         }
         let (place, numbered, keyed) = match (&iter.kind, names.len()) {
             (_, 1) => (self.place_of(iter)?, false, false),

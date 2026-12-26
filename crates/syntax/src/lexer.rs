@@ -450,7 +450,13 @@ impl Lexer<'_> {
 
     /// `:=`, Python's way to name a value inside an expression, at byte `start`.
     fn walrus(&self, start: usize) -> Diagnostic {
+        // A name before a `while` would keep the one value it's given there.
+        let mut line = self.tokens.iter().rev().take_while(|token| token.tok != Tok::Newline);
+        let again = line.any(|token| token.tok == Tok::Kw(Kw::While));
         let help = match self.tokens.last().map(|token| &token.tok) {
+            Some(Tok::Name(name)) if again => format!(
+                "write `while True:`, with `{name} = ...` as its first line, then an `if` that leaves with `break`"
+            ),
             Some(Tok::Name(name)) => {
                 format!("give `{name}` its value on a line of its own first, as `{name} = ...`, then use it")
             }

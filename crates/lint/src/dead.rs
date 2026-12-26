@@ -4,11 +4,11 @@ use std::collections::{HashMap, HashSet};
 
 use fennec_syntax::{
     Diagnostic, Expr, ExprKind, FnDef, Import, Item, Module, Param, Sources, Span, Stmt, StmtKind, TokenKind,
-    lex_source, parse_at,
+    lex_into_braces, parse_at,
 };
 
-use crate::Lint;
 use crate::sizes::{blocks, functions};
+use crate::{Facts, Lint};
 
 /// Whether `text` has `name` in it as a whole word.
 pub(crate) fn has_word(text: &str, name: &str) -> bool {
@@ -20,22 +20,23 @@ pub(crate) fn has_word(text: &str, name: &str) -> bool {
     })
 }
 
-/// The names a file uses outside its imports, as names or inside f-strings.
-fn used_in(text: &str, imports: &[Span]) -> (Vec<String>, Vec<String>) {
-    let Ok(lexed) = lex_source(text) else { return (Vec::new(), Vec::new()) };
+/// The names a file uses outside its imports, in the braces of its f-strings too. One after a `.` is
+/// a field's, a method's or a case's.
+fn used_in(text: &str, imports: &[Span]) -> HashSet<String> {
+    let Some(read) = lex_into_braces(text) else { return HashSet::new() };
     let outside =
         |span: Span| !imports.iter().any(|import| import.start <= span.start && span.end <= import.end);
-    let mut names = Vec::new();
-    let mut fstrings = Vec::new();
-    for token in lexed.tokens.iter().filter(|token| outside(token.span)) {
-        let Some(written) = text.get(token.span.start as usize..token.span.end as usize) else { continue };
-        match token.kind {
-            TokenKind::Name => names.push(written.to_owned()),
-            TokenKind::FStr => fstrings.push(written.to_owned()),
-            _ => {}
+    let written = |span: Span| text.get(span.start as usize..span.end as usize).unwrap_or("");
+    let mut names = HashSet::new();
+    let mut before = "";
+    for token in &read.tokens {
+        let here = written(token.span);
+        if token.kind == TokenKind::Name && before != "." && outside(token.span) {
+            names.insert(here.to_owned());
         }
+        before = here;
     }
-    (names, fstrings)
+    names
 }
 
 /// An import as it's written, with only some of its names.
@@ -61,8 +62,13 @@ fn through_line_end(text: &str, base: u32, span: Span) -> Span {
 }
 
 /// Imports in one file that nothing in that file uses. A file that extends a type is imported for
-/// that, with nothing to name: `extending` says which files do.
-fn unused_imports(text: &str, base: u32, extending: &[&str], found: &mut Vec<Lint>) {
+/// that, with nothing to name: `extending` gives which files an import loads for an `extend`.
+fn unused_imports<'s>(
+    text: &str,
+    base: u32,
+    extending: &dyn Fn(Span) -> Vec<&'s str>,
+    found: &mut Vec<Lint>,
+) {
     let Ok(module) = parse_at(text, base) else { return };
     let imports: Vec<&Import> = module
         .items
@@ -70,21 +76,13 @@ fn unused_imports(text: &str, base: u32, extending: &[&str], found: &mut Vec<Lin
         .filter_map(|item| if let Item::Import(import) = item { Some(import) } else { None })
         .collect();
     let local = |span: Span| Span { start: span.start - base, end: span.end - base };
-    let (names, fstrings) =
-        used_in(text, &imports.iter().map(|import| local(import.span)).collect::<Vec<_>>());
-    let used = |bound: &str| {
-        names.iter().any(|name| name == bound) || fstrings.iter().any(|text| has_word(text, bound))
-    };
+    let names = used_in(text, &imports.iter().map(|import| local(import.span)).collect::<Vec<_>>());
+    let used = |bound: &str| names.contains(bound);
     for import in imports {
         if import.names.is_empty() {
             let bound =
                 import.alias.as_deref().or_else(|| import.module.first().map(String::as_str)).unwrap_or("");
-            let path = format!("{}.fen", import.module.join("/"));
-            let extends = extending.iter().any(|file| {
-                file.strip_suffix(path.as_str())
-                    .is_some_and(|before| before.is_empty() || before.ends_with('/'))
-            });
-            if !used(bound) && !extends {
+            if !used(bound) && extending(import.span).is_empty() {
                 let span = through_line_end(text, base, import.span);
                 let diagnostic =
                     Diagnostic::new(format!("nothing uses `{bound}`"), import.span).with_fix(span, "");
@@ -98,6 +96,18 @@ fn unused_imports(text: &str, base: u32, extending: &[&str], found: &mut Vec<Lin
         if keep.len() == bound.len() {
             continue;
         }
+        // What's taken out may be a file of its own, as in `from world import physics`, or all that
+        // loads one.
+        let extends = extending(import.span);
+        let whole = format!("{}.fen", import.module.join("/"));
+        let from_whole = |file: &str| {
+            file.strip_suffix(whole.as_str()).is_some_and(|before| before.is_empty() || before.ends_with('/'))
+        };
+        let first = import.module.first().map_or("", String::as_str);
+        let for_extends = !extends.is_empty() && keep.is_empty();
+        if !extends.iter().all(|file| from_whole(file)) || for_extends && used(first) {
+            continue;
+        }
         let unused: Vec<&str> = (0..bound.len())
             .filter(|at| !keep.contains(at))
             .filter_map(|at| bound.get(at).copied())
@@ -106,7 +116,12 @@ fn unused_imports(text: &str, base: u32, extending: &[&str], found: &mut Vec<Lin
             "nothing uses {}",
             unused.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ")
         );
-        let diagnostic = if keep.is_empty() {
+        let diagnostic = if for_extends {
+            let whole = format!("import {}", import.module.join("."));
+            Diagnostic::new(message, import.span)
+                .with_help(format!("`{whole}` is enough for what an `extend` there gives a type"))
+                .with_fix(import.span, whole)
+        } else if keep.is_empty() {
             Diagnostic::new(message, import.span).with_fix(through_line_end(text, base, import.span), "")
         } else {
             Diagnostic::new(message, import.span).with_fix(import.span, written(import, &keep))
@@ -433,27 +448,53 @@ fn needless_mut(stmts: &[Stmt], changed: &HashSet<String>, sources: &Sources, fo
     }
 }
 
-/// The files of a program that extend a type, which are imported for that with nothing to name.
-pub(crate) fn extending<'s>(module: &Module, sources: &'s Sources) -> Vec<&'s str> {
-    module
+/// Which file of a program imports which, by their paths, where the one imported extends a type, or
+/// loads one that does: it's imported for that, though nothing may name what's in it. Sorted.
+pub(crate) fn extending(module: &Module, sources: &Sources) -> Vec<(String, String)> {
+    let mut reach: HashSet<&str> = module
         .items
         .iter()
         .filter_map(|item| match item {
             Item::Extend(extension) => sources.file_at(extension.span).map(|(file, ..)| file),
             _ => None,
         })
-        .collect()
+        .collect();
+    if reach.is_empty() {
+        return Vec::new();
+    }
+    let imports: Vec<(&str, &str)> =
+        sources.imports().filter_map(|(import, loaded)| Some((sources.file_at(import)?.0, loaded))).collect();
+    loop {
+        let before = reach.len();
+        reach.extend(
+            imports
+                .iter()
+                .filter(|(_, loaded)| reach.contains(loaded))
+                .map(|(file, _)| *file)
+                .collect::<Vec<_>>(),
+        );
+        if reach.len() == before {
+            break;
+        }
+    }
+    let kept = imports.into_iter().filter(|(_, loaded)| reach.contains(loaded));
+    let mut kept: Vec<_> = kept.map(|(file, loaded)| (file.to_owned(), loaded.to_owned())).collect();
+    kept.sort();
+    kept.dedup();
+    kept
 }
 
-/// `extending` is which files of the whole program extend a type, which may be more than
-/// `module` and `sources` hold.
-///
-/// `items_by_ref` is whether the program may hold a type that `reads_items_by_ref` tells of.
-pub(crate) fn of(module: &Module, sources: &Sources, extending: &[&str], items_by_ref: bool) -> Vec<Lint> {
+/// `facts` are of the whole program, which may be more than `module` and `sources` hold.
+pub(crate) fn of(module: &Module, sources: &Sources, facts: &Facts) -> Vec<Lint> {
     let mut found = Vec::new();
     for (path, text) in sources.files() {
         if let Some((_, base)) = sources.by_path(path) {
-            unused_imports(text, base, extending, &mut found);
+            let extending = |import: Span| {
+                let loaded = sources.imports().filter(|(span, _)| *span == import).map(|(_, loaded)| loaded);
+                let pair = |loaded: &str| (path.to_owned(), loaded.to_owned());
+                loaded.filter(|loaded| facts.extending.binary_search(&pair(loaded)).is_ok()).collect()
+            };
+            unused_imports(text, base, &extending, &mut found);
         }
     }
     let tests = module
@@ -464,7 +505,7 @@ pub(crate) fn of(module: &Module, sources: &Sources, extending: &[&str], items_b
     for (params, body) in defs.chain(tests) {
         unused_names(body, &reads_and_places(params, body), &mut found);
         let mut needs_mut = changed(body);
-        if items_by_ref {
+        if facts.items_by_ref {
             needs_mut.extend(with_what_its_part_of(read_by_position(body), body));
         }
         needless_mut(body, &needs_mut, sources, &mut found);

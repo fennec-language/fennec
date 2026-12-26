@@ -64,7 +64,10 @@ impl FnCx<'_> {
             span,
         };
         if self.checker.settled(&item).is_known() {
-            self.check_sum(&call);
+            // Told once: what's done with a sum that can't be made is told of nothing more.
+            if !self.check_sum(&call) {
+                return Type::Unknown;
+            }
         } else {
             self.pending_sums.push(call);
         }
@@ -84,10 +87,11 @@ impl FnCx<'_> {
         }
     }
 
-    fn check_sum(&mut self, call: &SumCall) {
+    /// Whether the items add up to a value of their type.
+    fn check_sum(&mut self, call: &SumCall) -> bool {
         let item = self.checker.settled(&call.item);
-        if !self.sum_adds(&item, call.span) {
-            return;
+        if !self.sum_adds(&item, call) {
+            return false;
         }
         // A list of floats adds in `math.fixed_sum`'s order, written in Fennec, as a sum one item
         // at a time does when built.
@@ -98,7 +102,7 @@ impl FnCx<'_> {
             self.checker.std_calls.insert((call.span.start, call.span.end), "math.fixed_sum".to_owned());
         }
         if call.has_start {
-            return;
+            return true;
         }
         match item {
             Type::Int => {}
@@ -117,10 +121,21 @@ impl FnCx<'_> {
                 self.error(Diagnostic::new(message, call.span));
             }
         }
+        true
     }
 
     /// Whether the items can be added with `+`, which has to give back another item.
-    fn sum_adds(&mut self, item: &Type, span: Span) -> bool {
+    fn sum_adds(&mut self, item: &Type, call: &SumCall) -> bool {
+        let span = call.span;
+        if let Type::Optional(_) = item {
+            let message = "`sum` adds its items with `+`, but an item might be None";
+            let help = format!(
+                "leave the Nones out first, as `sum(item for item in {} if item is not None)`",
+                call.items
+            );
+            self.error(Diagnostic::new(message, span).with_help(help));
+            return false;
+        }
         let has_plus = match item {
             Type::Int | Type::Float | Type::Sized(_) | Type::Str | Type::Bytes | Type::List(_) => true,
             Type::Param(name) => self.bound_method(name, "+").is_some(),

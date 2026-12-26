@@ -4,7 +4,7 @@ error: `sorted` compares its items with `<`, but a (str, list[Hit]) can't be ord
 9 |     stdout.print(sorted(by_page.items()))
   |                  ^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: `Hit` has no order: define `def <(self, other: ...)` for `Hit`
+  = help: `Hit` has no order: define `def <(self, other: ...)` for `Hit`, or say what to order by, as `key=(item) => item.name` does
 
 error: `sorted` compares its items with `<`, but a (int, set[int]) can't be ordered
   --> examples/errors/sorted_pair_needs_order.fen:10:18

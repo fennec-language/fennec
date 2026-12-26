@@ -807,10 +807,29 @@ impl FnCx<'_> {
         method.returns
     }
 
+    /// Refuses `float("inf")`, with the name std has for it, and says whether it did. std's own code
+    /// reads text so, and one with an `except` is told of `parse`.
+    fn named_float(&mut self, args: &[Arg], span: Span) -> bool {
+        let by_hand = !span.in_prelude() && !crate::lend_lowering::not_written_by_hand(span);
+        if !by_hand || self.failure_taken.contains(&(span.start, span.end)) {
+            return false;
+        }
+        let Some((constant, at)) = args.first().and_then(|arg| endless(&arg.value)) else { return false };
+        let message = "`float(...)` converts a number, and this is one the library has a name for";
+        let help = format!("write `{constant}`, after `from std import math` at the top of the file");
+        self.error(Diagnostic::new(message, at).with_help(help));
+        true
+    }
+
     /// `{name}(other=...)`, where `name` takes only `named` by name.
     fn no_parameter(&mut self, name: &str, other: &str, named: &[&str], at: Span) {
         let help = if name == "enumerate" && other == "start" {
             format!("take `start=` off: {COUNTS_FROM_0}")
+        } else if name == "print" && other == "end" {
+            "write `stdout.write(text)`, which adds no new line after the text".to_owned()
+        } else if name == "print" && other == "sep" {
+            "write it as one f-string, as `f\"{first}, {second}\"`, or join a list of texts with `\", \".join(names)`"
+                .to_owned()
         } else if named.is_empty() {
             format!("take `{other}=` off: `{name}` takes nothing by name")
         } else {
@@ -1039,6 +1058,9 @@ impl FnCx<'_> {
         {
             self.literal_fits(num, &arg.value);
         }
+        if name == "float" && self.named_float(args, span) {
+            return Type::Float;
+        }
         self.shown_as_text(name, &plain);
         let result = self.builtin_result(name, &plain, span);
         let keyed = args.iter().any(|arg| arg.name.as_deref() == Some("key"));
@@ -1164,6 +1186,12 @@ impl FnCx<'_> {
             && let Err((why, fix)) = self.fits_bound(&item, "Ordered")
         {
             let message = format!("`{name}` compares its items with `<`, but {why}");
+            // Its own order has to be written; a key says it here alone.
+            let fix = if holder.is_none() || fix.contains("key=") {
+                fix
+            } else {
+                format!("{fix}, or say what to order by, as `key=(item) => item.name` does")
+            };
             self.error(Diagnostic::new(message, span).with_help(fix));
             return false;
         }
@@ -1778,6 +1806,19 @@ fn several_with_a_key(name: &str, args: &[Arg], span: Span) -> Option<Diagnostic
         Diagnostic::new(message, span)
             .with_help(format!("put them in a list, as `{name}({listed}, key=...)`")),
     )
+}
+
+/// What std calls the float that Python writes as `float("inf")` or `float("nan")`, if `value` is
+/// the text of one.
+fn endless(value: &Expr) -> Option<(&'static str, Span)> {
+    let ExprKind::Str(text) = &value.kind else { return None };
+    let named = match text.to_ascii_lowercase().as_str() {
+        "inf" | "+inf" | "infinity" | "+infinity" => "math.INFINITY",
+        "-inf" | "-infinity" => "-math.INFINITY",
+        "nan" => "math.NAN",
+        _ => return None,
+    };
+    Some((named, value.span))
 }
 
 #[cfg(test)]

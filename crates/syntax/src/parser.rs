@@ -29,7 +29,7 @@ fn names_a_type(word: &str) -> bool {
         || word.starts_with(|first: char| first.is_ascii_uppercase())
 }
 
-/// What to write for a field with two words and no `:`, as other languages' `int count`,
+/// What to write for a field or a parameter with two words and no `:`, as other languages' `int count`,
 /// `count int` and `mut count: int`.
 fn two_word_field(first: &str, second: &str) -> String {
     match (names_a_type(first), names_a_type(second)) {
@@ -612,7 +612,7 @@ impl Parser {
         } else {
             Err(self.habit("an indented block").unwrap_or_else(|| {
                 Diagnostic::new("expected an indented block", self.span())
-                    .with_help("indent the body 4 spaces more than the line ending in `:`")
+                    .with_help("indent the body 4 spaces more than the line ending in `:`, or write `pass` there if it does nothing")
             }))
         }
     }
@@ -1199,12 +1199,17 @@ impl Parser {
             });
         }
         if !self.eat_p(Punct::Colon) {
-            let help = if name == "shared"
-                && let Tok::Name(meant) = self.peek()
-            {
-                shared_in_type(meant)
-            } else {
-                format!("write it with its type, like `{name}: int`, or give it a default, like `{name}=8`")
+            let help = match self.peek() {
+                Tok::Name(meant) if name == "shared" => shared_in_type(meant),
+                Tok::Name(meant) if names_a_type(&name) != names_a_type(meant) => {
+                    two_word_field(&name, meant)
+                }
+                _ if names_a_type(&name) => format!("each parameter has a name: write `value: {name}`"),
+                _ => {
+                    format!(
+                        "write it with its type, like `{name}: int`, or give it a default, like `{name}=8`"
+                    )
+                }
             };
             return Err(
                 Diagnostic::new(format!("parameter `{name}` needs a type"), self.prev_span()).with_help(help)

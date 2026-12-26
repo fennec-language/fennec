@@ -4,4 +4,4 @@ error: `min` compares its items with `<`, but `Tag` can't be ordered
 5 |     stdout.print(min([Tag(name="a"), Tag(name="b")]))
   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: define `def <(self, other: ...)` for `Tag`
+  = help: define `def <(self, other: ...)` for `Tag`, or say what to order by, as `key=(item) => item.name` does

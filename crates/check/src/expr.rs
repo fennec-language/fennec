@@ -651,7 +651,6 @@ impl FnCx<'_> {
 
     /// A field or a method of the type whose method this is, named without its `self.`.
     fn of_self(&self, name: &str, span: Span) -> Option<Diagnostic> {
-        self.lookup("self")?;
         let owner = self.checker.program.functions.get(&self.key)?.owner.as_deref()?;
         let is_field =
             self.checker.program.type_info(owner)?.def.fields.iter().any(|field| field.name == name);
@@ -661,6 +660,12 @@ impl FnCx<'_> {
             return None;
         }
         let what = if is_field { "field" } else { "method" };
+        if self.lookup("self").is_none() {
+            return Some(unknown_name(name, span).with_help(format!(
+                "a {what} is one value's own, and `{}` has none: write `self` first in its parameters, then `self.{name}`, or give it a `{name}` of its own",
+                self.name
+            )));
+        }
         let start = Span { start: span.start, end: span.start };
         Some(
             unknown_name(name, span)
@@ -724,7 +729,9 @@ impl FnCx<'_> {
                 "write `value is Circle`, which also narrows `value` to a `Circle` inside the `if`"
             }
             "type" => "write `value is int` to test what a value is",
-            "dict" => "make one from pairs with a comprehension, as `{key: value for key, value in pairs}`",
+            "dict" => {
+                "write it out, as `{\"ada\": 36}`, or make one from pairs, as `{key: value for key, value in pairs}`"
+            }
             "tuple" => {
                 "a tuple is written with how many it holds, as `(first, second)`: a `list` holds any number"
             }
@@ -1357,9 +1364,9 @@ impl FnCx<'_> {
                 diagnostic.with_help("convert one side with `float(...)` or `int(...)`")
             }
             _ if sizes_mixed(left, right) => diagnostic.with_help(convert_help(right)),
-            _ if a(right) == "None" => diagnostic.with_help(format!(
+            _ if a(right) == "None" || a(left) == "None" => diagnostic.with_help(format!(
                 "take the test out: {} always holds a value, as its type has no `?`",
-                a(left)
+                a(if a(left) == "None" { right } else { left })
             )),
             _ => diagnostic.with_help("convert one side so both are one type, as `str(count) == text`"),
         });
@@ -1697,11 +1704,10 @@ impl FnCx<'_> {
             );
             return Type::Str;
         }
-        if let Type::Union(_) = self.checker.settled(&ty)
-            && !optional
-            && crate::stmt::followed(object).is_none()
-        {
-            return self.no_field(&self.checker.settled(&ty), (name, Some(object)), span);
+        let settled = self.checker.settled(&ty);
+        let union = matches!(settled, Type::Union(_)) && crate::stmt::followed(object).is_none();
+        if !optional && (union || settled.is_collection()) {
+            return self.no_field(&settled, (name, Some(object)), span);
         }
         self.field_of(&ty, name, optional, span)
     }
@@ -1876,7 +1882,10 @@ impl FnCx<'_> {
             return Type::Unknown;
         }
         let help = if self.has_method(ty, name) {
-            format!("`{name}` is a method: call it, as `.{name}()`")
+            let of = object.map_or_else(|| "value".to_owned(), crate::loops::shown_place);
+            format!(
+                "`{name}` is a method: call it, as `.{name}()`, or pass a function that calls it, as `(x) => {of}.{name}(x)`"
+            )
         } else if matches!(ty, Type::Union(members) if members.len() == having.len()) {
             format!(
                 "each of its types has `.{name}`, and it's read from one at a time: use a `match` with a case for each, or give each a method that gives it, which the union then has too"
@@ -1903,6 +1912,10 @@ impl FnCx<'_> {
             let holds = matches!(ty, Type::Str | Type::LiteralStr) || ty.is_collection();
             match name {
                 "length" | "size" | "len" | "count" if holds => "write `len(x)`".to_owned(),
+                _ if matches!(ty, Type::Dict(key, _) if **key == Type::Str) => {
+                    let table = object.map_or_else(|| "table".to_owned(), crate::loops::shown_place);
+                    format!("look a key up with brackets, as `{table}[\"{name}\"]`")
+                }
                 _ if let Some(help) = crate::habits::std_type_help(ty, name) => help.to_owned(),
                 _ => format!("take `.{name}` off: {} has no fields", describe(ty)),
             }

@@ -567,7 +567,12 @@ impl FnCx<'_> {
                     self.error(Diagnostic::new(message, literal.span).with_help(help));
                 }
             }
-            Pattern::Bind(name) => self.declare(name, value, false, span),
+            Pattern::Bind(name) => {
+                self.declare(name, value, false, span);
+                if let Some(binding) = self.binding_mut(name) {
+                    binding.in_case = true;
+                }
+            }
             // A name for the field itself, which the case's body may change: the `match` is over
             // a place it changes, checked where the `match` is. Once the case is written in, it's
             // a name the body may change, whose value the case is put back with.

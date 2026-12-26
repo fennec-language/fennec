@@ -490,3 +490,15 @@ alias Names = list[str]
 ^def later():\n    # Nothing yet.\n\ndef other():\n    pass
     expected an indented block
     indent the body 4 spaces more than the line ending in `:`, or write `pass` there if it does nothing
+^class Color(Enum):\n    RED = 1
+    Fennec doesn't have `class`
+    write `enum Color:`, with each case's name on a line under it
+^class Lost(Exception):\n    pass
+    Fennec doesn't have `class`
+    write `error Lost:`, with its fields under it, as `why: str`: `fail Lost(why="...")` returns one
+^class Lost(ValueError):\n    pass
+    Fennec doesn't have `class`
+    write `error Lost:`, with its fields under it, as `why: str`: `fail Lost(why="...")` returns one
+^class Cat(Animal):\n    pass
+    Fennec doesn't have `class`
+    write `struct Cat:`, with its fields under it: it makes its own constructor from them, as `Cat(x=1)`

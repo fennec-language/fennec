@@ -1133,6 +1133,9 @@ pub(crate) fn unknown_type(name: &str, span: Span) -> Diagnostic {
         _ if name.len() == 1 && name.starts_with(char::is_uppercase) => diagnostic.with_help(format!(
             "a type parameter is declared in brackets after the name, as `def first[{name}](...)` or `struct Pile[{name}]:`"
         )),
+        _ if name.ends_with("Error") || name.ends_with("Exception") => diagnostic.with_help(format!(
+            "declare it, as `error {name}:` with its fields under it, or check the spelling"
+        )),
         _ => diagnostic.with_help(format!("declare it, like `struct {name}:`, or check the spelling")),
     }
 }

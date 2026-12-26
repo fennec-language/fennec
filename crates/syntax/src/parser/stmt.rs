@@ -115,7 +115,11 @@ impl Parser {
                 });
             }
             Tok::Name(word) if self.is_python_only(&word) => {
-                return Err(python_only(&word, self.name_after().as_deref(), start));
+                let refused = python_only(&word, self.name_after().as_deref(), start);
+                return Err(match self.class_of_a_kind().filter(|_| word == "class") {
+                    Some(help) => refused.with_help(help),
+                    None => refused,
+                });
             }
             _ => self.expr_or_assign()?,
         };
@@ -214,6 +218,24 @@ impl Parser {
                 _ => return Some((held, last?)),
             }
         }
+    }
+
+    /// What to write for `class Color(Enum):` or `class Lost(Exception):`, which are more than a
+    /// `struct`.
+    fn class_of_a_kind(&self) -> Option<String> {
+        let (Some(name), Tok::P(Punct::LParen), Tok::Name(kind)) =
+            (self.name_after(), self.peek_at(2), self.peek_at(3))
+        else {
+            return None;
+        };
+        if matches!(kind.as_str(), "Enum" | "IntEnum" | "StrEnum") {
+            return Some(format!("write `enum {name}:`, with each case's name on a line under it"));
+        }
+        (kind.ends_with("Exception") || kind.ends_with("Error")).then(|| {
+            format!(
+                "write `error {name}:`, with its fields under it, as `why: str`: `fail {name}(why=\"...\")` returns one"
+            )
+        })
     }
 
     /// The name after a Python-only word, as `Point` in `class Point:`.

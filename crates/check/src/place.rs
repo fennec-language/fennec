@@ -560,6 +560,7 @@ impl FnCx<'_> {
             arrow: None,
             alias: None,
             generator: None,
+            in_case: false,
         };
         self.declare_with(binding, at);
         self.record(at, &self.checker.settled(&ty));

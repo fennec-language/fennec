@@ -356,7 +356,16 @@ const ELSEWHERE: &[(&[&str], &str)] = &[
     (&["abc"], "an `interface` says which methods a type has, so take out the import"),
     (&["copy"], "a value given another name is a copy already, so take out the import"),
     (
-        &["os", "sys", "pathlib", "shutil", "subprocess", "glob"],
+        &["pathlib"],
+        "`Path` is in `std.path`, as `Path(\"data\") / \"scores.txt\"`, and `fs: Fs` in `main`'s parameters reads and writes files",
+    ),
+    (
+        &["itertools", "functools", "operator", "more_itertools"],
+        "a loop, a comprehension or a `def` that uses `yield` says what these do, as `[pair for pair in pairs if pair[0] > 1]`, so take out the import",
+    ),
+    (&["enum"], "write `enum Color:`, with a case on each line under it, so take out the import"),
+    (
+        &["os", "sys", "shutil", "subprocess", "glob"],
         "Fennec reaches the system through what `main` is given, as `fs: Fs`, `env: Env`, `args: Args` or `process: Process`, so take out the import",
     ),
     (

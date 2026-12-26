@@ -1303,6 +1303,15 @@ fn everyday_python_is_told_what_to_write_here() {
             "stdout.print(dict(ada=36))",
             "write it out, as `{\"ada\": 36}`, or make one from pairs, as `{key: value for key, value in pairs}`",
         ),
+        ("stdout.print(clamp(3, 0, 2))", "write `min(max(x, low), high)`"),
+        (
+            "stdout.print(max(units, (unit) => unit.name))",
+            "write `key=` before it, as `max(items, key=(item) => item.name)`",
+        ),
+        (
+            "stdout.print(sum(units, key=(unit) => unit.name))",
+            "write what to add up in its brackets, as `sum(item.size for item in items)`",
+        ),
         (
             "all: list[Unit] = [(\"Ada\", \"cat\")]",
             "make one by its name, with each field by its own, as `Unit(name=...)`",
@@ -1345,6 +1354,22 @@ fn a_function_is_told_which_way_out_gives_nothing() {
         (
             "struct Box:\n    held = 0\n\n    def get() -> int: return held\n",
             "a field is one value's own, and `get` has none: write `self` first in its parameters, then `self.held`, or give it a `held` of its own",
+        ),
+        (
+            "def ordered(names: list[str]) -> list[str]:\n    mut kept = names\n    return kept.sort()\n",
+            "write `return sorted(kept)`, which gives a new list and leaves `kept` as it was",
+        ),
+        (
+            "def longer(names: list[str]) -> list[str]:\n    mut kept = names\n    return kept.append(\"Ada\")\n",
+            "call it on a line of its own, then `return kept`",
+        ),
+        (
+            "def load() -> int fails LoadError:\n    return 1\n",
+            "declare it, as `error LoadError:` with its fields under it, or check the spelling",
+        ),
+        (
+            "def later(ref size: int?):\n    match size:\n        case None: pass\n        case n: n += 1\n",
+            "a `case` gives a copy: to change what's matched where it is, write `ref n` in the `case`, or make your own on a line under it, as `mut next = n`",
         ),
         (
             "struct Node:\n    value: int\n    next: Node\n\ndef first() -> Node: return Node(value=1)\n",

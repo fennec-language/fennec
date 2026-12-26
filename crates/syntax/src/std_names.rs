@@ -105,6 +105,7 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("math", &["max", "fmax"], "`max(a, b)` is there without an import"),
     ("math", &["min", "fmin"], "`min(a, b)` is there without an import"),
     ("math", &["round"], "`round(x)` is there without an import"),
+    ("math", &["clamp"], "write `min(max(x, low), high)`"),
     ("math", &["prod"], "multiply in a loop: `total *= item`"),
     ("math", &["trunc"], "write `int(x)`, which drops what's after the point"),
     ("math", &["inf"], "it's `math.INFINITY`"),

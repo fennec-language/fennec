@@ -53,7 +53,11 @@ extend Parser:
                     if word == "try": fail self.try_refused(start)
                     if word == "raise": fail python_only(word, after=self.raised(), span=start)
                     if word == "del": fail self.del_refused(start)
-                    fail python_only(word, after=self.name_after(), span=start)
+                    mut refused = python_only(word, after=self.name_after(), span=start)
+                    kind_help = self.class_of_a_kind() if word == "class" else None
+                    if kind_help is not None:
+                        refused.help = kind_help
+                    fail refused
                 # `shared scores = Scores()`: a plain value made `shared`, written out.
                 if word == "shared" and is_name(self.peek_at(1)) and self.peek_at(2) == .Punct("="):
                     declared = self.shared_declaration()?
@@ -200,6 +204,19 @@ extend Parser:
                     if mark in text: return None
                 return f"\"{text}\""
             case _: return None
+
+    ## What to write for `class Color(Enum):` or `class Lost(Exception):`, which are more than a
+    ## `struct`.
+    def class_of_a_kind(self) -> str?:
+        name = self.name_after() else return None
+        if self.peek_at(2) != .Punct("("): return None
+        kind = match self.peek_at(3):
+            case .Name(kind): kind
+            case _: return None
+        if kind in ["Enum", "IntEnum", "StrEnum"]:
+            return f"write `enum {name}:`, with each case's name on a line under it"
+        if not (kind.endswith("Exception") or kind.endswith("Error")): return None
+        return f"write `error {name}:`, with its fields under it, as `why: str`: `fail {name}(why=\"...\")` returns one"
 
     ## The name after a Python-only word, as `Point` in `class Point:`.
     def name_after(self) -> str?:

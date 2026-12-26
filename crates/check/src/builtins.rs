@@ -807,6 +807,47 @@ impl FnCx<'_> {
         method.returns
     }
 
+    /// `name` takes no `key=`.
+    fn takes_no_key(&mut self, name: &str, span: Span) {
+        let help = if name == "sum" {
+            "write what to add up in its brackets, as `sum(item.size for item in items)`"
+        } else {
+            "take `key=` off"
+        };
+        self.error(Diagnostic::new(format!("`{name}` doesn't take `key`"), span).with_help(help));
+    }
+
+    /// Refuses a call written as Python takes it, and gives the type to go on with.
+    fn written_as_in_python(
+        &mut self,
+        name: &str,
+        args: &[Arg],
+        plain: &[(Type, Span)],
+        span: Span,
+    ) -> Option<Type> {
+        if self.unnamed_key(name, plain) {
+            return Some(Type::Unknown);
+        }
+        (name == "float" && self.named_float(args, span)).then_some(Type::Float)
+    }
+
+    /// Refuses `sorted(units, (unit) => unit.name)`, whose function to order by has no `key=`, and
+    /// says whether it did.
+    fn unnamed_key(&mut self, name: &str, plain: &[(Type, Span)]) -> bool {
+        let function = |ty: &Type| matches!(ty, Type::Function(_) | Type::Arrow(..));
+        let [(items, _), (by, at)] = plain else { return false };
+        if !matches!(name, "min" | "max" | "sorted") || !function(by) || function(items) {
+            return false;
+        }
+        let start = Span { start: at.start, end: at.start };
+        self.error(
+            Diagnostic::new(format!("`{name}` takes what to order by with its name"), *at)
+                .with_help(format!("write `key=` before it, as `{name}(items, key=(item) => item.name)`"))
+                .with_fix(start, "key="),
+        );
+        true
+    }
+
     /// Refuses `float("inf")`, with the name std has for it, and says whether it did. std's own code
     /// reads text so, and one with an `except` is told of `parse`.
     fn named_float(&mut self, args: &[Arg], span: Span) -> bool {
@@ -868,10 +909,7 @@ impl FnCx<'_> {
             }
             let ty = self.called_as(name, arg, receives, goes);
             match arg.name.as_deref() {
-                Some("key") if !named.contains(&"key") => {
-                    let message = format!("`{name}` doesn't take `key`");
-                    self.error(Diagnostic::new(message, span).with_help("take `key=` off"));
-                }
+                Some("key") if !named.contains(&"key") => self.takes_no_key(name, span),
                 // A key refused already, as one that changes a name around it, is said once.
                 Some("key") if self.reported == reported => self.key_needs_order(name, &ty, arg.value.span),
                 Some("key") => {}
@@ -1040,6 +1078,9 @@ impl FnCx<'_> {
                 .and_then(|builtin| builtin.arity)
                 .unwrap_or((0, 0)),
         };
+        if let Some(ty) = self.written_as_in_python(name, args, &plain, span) {
+            return ty;
+        }
         if plain.len() < low || plain.len() > high {
             let mut problem =
                 wrong_count(name, &signature_of(name, &[], (low, high)), (low, high), &plain, span);
@@ -1057,9 +1098,6 @@ impl FnCx<'_> {
             && let Some(arg) = args.iter().find(|arg| arg.name.is_none())
         {
             self.literal_fits(num, &arg.value);
-        }
-        if name == "float" && self.named_float(args, span) {
-            return Type::Float;
         }
         self.shown_as_text(name, &plain);
         let result = self.builtin_result(name, &plain, span);

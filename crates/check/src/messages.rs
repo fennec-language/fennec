@@ -55,6 +55,7 @@ pub(crate) fn unknown_name(name: &str, span: Span) -> Diagnostic {
             "write `math.{}`, after `from std import math`",
             name.to_uppercase()
         )),
+        "clamp" => diagnostic.with_help("write `min(max(x, low), high)`"),
         "TypeVar" => diagnostic.with_help(
             "a type parameter is declared in brackets where it's used, as `def first[T](items: list[T]) -> T:`",
         ),

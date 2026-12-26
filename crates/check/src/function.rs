@@ -52,6 +52,8 @@ pub(crate) struct Binding {
     /// The generator, by span, a name that isn't `mut` was declared holding, as `found = matching()`
     /// or `found = (... for ...)`: looping over the name runs it (see `local_generator`).
     pub(crate) generator: Option<(u32, u32)>,
+    /// Whether a `case` gave it its name.
+    pub(crate) in_case: bool,
 }
 
 /// Where a name came from, for explaining how to make it changeable.
@@ -1329,6 +1331,7 @@ impl<'c> FnCx<'c> {
                 arrow: None,
                 alias: None,
                 generator: None,
+                in_case: false,
             },
             at,
         );
@@ -1356,6 +1359,7 @@ impl<'c> FnCx<'c> {
             arrow: None,
             alias: None,
             generator: None,
+            in_case: false,
         };
         self.declare_with(binding, at);
     }
@@ -1463,6 +1467,9 @@ impl<'c> FnCx<'c> {
             Origin::Locked => {
                 format!("it's locked to read: write `ref {name}` where it's locked, to change it")
             }
+            Origin::Local if binding.in_case => format!(
+                "a `case` gives a copy: to change what's matched where it is, write `ref {name}` in the `case`, or make your own on a line under it, as `mut next = {name}`"
+            ),
             Origin::Local | Origin::Captured => return not_mut(name, span, binding.mut_at),
         };
         Diagnostic::new(format!("`{name}` isn't `ref`"), span).with_help(help)

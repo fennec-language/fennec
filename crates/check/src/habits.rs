@@ -44,6 +44,7 @@ const ONE_AT_A_TIME: &str = "a `for` takes the items one at a time: for the firs
 
 /// A type std declares, the names of methods looked for on it, and what to write instead.
 const ON_STD_TYPES: &[(&str, &[&str], &str)] = &[
+    ("File", &["iter"], "go over its lines, as `for line in file.lines()?:`"),
     ("Regex", &["findall", "finditer", "matches", "find_iter"], "use `find_all(text)`"),
     ("Regex", &["sub", "replace_all", "replaceAll"], "use `replace(text, with)`, which changes every one"),
     ("Regex", &["find", "exec", "captures"], "use `search(text)`, which gives `None` where nothing matches"),

@@ -420,7 +420,17 @@ impl<'f> Looked<'f> {
         if reads.is_empty() || !whole && over.any(|(value, _)| reads.contains(&value) && once(&value)) {
             return None;
         }
-        let from_it = self.read_out_of(&reads);
+        // What the backend itself takes out of a whole local and puts back works on what's in the
+        // local, up to the end: let go of before that, `shelf[1].append(6)` put a `None` back.
+        let itself: HashSet<LocalId> = self
+            .function
+            .places
+            .iter()
+            .filter(|changed| whole && changed.root == place.root)
+            .flat_map(|changed| changed.read.iter().chain(&changed.back).chain([&changed.value]))
+            .copied()
+            .collect();
+        let from_it = self.read_out_of(&reads, &itself);
         let changed: BTreeSet<LocalId> = from_it
             .iter()
             .copied()
@@ -437,9 +447,14 @@ impl<'f> Looked<'f> {
         leading.extend(reads.iter().filter(|local| !whole && !once(local)));
         // While something reads what was there from where it was read to, that's an owner, and the
         // change would copy it. A list the place is in is one too, unless it is when the place is
-        // written over anyway, as a loop's is all along.
-        let nearer: BTreeSet<LocalId> =
-            steps.iter().filter(|(_, along)| **along != far).map(|(local, _)| *local).collect();
+        // written over anyway, as a loop's is all along. So is a loop's list over what the place is
+        // in, which the backend goes through where it is.
+        let nearer: BTreeSet<LocalId> = steps
+            .iter()
+            .filter(|(_, along)| **along != far)
+            .map(|(local, _)| *local)
+            .chain(self.all_of(place.root).filter(|local| !leading.contains(local)))
+            .collect();
         let all_along = self.read_after_written(place, &nearer);
         let waits_for: BTreeSet<LocalId> = reads
             .iter()
@@ -619,13 +634,20 @@ impl<'f> Looked<'f> {
         next.filter(|_| from != local)
     }
 
-    /// Every local that may hold part of what `reads` hold.
-    fn read_out_of(&self, reads: &BTreeSet<LocalId>) -> BTreeSet<LocalId> {
+    /// The locals given all of another, as a loop's list is.
+    fn all_of(&self, root: LocalId) -> impl Iterator<Item = LocalId> {
+        let out = self.out_of.get(&root).into_iter().flatten();
+        out.filter(|(_, inst)| matches!(inst, InstKind::Copy { .. })).map(|(local, _)| *local)
+    }
+
+    /// Every local that may hold part of what `reads` hold, but `not_through` and what's read out of
+    /// those alone.
+    fn read_out_of(&self, reads: &BTreeSet<LocalId>, not_through: &HashSet<LocalId>) -> BTreeSet<LocalId> {
         let mut found = reads.clone();
         let mut left: Vec<LocalId> = reads.iter().copied().collect();
         while let Some(from) = left.pop() {
             let out = self.out_of.get(&from).into_iter().flatten().map(|(local, _)| *local);
-            left.extend(out.filter(|local| found.insert(*local)));
+            left.extend(out.filter(|local| !not_through.contains(local) && found.insert(*local)));
         }
         found
     }
@@ -783,7 +805,7 @@ impl Steps<'_, '_> {
         // The blocks where each step matters: where it's in use, or something read out of it is.
         let mut matters: BTreeMap<LocalId, BTreeSet<usize>> = BTreeMap::new();
         for step in self.taken.steps.keys() {
-            let out = self.looked.read_out_of(&BTreeSet::from([*step]));
+            let out = self.looked.read_out_of(&BTreeSet::from([*step]), &HashSet::new());
             let used = out.iter().filter_map(|local| self.looked.in_use.get(local)).flatten();
             matters.insert(*step, used.copied().collect());
         }
@@ -993,6 +1015,41 @@ mod tests {
             ),
             ["mode"]
         );
+    }
+
+    /// An item of what an optional holds, changed where it is: the backend takes it out of the
+    /// loop's name and puts it back, so that keeps what it holds. Let go of on the way, every
+    /// shelf came out as `None`.
+    #[test]
+    fn what_the_backend_takes_out_and_puts_back_stays() {
+        for body in [
+            "for ref shelf in shelves:\n        if shelf is not None:\n            ref books = shelf[1]\n            books.append(6)",
+            "for ref shelf in shelves:\n        if shelf is not None:\n            shelf[1].append(6)",
+        ] {
+            let source = format!(
+                "def main(stdout: Stdout):\n    mut shelves: list[list[list[int]]?] = [[[1], [2]], None]\n    {body}\n    stdout.print(shelves)\n"
+            );
+            assert_eq!(let_go(&source), Vec::<String>::new(), "{body}");
+        }
+    }
+
+    /// A loop's list over what a place is in reads the place too: it's let go of once the loop is
+    /// done, and stays where nothing's changed after. Let go of on the way to the loop, which goes
+    /// through the list where it is, the loop read what was gone.
+    #[test]
+    fn a_place_in_a_list_a_loop_goes_through_waits_for_it() {
+        let changed = |after: &str| {
+            let_go(&format!(
+                "def main(stdout: Stdout):\n    mut rows = [[1], [2]]\n    for i in range(len(rows)):\n        \
+                 mut row = rows[i]\n        for other in rows: row.append(len(other))\n{after}        \
+                 rows[i] = row\n    stdout.print(rows)\n"
+            ))
+        };
+        assert_eq!(changed(""), Vec::<String>::new());
+        assert_eq!(changed("        row.append(3)\n"), ["[]"]);
+        // One taken before, held under another name, is an owner of its own all along.
+        let whole = "mut nums = world.nums\nfor n in world.nums: nums.append(n)\nworld.nums = nums";
+        assert_eq!(in_world(whole), Vec::<String>::new());
     }
 
     /// Read before it's written over, on any way there, a place keeps what it holds till then.

@@ -873,7 +873,7 @@ fn analyze(
     find_guarded_reads(function, (&facts, &multi), &mut known);
     find_ranged_reads(function, &mut known);
     known.below.retain(|local, _| facts.range_in(LocalId(*local), 0).is_some_and(|range| range.0 >= 0));
-    find_reservations(function, &stepped, &mut known);
+    find_reservations(function, changes, &stepped, &mut known);
     find_slice_keys(function, in_entries, &mut known);
     find_slice_ranges(function, &mut known);
     find_unmade_enumerates(function, &mut known);
@@ -4316,6 +4316,7 @@ fn gives_no_owner(function: &Function, inside: &[&Block], known: &Analysis, held
 /// Whether anything in a loop does more to a list than change the item at the loop's count.
 fn loop_touches(body: &[&InstKind], list: LocalId, at_count: &dyn Fn(&Operand) -> bool) -> bool {
     body.iter().any(|inst| match inst {
+        _ if inst.dest() == Some(list) => true,
         InstKind::SetIndex { object, path, index, .. } => {
             *object == list && (!path.is_empty() || !at_count(index))
         }
@@ -4323,9 +4324,6 @@ fn loop_touches(body: &[&InstKind], list: LocalId, at_count: &dyn Fn(&Operand) -
             (*changes || name == "list.append") && args.first() == Some(&Operand::Local(list))
         }
         InstKind::Call { args, .. } => args.contains(&Operand::Local(list)),
-        InstKind::Copy { dest, .. } | InstKind::GetIndex { dest, .. } | InstKind::GetField { dest, .. } => {
-            *dest == list
-        }
         _ => false,
     })
 }
@@ -4416,12 +4414,20 @@ struct GoneThrough<'f> {
 /// they're made: what `find_aliases` chooses among for each loop.
 fn copies_gone_through<'f>(function: &'f Function, known: &Analysis) -> Vec<GoneThrough<'f>> {
     let (mut found, mut at_place): (Vec<GoneThrough<'f>>, HashMap<usize, usize>) = Default::default();
-    for inst in function.blocks.iter().flat_map(|block| &block.insts) {
-        let InstKind::Copy { dest: copy, value: Operand::Local(list) } = &inst.kind else { continue };
-        let unnamed = function.locals.get(copy.0).is_some_and(|local| local.name.is_none());
-        if unnamed && known.writes.get(copy.0) == Some(&1) {
-            at_place.insert(copy.0, found.len());
-            found.push(GoneThrough { copy: *copy, list: *list, lengths: 0, items: Vec::new() });
+    for block in &function.blocks {
+        for (index, inst) in block.insts.iter().enumerate() {
+            let InstKind::Copy { dest: copy, value: Operand::Local(list) } = &inst.kind else { continue };
+            let unnamed = function.locals.get(copy.0).is_some_and(|local| local.name.is_none());
+            // Changed on the way to the loop, the list isn't what was copied.
+            let on_the_way: Vec<&InstKind> =
+                block.insts.iter().skip(index + 1).map(|inst| &inst.kind).collect();
+            if unnamed
+                && known.writes.get(copy.0) == Some(&1)
+                && !loop_touches(&on_the_way, *list, &|_| false)
+            {
+                at_place.insert(copy.0, found.len());
+                found.push(GoneThrough { copy: *copy, list: *list, lengths: 0, items: Vec::new() });
+            }
         }
     }
     for (at, block) in function.blocks.iter().enumerate() {
@@ -4541,7 +4547,12 @@ pub(crate) struct Reserved {
 }
 
 /// `[f(x) for x in range(n)]` is an empty list and a loop of appends.
-fn find_reservations(function: &Function, stepped: &HashSet<usize>, known: &mut Analysis) {
+fn find_reservations(
+    function: &Function,
+    changes: Changes<'_>,
+    stepped: &HashSet<usize>,
+    known: &mut Analysis,
+) {
     for (at, block) in function.blocks.iter().enumerate() {
         let Terminator::Jump(header_at) = &block.end else { continue };
         let Some(header) = function.blocks.get(header_at.0) else { continue };
@@ -4578,6 +4589,7 @@ fn find_reservations(function: &Function, stepped: &HashSet<usize>, known: &mut 
             // loop or once on its own.
             if !appended_only_in(function, &looped, list)
                 || !appended_every_turn(function, (header_at.0, then.0), &looped, list)
+                || !only_grows_in(function, changes, &looped, list)
             {
                 continue;
             }
@@ -4668,6 +4680,25 @@ fn appends_to(inst: &InstKind, list: usize) -> bool {
 fn appended_only_in(function: &Function, looped: &[usize], list: usize) -> bool {
     function.blocks.iter().enumerate().all(|(at, block)| {
         looped.contains(&at) || !block.insts.iter().any(|inst| appends_to(&inst.kind, list))
+    })
+}
+
+/// Whether nothing in the loop's blocks does more to `list` than append to it and set its items.
+/// One cleared, taken from or made anew on the way, as a batch is once it's full, never holds an item
+/// for every turn: room for them all took 160 MB for a list of five.
+fn only_grows_in(function: &Function, changes: Changes<'_>, looped: &[usize], list: usize) -> bool {
+    let held = Operand::Local(LocalId(list));
+    let in_the_loop = looped.iter().filter_map(|at| function.blocks.get(*at)).flat_map(|block| &block.insts);
+    in_the_loop.map(|inst| &inst.kind).all(|inst| match inst {
+        InstKind::Builtin { name, args, changes: true, .. } if args.first() == Some(&held) => {
+            name == "list.append"
+        }
+        InstKind::Call { function: callee, args, .. }
+            if changes(callee).iter().any(|at| args.get(*at) == Some(&held)) =>
+        {
+            false
+        }
+        _ => inst.dest() != Some(LocalId(list)),
     })
 }
 

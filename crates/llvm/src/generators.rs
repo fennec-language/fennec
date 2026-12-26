@@ -103,7 +103,34 @@ impl<'p> Emit<'_, '_, 'p> {
         if number == slot::FAILURE {
             return self.read_failure(dest, &at);
         }
+        if number >= slot::LOCALS {
+            return self.take_kept(dest, &kind, &at);
+        }
         self.read_into(dest, &kind, &at, "")
+    }
+
+    /// Takes a local a generator kept across a `yield` out of its slot, as it goes on: every one
+    /// that's needed again is kept again at the next. Read with an owner more, a list had two while
+    /// the generator ran, so the first change to it after each `yield` copied it all.
+    fn take_kept(&mut self, dest: LocalId, kind: &Kind, at: &str) -> Result<(), String> {
+        let as_held = self.kind_of(dest)? == kind;
+        if !as_held || self.known.is_borrowed(dest) || self.known.is_taken(dest) {
+            return self.read_into(dest, kind, at, "");
+        }
+        if kind.in_memory() {
+            if self.inline_parts(kind).is_empty() {
+                return self.read_into(dest, kind, at, "");
+            }
+            self.assign_memory_owned(dest, at)?;
+        } else if kind.counted() {
+            let value = self.load_field(kind, at, "");
+            self.assign(dest, &value)?;
+        } else {
+            return self.read_into(dest, kind, at, "");
+        }
+        let zero = self.zero_line(kind, at);
+        self.line(&zero);
+        Ok(())
     }
 
     /// Lets go of a generator made for a loop as the loop ends, which closes what it's holding if

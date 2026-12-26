@@ -10,7 +10,7 @@ closures 0
 comp_helpers 0
 comprehensions 0
 data_pipeline 0
-deltablue 500
+deltablue 0
 dict_field 0
 dicts 0
 fannkuch 0

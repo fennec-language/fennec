@@ -220,7 +220,12 @@ impl<'a> Lowering<'a> {
         self.choose_where_to_go_on(&places, generating.abandoning, span);
         self.returns = Type::Bool;
         self.counts.clear();
-        self.places.clear();
+        // One changed with no `yield` on the way is read out and put back in one go, as in any
+        // function. What's kept across one is in its slot meanwhile, so that isn't.
+        self.places.retain(|place| {
+            let mut on_the_way = place.read.iter().chain(&place.back).chain([&place.value]);
+            !on_the_way.any(|local| slots.contains_key(local))
+        });
         let context = self.context;
         let mut functions = self.finished(1, Vec::new());
         if let Some(resume) = functions.first_mut() {

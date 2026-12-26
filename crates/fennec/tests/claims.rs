@@ -39,6 +39,11 @@ fn a_parallel_loops_rounds_lock_in_any_order() {
 }
 
 #[test]
+fn every_form_of_parallel_runs_its_rounds_at_once() {
+    holds("parallel-every-form-runs-at-once");
+}
+
+#[test]
 fn a_crash_in_a_round_is_a_crash_of_the_code_that_made_the_call() {
     holds("crash-in-a-round");
 }

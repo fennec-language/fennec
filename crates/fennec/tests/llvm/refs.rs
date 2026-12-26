@@ -2682,6 +2682,44 @@ fn a_value_changed_out_of_its_place_and_put_back_copies_nothing() -> std::io::Re
     Ok(())
 }
 
+/// An item, a field's item or a whole list read out, changed while a loop goes over what it was
+/// read from, and put back: the loop reads what was there. Let go of on the way to the loop, the
+/// item it came to was gone, and the program crashed.
+#[test]
+fn a_loop_reads_an_item_thats_out_being_changed() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) =
+        ("changed_while_a_loop_reads_it", include_str!("../fixtures/changed_while_a_loop_reads_it.fen"));
+    prints_in_both_builds(name, source, include_str!("../fixtures/changed_while_a_loop_reads_it.out"))?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+/// A generator changes what it keeps across a `yield` where it is: a list, a dict and one in a
+/// struct's field, each read back out of its block, which held it too. The first change after each
+/// `yield` copied it all, and any change in a field did: 3,198 copies and 20 MB here. The eight
+/// left are lists it gave and then changed.
+#[test]
+fn what_a_generator_keeps_and_changes_isnt_copied() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("changed_after_a_yield")?;
+    std::fs::write(
+        dir.join("changed_after_a_yield.fen"),
+        include_str!("../fixtures/changed_after_a_yield.fen"),
+    )?;
+    for how in [&[][..], &["--release"][..]] {
+        let (printed, counts) = printed_and_counts(&dir, "changed_after_a_yield", how)?;
+        assert_eq!(printed, include_str!("../fixtures/changed_after_a_yield.out"), "{how:?}");
+        assert!(counts.starts_with("copies 8 ") && counts.ends_with(" live 0"), "{how:?}: {counts}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// `ref` in a loop never copies, items that hold blocks of their own included: a dict, a list
 /// and a string. A `Table` gone through as a local, a parameter or a field, or by `enumerate`,
 /// a list in a field, an item changed through `units[id]`, and one copied out with `mut`,

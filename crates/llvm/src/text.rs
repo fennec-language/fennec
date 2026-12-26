@@ -573,6 +573,8 @@ impl Emit<'_, '_, '_> {
             }),
             Kind::Int
             | Kind::Float
+            | Kind::U64
+            | Kind::F32
             | Kind::Bool
             | Kind::Str
             | Kind::TextBlock
@@ -589,7 +591,7 @@ impl Emit<'_, '_, '_> {
 
     /// A new string with a value's text as it's shown, with a string in quotes.
     fn shown_text(&mut self, value: &str, kind: &Kind) -> Result<String, String> {
-        if self.is_one_of_several(kind) {
+        if self.is_one_of_several(kind) || self.is_union(kind) {
             return self.one_of_several_text(value, kind, Shown::Quoted);
         }
         let none = self.literal("None");

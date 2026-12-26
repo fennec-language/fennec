@@ -1,0 +1,14 @@
+"yes" "yes" "yes" 5
+yes ["yes"] Named(answer="yes") yes
+"" "" "" 2
+ [""] Named(answer="") 
+7 7 7 1
+7 [7] Named(answer=7) 7
+"it's \"so\", in a text too long for its header\n" "it's \"so\", in a text too long for its header\n" "it's \"so\", in a text too long for its header\n" 50
+it's "so", in a text too long for its header
+ ["it's \"so\", in a text too long for its header\n"] Named(answer="it's \"so\", in a text too long for its header\n") it's "so", in a text too long for its header
+
+["a", "b"] ["a", "b"] ["a", "b"] 10
+["a", "b"] [["a", "b"]] Named(answer=["a", "b"]) ["a", "b"]
+["a", "b"] None ["a", "b"] 10
+["a", "b"] [["a", "b"]] Named(answer=["a", "b"]) ["a", "b"]

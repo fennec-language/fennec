@@ -233,7 +233,8 @@ impl Diagnostic {
         line_of: &dyn Fn(usize) -> (usize, usize),
     ) -> String {
         if self.span.in_prelude() {
-            return format!("error: {}\n --> the standard library\n{}", self.message, self.notes(" "));
+            let said = format!("error: {}\n --> the standard library\n{}", self.message, self.notes(" "));
+            return as_shown(&said);
         }
         let start = usize::try_from(self.span.start).unwrap_or(0).min(source.len());
         let (line_number, line_start) = line_of(start);
@@ -242,14 +243,7 @@ impl Diagnostic {
             .get(start..)
             .and_then(|rest| rest.split('\n').next())
             .map_or(start, |rest| start + rest.trim_end_matches('\r').len());
-        // A character that changes the direction text is shown in is shown as U+FFFD, so the line
-        // is printed as it reads and the carets stay under what they point at.
-        let line: String = source
-            .get(line_start..line_end)
-            .unwrap_or("")
-            .chars()
-            .map(|c| if crate::lexer::HIDDEN_DIRECTION.contains(&c) { '\u{fffd}' } else { c })
-            .collect();
+        let line = source.get(line_start..line_end).unwrap_or("");
         let column = source.get(line_start..start).map_or(0, |text| text.chars().count());
         let end = usize::try_from(self.span.end).unwrap_or(start).clamp(start, line_end);
         let width = source.get(start..end).map_or(1, |text| text.chars().count()).max(1);
@@ -260,14 +254,24 @@ impl Diagnostic {
         let help = if notes.is_empty() { notes } else { format!("{pad} |\n{notes}") };
         let note =
             also.map_or_else(String::new, |also| format!("{pad} = note: {} is at {also}\n", self.also_is()));
-        format!(
+        as_shown(&format!(
             "error: {message}\n{pad}--> {path}:{line_number}:{col}\n{pad} |\n{gutter} | {line}\n{pad} | {indent}{carets}\n{help}{note}",
             message = self.message,
             col = column + 1,
             indent = " ".repeat(column),
             carets = "^".repeat(width),
-        )
+        ))
     }
+}
+
+/// `text` as a terminal can show it: a control character, which could move the cursor, clear the
+/// screen or change its colors, and one that changes the direction text is shown in are each
+/// U+FFFD, so a line of source reads as it's written, with the carets under what they point at.
+pub fn as_shown(text: &str) -> String {
+    let hidden = |c: char| {
+        (c.is_control() && !matches!(c, '\n' | '\t')) || crate::lexer::HIDDEN_DIRECTION.contains(&c)
+    };
+    text.chars().map(|c| if hidden(c) { '\u{fffd}' } else { c }).collect()
 }
 
 /// The line an offset into `source` is on, from 1, and where that line starts, by reading up to it.

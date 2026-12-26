@@ -27,7 +27,7 @@ pub(crate) fn version(manifest: &str) -> Result<String, String> {
         if key.trim() != "fennec" {
             continue;
         }
-        let value = value.trim();
+        let value = value.get(..comment_at(value)).unwrap_or(value).trim();
         let version = value.strip_prefix('"').and_then(|rest| rest.strip_suffix('"'));
         return match version {
             Some(version) if plain_version(version) || linked_name(version) => Ok(version.to_owned()),
@@ -39,18 +39,33 @@ pub(crate) fn version(manifest: &str) -> Result<String, String> {
     Err("kit.toml doesn't say which Fennec it needs: add `fennec = \"0.4.2\"`, with the version".to_owned())
 }
 
-/// `kit.toml` asking for `version`: its `fennec = ...` line changed, and every other line as it was.
+/// Where a comment starts in a value, or the value's end: at its first `#` outside a string, as
+/// `fennec-deps` reads `kit.toml`.
+fn comment_at(value: &str) -> usize {
+    let mut in_string = false;
+    for (at, ch) in value.char_indices() {
+        match ch {
+            '"' => in_string = !in_string,
+            '#' if !in_string => return at,
+            _ => {}
+        }
+    }
+    value.len()
+}
+
+/// `kit.toml` asking for `version`: the value of its `fennec = ...` line changed, its comment kept, and
+/// every other line as it was.
 pub(crate) fn asking_for(manifest: &str, version: &str) -> String {
     let mut in_top = true;
     let mut moved = String::with_capacity(manifest.len());
     for line in manifest.split_inclusive('\n') {
         let trimmed = line.trim();
         in_top &= !trimmed.starts_with('[');
-        let is_it = in_top && trimmed.split_once('=').is_some_and(|(key, _)| key.trim() == "fennec");
-        if !is_it {
+        let asked = trimmed.split_once('=').filter(|(key, _)| in_top && key.trim() == "fennec");
+        let Some((_, value)) = asked else {
             moved.push_str(line);
             continue;
-        }
+        };
         let ending = if line.ends_with("\r\n") {
             "\r\n"
         } else if line.ends_with('\n') {
@@ -61,6 +76,9 @@ pub(crate) fn asking_for(manifest: &str, version: &str) -> String {
         moved.push_str("fennec = \"");
         moved.push_str(version);
         moved.push('"');
+        // The comment, with the spaces before it.
+        let from = value.get(..comment_at(value)).unwrap_or(value).trim_end().len();
+        moved.push_str(value.get(from..).unwrap_or_default());
         moved.push_str(ending);
     }
     moved
@@ -139,6 +157,8 @@ mod tests {
         assert!(version("fennec = \"Dev\"\n").unwrap_err().contains("isn't a version"));
         assert!(version("fennec = \"../0.4.2\"\n").unwrap_err().contains("isn't a version"));
         assert!(version("fennec = 0.4\n").unwrap_err().contains("isn't a version"));
+        assert_eq!(version("fennec = \"0.4.2\"  # the \"newest\"\n"), Ok("0.4.2".to_owned()));
+        assert!(version("fennec = \"0#4\"\n").unwrap_err().contains("`fennec = \"0#4\"`"));
     }
 
     #[test]
@@ -147,6 +167,10 @@ mod tests {
         let moved = super::asking_for(manifest, "0.4.3");
         assert_eq!(moved, "name = \"game\"\nfennec = \"0.4.3\"\n\n[dependencies]\nfennec = \"x\"\n");
         assert_eq!(version(&moved), Ok("0.4.3".to_owned()));
+        assert_eq!(
+            super::asking_for("fennec = \"0.4.2\"  # for `parallel`\r\n# fennec = \"0.1.0\"\n", "0.4.3"),
+            "fennec = \"0.4.3\"  # for `parallel`\r\n# fennec = \"0.1.0\"\n"
+        );
     }
 
     #[test]

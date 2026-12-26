@@ -383,6 +383,54 @@ fn fix_renames_a_local_named_after_a_builtin_through_its_function() {
     assert_eq!(reserved_renamed(program), dedent(expected));
 }
 
+/// A test's locals are renamed like a function's.
+#[test]
+fn fix_renames_a_local_in_a_test_too() {
+    assert_eq!(
+        reserved_renamed(
+            "def main():\n    pass\n\ntest \"adds\":\n    sum = 1 + 2\n    assert sum == 3\n\n\
+             test \"keeps\" for max: int:\n    assert max == max\n"
+        ),
+        "def main():\n    pass\n\ntest \"adds\":\n    total = 1 + 2\n    assert total == 3\n\n\
+         test \"keeps\" for max: int:\n    assert max == max\n"
+    );
+}
+
+/// Only the local is renamed: not a word like it in a text, those inside an f-string's braces among
+/// them. Where the name is written as a type, or an f-string shows it, the local keeps it, since a new
+/// one would change more than the name. A text's own lines at the left margin don't end the function.
+#[test]
+fn a_rename_of_a_local_leaves_texts_and_types() {
+    let renamed = |body: &str| reserved_renamed(&format!("def main(stdout: Stdout):\n{body}"));
+    let written = |body: &str| format!("def main(stdout: Stdout):\n{body}");
+    for (before, after) in [
+        (
+            "    sum = 3\n    prices = {\"sum\": 4}\n    stdout.print(f\"{prices[\"sum\"]} {sum} {f\"{sum}\"}\")\n",
+            "    total = 3\n    prices = {\"sum\": 4}\n    stdout.print(f\"{prices[\"sum\"]} {total} {f\"{total}\"}\")\n",
+        ),
+        (
+            "    set = {1}\n    stdout.print(\"\"\"\nset\n\"\"\", set)\n",
+            "    seen = {1}\n    stdout.print(\"\"\"\nset\n\"\"\", seen)\n",
+        ),
+        (
+            "    list = [1]\n    count = [3][list[0] - 1]\n    stdout.print(count)\n",
+            "    items = [1]\n    count = [3][items[0] - 1]\n    stdout.print(count)\n",
+        ),
+    ] {
+        assert_eq!(renamed(before), written(after));
+    }
+    for kept in [
+        "    sum = 3\n    stdout.print(f\"{sum=}\")\n",
+        "    sum = 3\n    stdout.print(f\"{f\"a sum {sum}\"}\")\n",
+        "    int = 3\n    size: int = int\n    stdout.print(size)\n",
+        "    int = 3\n    stdout.print(int, dict[str, int]())\n",
+        "    int = 3\n    stdout.print(int, Table[int]().len())\n",
+        "    int = 3\n    stdout.print(int, first[int]([]))\n",
+    ] {
+        assert_eq!(renamed(kept), written(kept));
+    }
+}
+
 /// A top-level function, type or constant can't take a builtin's name, as a local can't: a
 /// `def len` would hide the language's `len` everywhere it's seen, a dependency's code included.
 /// A method or a field may, as `len(x)` calls `x.len()`.

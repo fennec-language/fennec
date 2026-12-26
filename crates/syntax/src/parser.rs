@@ -282,7 +282,7 @@ fn no_double_underscores(tokens: &[Token]) -> Result<(), Diagnostic> {
 
 /// The tokens of the code inside an f-string's or a template's braces, lexed on its own. A leading
 /// space would read as indentation, so it's left out, and the offset moved past it.
-fn interpolated_tokens(source: &str, offset: u32) -> Result<Vec<Token>, Diagnostic> {
+pub(crate) fn interpolated_tokens(source: &str, offset: u32) -> Result<Vec<Token>, Diagnostic> {
     let trimmed = source.trim_start();
     let skipped = source.len() - trimmed.len();
     lex(trimmed, Span::new(skipped, skipped).shifted(offset).start)

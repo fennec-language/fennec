@@ -1,7 +1,8 @@
 //! JSON, message framing and file URIs.
 
-use std::io::Cursor;
+use std::io::{BufRead, Cursor, Read, Write};
 use std::path::Path;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use fennec_lsp::{Json, path_of, read, serve, uri_of, write};
 
@@ -113,6 +114,122 @@ fn a_served_session_publishes_lints_after_mistakes_and_before_it_says_it_has_set
         });
     }
     assert_eq!(said, ["answer 1", "published []", "published [\"needless-pass\"]", "answer 2", "answer 3"]);
+}
+
+/// What an editor sends, saying once all of it has been read.
+struct Sent(Cursor<Vec<u8>>, Sender<()>);
+
+impl Read for Sent {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(into)
+    }
+}
+
+impl BufRead for Sent {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        let left = self.0.fill_buf()?;
+        if left.is_empty() {
+            let _ = self.1.send(());
+        }
+        Ok(left)
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.0.consume(amount);
+    }
+}
+
+/// What a server answers, held up at its first answer until everything sent to it has been read,
+/// as an editor that sends faster than it's answered has it.
+struct Slow(Vec<u8>, Receiver<()>);
+
+impl Write for Slow {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.0.is_empty() {
+            let _ = self.1.recv();
+        }
+        self.0.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Someone typing sends changes faster than each is checked, so only the newest text waiting is,
+/// and a request called off while it waits is answered as one, not worked out. Each waiting change
+/// was checked in its turn, half a second each in a program that uses std.crypto, so what an editor
+/// showed was ten seconds behind after twenty quick changes.
+#[test]
+fn quick_changes_are_checked_once_and_requests_called_off_arent_worked_out() {
+    let dir =
+        fennec_temp::Temp::at(std::env::temp_dir().join(format!("fennec-lsp-quick-{}", std::process::id())));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = std::fs::canonicalize(&*dir).unwrap().join("main.fen");
+    let uri = Json::string(uri_of(&path));
+    let text = |count: usize| format!("def main(stdout: Stdout):\n    stdout.print(missing_{count})\n");
+    std::fs::write(&path, text(0)).unwrap();
+    let notified =
+        |method: &str, params: Json| Json::object([("method", Json::string(method)), ("params", params)]);
+    let hover = |id: usize| {
+        let position = Json::object([("line", Json::number(0)), ("character", Json::number(4))]);
+        let params =
+            Json::object([("textDocument", Json::object([("uri", uri.clone())])), ("position", position)]);
+        Json::object([
+            ("id", Json::number(id)),
+            ("method", Json::string("textDocument/hover")),
+            ("params", params),
+        ])
+    };
+    let mut messages = vec![
+        Json::object([("id", Json::number(1)), ("method", Json::string("initialize"))]),
+        notified(
+            "textDocument/didOpen",
+            Json::object([(
+                "textDocument",
+                Json::object([("uri", uri.clone()), ("text", Json::string(text(0)))]),
+            )]),
+        ),
+    ];
+    for count in 1..=40 {
+        let change = Json::object([("text", Json::string(text(count)))]);
+        messages.push(notified(
+            "textDocument/didChange",
+            Json::object([
+                ("textDocument", Json::object([("uri", uri.clone())])),
+                ("contentChanges", Json::Array(vec![change])),
+            ]),
+        ));
+        // Each hover but the one after the 20th change is called off by the next change.
+        messages.push(hover(100 + count));
+        if count != 20 {
+            messages.push(notified("$/cancelRequest", Json::object([("id", Json::number(100 + count))])));
+        }
+    }
+    messages.push(Json::object([("id", Json::number(2)), ("method", Json::string("shutdown"))]));
+    messages.push(notified("exit", Json::Null));
+    let mut input = Vec::new();
+    for message in &messages {
+        write(&mut input, message).unwrap();
+    }
+    let (read_all, all_read) = channel();
+    let mut output = Slow(Vec::new(), all_read);
+    assert!(serve(Sent(Cursor::new(input), read_all), &mut output).unwrap());
+    let mut answers = Cursor::new(output.0);
+    let (mut published, mut called_off, mut hovered) = (Vec::new(), 0, Vec::new());
+    while let Some(answer) = read(&mut answers).unwrap() {
+        if let Some(diagnostics) = answer.at(&["params", "diagnostics"]).and_then(Json::as_array) {
+            let said = diagnostics.iter().filter_map(|found| found.get("message")?.as_str());
+            published.extend(said.filter_map(|said| said.lines().next()).map(str::to_owned));
+        } else if answer.at(&["error", "message"]).is_some() {
+            called_off += 1;
+        } else if let Some(id) = answer.get("id").and_then(Json::as_usize).filter(|id| *id > 100) {
+            hovered.push(id);
+        }
+    }
+    let missing = |count: usize| format!("`missing_{count}` doesn't exist");
+    assert_eq!(published, [missing(0), missing(20), missing(40)]);
+    assert_eq!((called_off, hovered), (39, vec![120]));
 }
 
 #[test]

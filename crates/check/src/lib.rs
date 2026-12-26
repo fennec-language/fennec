@@ -1939,15 +1939,17 @@ impl Checked {
         Signatures { types: self.types, ..self.signatures }.without_literal()
     }
 
-    /// Writes into `module`, a copy of the one checked, what `check_and_resolve` would, and gives
-    /// back the signatures lowering takes: a program checked with `check_typed` can then be
-    /// lowered without being checked twice.
+    /// Writes into `module`, a copy of the one checked, what `check_to_lower` would, and gives back
+    /// the signatures lowering takes: a program checked with `check_typed` can then be lowered
+    /// without what's written being checked twice. What's written in is checked with only what the
+    /// program reaches of the standard library, which would otherwise take most of the time an
+    /// editor waits for a small program's lints.
     ///
     /// # Errors
     ///
     /// When the program as lowering rewrote it doesn't check, which is the compiler's mistake.
     pub fn resolve(&self, module: &mut Module) -> Result<Signatures, Vec<Diagnostic>> {
-        resolved(module, self.clone(), checker::Scope::Everything)
+        resolved(module, self.clone(), checker::Scope::ReachedWithFields)
     }
 }
 

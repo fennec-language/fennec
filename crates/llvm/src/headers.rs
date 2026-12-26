@@ -10,7 +10,7 @@ use fennec_syntax::BinOp;
 
 use crate::emit::{Emit, HEADER_ACCESS};
 use crate::kinds::Kind;
-use crate::text::Room;
+use crate::text::{Known, Room};
 
 /// `fen_same_at(text, length, start, word, size)`: whether the `size` bytes at `word` are the
 /// bytes at `text + start`, for a text of `length` bytes. It reads nothing unless
@@ -573,6 +573,57 @@ impl Emit<'_, '_, '_> {
         }
     }
 
+    /// What's known of a string held as this header. A build that checks proofs asks the string
+    /// itself whether it's the one character it's known to be.
+    pub(crate) fn known_text(
+        &mut self,
+        operand: &fennec_ir::Operand,
+        header: &str,
+        span: fennec_syntax::Span,
+    ) -> Known {
+        if !self.known.is_character(operand) {
+            return Known::Nothing;
+        }
+        if self.checks_proofs() {
+            let (characters, other) = (self.header_chars(header), self.temp());
+            self.line(&format!("{other} = icmp ne i64 {characters}, 1"));
+            self.proof_held(&other, "a string is one character", span);
+        }
+        Known::Character
+    }
+
+    /// An operator on two strings of one character each. A character's bytes are all in its first
+    /// word, zero after them, so that says whether two are the same. Read from the first byte on,
+    /// it says which comes first too, and beside an ASCII one, so does the word as it is.
+    pub(crate) fn character_binary(
+        &mut self,
+        op: BinOp,
+        (a, b): (&str, &str),
+        either_ascii: bool,
+    ) -> Result<String, String> {
+        let (cc, orders) = match op {
+            BinOp::Eq => ("eq", false),
+            BinOp::NotEq => ("ne", false),
+            BinOp::Lt => ("ult", true),
+            BinOp::LtEq => ("ule", true),
+            BinOp::Gt => ("ugt", true),
+            BinOp::GtEq => ("uge", true),
+            _ => return self.header_binary(op, (a, b)),
+        };
+        let [mut x, mut y] = [a, b].map(|header| self.header_word(header, 0));
+        if orders && !either_ascii {
+            self.declare("declare i64 @llvm.bswap.i64(i64)");
+            [x, y] = [x, y].map(|word| {
+                let from_first = self.temp();
+                self.line(&format!("{from_first} = call i64 @llvm.bswap.i64(i64 {word})"));
+                from_first
+            });
+        }
+        let result = self.temp();
+        self.line(&format!("{result} = icmp {cc} i64 {x}, {y}"));
+        Ok(result)
+    }
+
     /// A value from where something holds a string as a block, as a string value: a header
     /// with an owner of its own (the third half says it has one), or the value as it is.
     pub(crate) fn as_header(&mut self, kind: &Kind, value: &str) -> (Kind, String, bool) {
@@ -667,7 +718,13 @@ impl Emit<'_, '_, '_> {
     /// `text += more` on a local that owns its string: a string in a block grows in place when
     /// nothing else holds it and it has room. One held inline is joined, with room for as much again
     /// if it no longer fits in a header: what's added to once mostly is again.
-    pub(crate) fn header_append(&mut self, dest: fennec_ir::LocalId, a: &str, b: &str) -> Result<(), String> {
+    pub(crate) fn header_append(
+        &mut self,
+        dest: fennec_ir::LocalId,
+        a: &str,
+        b: &str,
+        known: Known,
+    ) -> Result<(), String> {
         let in_block = self.header_in_block(a);
         let (grow, join, done) =
             (self.label("append_grow"), self.label("append_join"), self.label("append_done"));
@@ -676,7 +733,7 @@ impl Emit<'_, '_, '_> {
         let first = self.header_word(a, 0);
         let block = self.temp();
         self.line(&format!("{block} = inttoptr i64 {first} to ptr"));
-        let grown = self.append_header(&block, b);
+        let grown = self.append_header_known(&block, b, known);
         let (length_at, length, address) = (self.temp(), self.temp(), self.temp());
         self.line(&format!(
             "{length_at} = getelementptr inbounds i8, ptr {grown}, i64 {}",
@@ -1096,15 +1153,14 @@ more:
     /// when the block is alone and has room, its characters counted where they are, and anything
     /// else goes as [`Self::append_text`] does.
     pub(crate) fn append_header(&mut self, block: &str, more: &str) -> String {
-        self.append_header_known(block, more, false)
+        self.append_header_known(block, more, Known::Nothing)
     }
 
-    /// [`Self::append_header`], with `ascii` saying `more` is known to be inline and ASCII, as a
-    /// number's text is: nothing tests whether it's inline, and its characters are its bytes,
-    /// with none counted.
-    pub(crate) fn append_header_known(&mut self, block: &str, more: &str, ascii: bool) -> String {
+    /// [`Self::append_header`], with what's known of `more`: when that's anything, nothing tests
+    /// whether it's inline, and its characters aren't counted.
+    pub(crate) fn append_header_known(&mut self, block: &str, more: &str, known: Known) -> String {
         use fennec_rt::embed::layout::{TEXT_BYTES, TEXT_CHARS, TEXT_ROOM};
-        let in_block = if ascii { "false".to_owned() } else { self.header_in_block(more) };
+        let in_block = if known == Known::Nothing { self.header_in_block(more) } else { "false".to_owned() };
         let more_length = self.inline_length(more);
         let at = |emit: &mut Self, offset: i32| emit.offset(block, offset.unsigned_abs());
         let alone = self.alone(block);
@@ -1126,17 +1182,18 @@ more:
         self.declare("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");
         let (start, to) = (self.offset(block, crate::emit::TEXT_START), self.temp());
         self.line(&format!("{to} = getelementptr inbounds i8, ptr {start}, i64 {length}"));
-        // With a header's worth of room past the end, its three words go in whole. An inline
-        // header is zero after its bytes, so with byte 23 cleared the block stays zero after
-        // its end, as the runtime's sorting and hashing expect.
+        // With a header's worth of room past the end, its three words go in whole, or the one a
+        // character is in. An inline header is zero after its bytes, so with byte 23 cleared the
+        // block stays zero after its end, as the runtime's sorting and hashing expect.
         let (past, roomy) = (self.temp(), self.temp());
-        self.line(&format!("{past} = add i64 {length}, 24"));
+        let words_in = if known == Known::Character { 1 } else { 3 };
+        self.line(&format!("{past} = add i64 {length}, {}", words_in * 8));
         self.line(&format!("{roomy} = icmp ule i64 {past}, {room}"));
         let (words, bytes, copied) =
             (self.label("append_words"), self.label("append_bytes"), self.label("append_copied"));
         self.line(&format!("br i1 {roomy}, label %{words}, label %{bytes}, !prof !8"));
         self.start_block(&words);
-        for at in 0..3 {
+        for at in 0..words_in {
             let (mut word, word_at) = (self.header_word(more, at), self.temp());
             if at == 2 {
                 let cleared = self.temp();
@@ -1155,7 +1212,11 @@ more:
         self.start_block(&copied);
         self.line(&format!("store i64 {total}, ptr {length_at}"));
         let chars_at = at(self, TEXT_CHARS);
-        let counted = if ascii { more_length.clone() } else { self.inline_chars(more, &more_length) };
+        let counted = match known {
+            Known::Nothing => self.inline_chars(more, &more_length),
+            Known::Ascii => more_length.clone(),
+            Known::Character => "1".to_owned(),
+        };
         let (chars, more_chars) = (self.temp(), self.temp());
         self.line(&format!("{chars} = load i64, ptr {chars_at}"));
         self.line(&format!("{more_chars} = add i64 {chars}, {counted}"));
@@ -2199,14 +2260,20 @@ entry:
         &mut self,
         dest: fennec_ir::LocalId,
         text: &str,
+        known: Known,
         span: fennec_syntax::Span,
     ) -> Result<(), String> {
         let (first, last) = (self.header_word(text, 0), self.header_word(text, 2));
-        let (one_byte, ascii, quick) = (self.temp(), self.temp(), self.temp());
-        // Inline, one byte long, and that byte below 0x80.
-        self.line(&format!("{one_byte} = icmp eq i64 {last}, -9151314442816847872"));
-        self.line(&format!("{ascii} = icmp ult i64 {first}, 128"));
-        self.line(&format!("{quick} = and i1 {one_byte}, {ascii}"));
+        let mut quick = self.temp();
+        self.line(&format!("{quick} = icmp ult i64 {first}, 128"));
+        // Of one character, a first byte below 0x80 is all there is. Any other is asked whether
+        // it's inline and one byte long.
+        if known != Known::Character {
+            let (one_byte, both) = (self.temp(), self.temp());
+            self.line(&format!("{one_byte} = icmp eq i64 {last}, -9151314442816847872"));
+            self.line(&format!("{both} = and i1 {one_byte}, {quick}"));
+            quick = both;
+        }
         let (fast, slow, done) =
             (self.label("code_byte"), self.label("code_runtime"), self.label("code_done"));
         self.line(&format!("br i1 {quick}, label %{fast}, label %{slow}, !prof !8"));
@@ -2236,16 +2303,28 @@ entry:
         &mut self,
         dest: fennec_ir::LocalId,
         text: &fennec_ir::Operand,
+        span: fennec_syntax::Span,
     ) -> Result<(), String> {
+        let (header, _) = self.operand(text)?;
+        if self.known_text(text, &header, span) == Known::Character {
+            let (only, past_zero, digit) = (self.header_word(&header, 0), self.temp(), self.temp());
+            self.line(&format!("{past_zero} = add i64 {only}, -48"));
+            self.line(&format!("{digit} = icmp ult i64 {past_zero}, 10"));
+            return self.assign(dest, &digit);
+        }
+        self.digits_in(dest, &header)
+    }
+
+    /// Whether a string of any length is digits, and there are any.
+    fn digits_in(&mut self, dest: fennec_ir::LocalId, text: &str) -> Result<(), String> {
         self.module.add_helper(
             "fen_digits",
             "define internal i1 @fen_digits(ptr %bytes, i64 %length) #0 {\nentry:\n  %any = icmp ne i64 %length, 0\n  br i1 %any, label %next, label %no\nnext:\n  %at = phi i64 [ 0, %entry ], [ %after, %digit ]\n  %place = getelementptr inbounds i8, ptr %bytes, i64 %at\n  %byte = load i8, ptr %place\n  %off = add i8 %byte, -48\n  %is = icmp ult i8 %off, 10\n  br i1 %is, label %digit, label %no\ndigit:\n  %after = add i64 %at, 1\n  %more = icmp ult i64 %after, %length\n  br i1 %more, label %next, label %yes\nyes:\n  ret i1 true\nno:\n  ret i1 false\n}\n\n".to_owned(),
         );
-        let (text, _) = self.operand(text)?;
         // Of one byte, as a character read from a text is, it's a range with nothing in memory.
         let (one, several, answered) =
             (self.label("digits_one"), self.label("digits_several"), self.label("digits_done"));
-        let (only, last) = (self.header_word(&text, 0), self.header_word(&text, 2));
+        let (only, last) = (self.header_word(text, 0), self.header_word(text, 2));
         let (single, past_zero, digit) = (self.temp(), self.temp(), self.temp());
         self.line(&format!("{single} = icmp eq i64 {last}, -9151314442816847872"));
         self.line(&format!("br i1 {single}, label %{one}, label %{several}"));
@@ -2254,12 +2333,12 @@ entry:
         self.line(&format!("{digit} = icmp ult i64 {past_zero}, 10"));
         self.line(&format!("br label %{answered}"));
         self.start_block(&several);
-        let in_block = self.header_in_block(&text);
+        let in_block = self.header_in_block(text);
         let (block_path, inline_path, join) =
             (self.label("digits_block"), self.label("digits_inline"), self.label("digits_join"));
         self.line(&format!("br i1 {in_block}, label %{block_path}, label %{inline_path}"));
         self.start_block(&block_path);
-        let (first, block_length) = (self.header_word(&text, 0), self.header_word(&text, 1));
+        let (first, block_length) = (self.header_word(text, 0), self.header_word(text, 1));
         let block = self.temp();
         self.line(&format!("{block} = inttoptr i64 {first} to ptr"));
         let start = self.offset(&block, crate::emit::TEXT_START);
@@ -2267,7 +2346,7 @@ entry:
         self.start_block(&inline_path);
         let place = self.place_for_text();
         self.line(&format!("store {HEADER} {text}, ptr {place}"));
-        let inline_length = self.inline_length(&text);
+        let inline_length = self.inline_length(text);
         self.line(&format!("br label %{join}"));
         self.start_block(&join);
         let (bytes, length, digits) = (self.temp(), self.temp(), self.temp());

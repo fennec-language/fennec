@@ -1,0 +1,94 @@
+struct Point:
+    x: float
+    name: str
+
+def said(stdout: Stdout, what: str, xs: list[float]) -> list[float]:
+    stdout.print(what)
+    return xs
+
+def first_long(xs: list[str], ys: list[int]) -> str:
+    for word, n in zip(xs, ys):
+        if len(word) > n: return word
+    return "none"
+
+def pairs(xs: list[str], ys: list[str]) -> Iterator[str]:
+    for x, y in zip(xs, ys):
+        yield x + y
+
+def grown(ref xs: list[int]) -> list[int]:
+    xs.append(99)
+    return xs
+
+def past_a_test(xs: list[int], start: int) -> int:
+    mut at = 0
+    for _ in range(start):
+        at += 1
+    if at < len(xs):
+        read = xs[at]
+        at -= 2
+        return read * 100 + xs[at]
+    return 0
+
+def main(stdout: Stdout):
+    mut xs = [f"a word long enough for the heap {i}" for i in range(5)]
+    ys = ["one", "two", "three"]
+    for x, y in zip(list(xs), ys):
+        xs.append(f"{y} added to the list while it's gone through")
+        xs[0] = "changed"
+        stdout.print(f"{x} {y}")
+    stdout.print(f"{len(xs)} {xs[0]}")
+    for y, x in zip(ys, xs):
+        if y == "two": continue
+        stdout.print(f"{y} {x}")
+    for pair in zip(ys, [Point(x=1.5, name="a"), Point(x=2.5, name="b")]):
+        stdout.print(f"{pair[0]} {pair[1].x} {pair[1].name}")
+    empty: list[int] = []
+    for a, b in zip(empty, ys):
+        stdout.print(f"{a} {b}")
+    stdout.print(first_long(ys, [5, 2, 9]))
+    stdout.print(first_long(ys, []))
+    for joined in pairs(ys, xs):
+        stdout.print(joined)
+    stdout.print([a + len(b) for a, b in zip([1, 2, 3], ys) if a != 2])
+    stdout.print({b: a for a, b in zip([1, 2, 3], ys)})
+    for a, _ in zip([1, 2, 3], ys):
+        stdout.print(a)
+    mut ns = [1, 2]
+    for a, b in zip(ns, grown(ref ns)):
+        stdout.print(f"{a} {b}")
+    stdout.print(ns)
+    for a, b in zip(list(ns), list(ns)):
+        ns[0] += 10
+        stdout.print(f"{a} {b}")
+    stdout.print(ns)
+    stdout.print(past_a_test([1, 2, 3], 1), past_a_test([1, 2, 3], 7))
+    fs = [0.1 * float(i) for i in range(29)]
+    for n in range(20):
+        gs = [1.0 / float(i + 1) for i in range(n)]
+        products = [fs[i] * gs[i] for i in range(n)]
+        same = [
+            sum(f * g for f, g in zip(fs, gs)) == sum(products),
+            sum(g * f for g, f in zip(gs, fs)) == sum(products),
+            sum((f * g for f, g in zip(fs, gs)), start=1.0) == sum(products, start=1.0),
+        ]
+        if not all(same):
+            stdout.print("a sum differs", n)
+    stdout.print(sum(a * b for a, b in zip(said(stdout, "first", fs), said(stdout, "second", fs))))
+    stdout.print(sum((f for f in said(stdout, "items", fs)), start=said(stdout, "start", fs)[1]))
+    stdout.print(
+        sum(
+            (a * b for a, b in zip(said(stdout, "first", fs), fs)),
+            start=said(stdout, "start", fs)[1],
+        ),
+    )
+    stdout.print(
+        sum(
+            (float(i) for i in range(len(said(stdout, "limit", fs)))),
+            start=said(stdout, "start", fs)[1],
+        ),
+    )
+    stdout.print(sum(f for f, _ in zip(fs, ys)))
+    stdout.print(sum(p.x * f for p, f in zip([Point(x=1.5, name="a"), Point(x=2.5, name="b")], fs)))
+    stdout.print(any(a == b for a, b in zip([1, 2], [3, 2])))
+    stdout.print(sum(a * b for a, b in zip([1, 2], [3, 2])))
+    stdout.print(max(a * b for a, b in zip([1, 2], [3, 2])) else 0)

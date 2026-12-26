@@ -1,0 +1,146 @@
+# A text gone through a letter at a time: each compared, read as a number, added to another text and
+# looked for, with letters of one byte to four, and a text split by one letter.
+
+struct Named:
+    name: str
+    at: int
+
+## What each comparison of two letters says, by a name for each side and by one written out.
+def compared(left: str, right: str) -> str:
+    mut said = ""
+    for one in left:
+        for other in right:
+            marks = [
+                one == other,
+                one != other,
+                one < other,
+                one <= other,
+                one > other,
+                one >= other,
+            ]
+            said += "".join(["1" if mark else "0" for mark in marks])
+    return said
+
+def beside(text: str) -> list[int]:
+    mut counts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for letter in text:
+        if letter < "a":
+            counts[0] += 1
+        if letter <= "a":
+            counts[1] += 1
+        if letter > "a":
+            counts[2] += 1
+        if "a" >= letter:
+            counts[3] += 1
+        if letter == "é":
+            counts[4] += 1
+        if letter < "é":
+            counts[5] += 1
+        if letter > "é":
+            counts[6] += 1
+        if letter != "😀":
+            counts[7] += 1
+        if letter == "\0":
+            counts[8] += 1
+        if letter.isdigit():
+            counts[9] += letter.code() - "0".code()
+    return counts
+
+## The same by place, with a name that's written again.
+def by_place(text: str) -> (int, int):
+    mut last = "a"
+    mut climbs = 0
+    mut codes = 0
+    for at in range(len(text)):
+        letter = text[at]
+        if letter > last:
+            climbs += 1
+        codes += letter.code()
+        last = letter
+    return climbs, codes
+
+## A name that isn't always one letter is compared whole.
+def whole(text: str, more: str) -> list[bool]:
+    mut held = "a"
+    mut found = list[bool]()
+    for letter in text:
+        found.append(held < "b")
+        found.append(held == letter)
+        held = letter + more
+    return found
+
+def without(text: str, dropped: str) -> str:
+    mut kept = ""
+    for letter in text:
+        if letter != dropped:
+            kept += letter
+    return kept
+
+def parts(text: str) -> list[(int, str)]:
+    mut found = list[(int, str)]()
+    for part in text.split(","):
+        found.append((len(part), part))
+    return found
+
+def main(stdout: Stdout):
+    texts = [
+        "",
+        "a",
+        "zebra 42",
+        "aé日😀",
+        "\0a\0",
+        "é😀éz日z",
+        "0123456789 and then some more text",
+        "日本語のテキスト",
+    ]
+    for text in texts:
+        copy = without(text, "")
+        stdout.print(
+            beside(text),
+            by_place(text),
+            whole(text, "!"),
+            copy == text,
+            len(copy),
+            text in copy,
+        )
+        stdout.print(without(text, "a"), without(text, "é"), len(without(text * 9, "z")))
+        stdout.print(compared(text, "aé日😀\0"))
+    for text in texts:
+        stdout.print(sorted(list(text)), max(["a"] + list(text)), min(["a"] + list(text)))
+    lines = [
+        "",
+        ",",
+        ",,",
+        "a",
+        "a,",
+        ",a",
+        "seven..,eight...,nine....,",
+        "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q",
+        "é,日本,😀",
+        "-" * 40 + "," + "+" * 25,
+    ]
+    for line in lines:
+        stdout.print(parts(line), line.split(",") == [part for _, part in parts(line)])
+        stdout.print(
+            [len(part) for part in line.split("\0")],
+            sum(1 for part in line.split(".") if part == ""),
+        )
+        if line.count(",") > 1:
+            stdout.print(line.split(",")[1], line.split(",")[2])
+    names = [
+        "shared start, then b",
+        "shared start, then a",
+        "",
+        "short",
+        "shared start",
+        "short",
+        "\0",
+        "shared st",
+        "é",
+        "z",
+    ]
+    people = [Named(name=name, at=at) for at, name in enumerate(names)]
+    stdout.print([person.at for person in sorted(people, key=(person) => person.name)])
+    stdout.print([
+        person.at for person in sorted(people, key=(person) => person.name, reverse=True)
+    ])

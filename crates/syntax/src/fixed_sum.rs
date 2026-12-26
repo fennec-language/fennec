@@ -4,11 +4,11 @@
 //! added pairwise at the end, then added to the start. Ints are added one by one, as before, since
 //! their sum is exact.
 //!
-//! [`unrolled`] writes a sum with no `if` over a `range` or a list eight items a round, each into
-//! its own total, so the eight adds of a round don't wait on each other. [`fixed_sum`] writes any
-//! other sum one item at a time: the eight totals turn once per item, so the next item's total is
-//! always the first, and after the last item they turn the rest of the way round, so each is back
-//! in its place before they're added.
+//! [`unrolled`] writes a sum with no `if` over a `range`, a list or two lists side by side eight
+//! items a round, each into its own total, so the eight adds of a round don't wait on each other.
+//! [`fixed_sum`] writes any other sum one item at a time: the eight totals turn once per item, so
+//! the next item's total is always the first, and after the last item they turn the rest of the
+//! way round, so each is back in its place before they're added.
 //!
 //! What's written is names, literals, `+=`, comparisons, sums of ints and, over a list, its items
 //! and length. Each of those has a place of its own, in [`Places`], for lowering to type it by.
@@ -34,6 +34,8 @@ pub struct Places {
     pub compared: Span,
     pub counted: Span,
     pub item: Span,
+    /// The same for the second of two lists.
+    pub second: Span,
 }
 
 /// Writes the code of a sum into `total`, with hidden names of its own beside it.
@@ -142,101 +144,144 @@ pub fn fixed_sum(total: &str, start: Expr, item: &Expr, places: Places) -> Fixed
 }
 
 /// What a sum with no `if` goes over, when its places are known: a `range` counting up by one,
-/// from `first` or 0 to `limit`, or a list.
+/// from `first` or 0 to `limit`, a list, or the two lists of a `zip`, each already held under a
+/// name, with `end` naming the shorter one's length.
 pub enum Over {
     Range { first: Option<Expr>, limit: Expr },
     List(Expr),
+    Zip { lists: [Expr; 2], end: String },
+}
+
+/// What a sum goes over once it's worked out: where it is, where it ends, and each list's name with
+/// where its items are typed, none for a `range`.
+struct Source {
+    place: String,
+    end: String,
+    lists: Vec<(Expr, Span)>,
+}
+
+impl Writer<'_> {
+    /// Works out what a sum goes over, and says where it's held.
+    fn worked_out(&self, over: &Over) -> (Source, Vec<Stmt>) {
+        let (place, end) = (self.hidden("at"), self.hidden("end"));
+        let from = |first: Expr| self.assign(&place, None, first, true);
+        match over {
+            Over::Range { first, limit } => {
+                let first = first.clone().unwrap_or_else(|| self.int(0));
+                let written = vec![from(first), self.assign(&end, None, limit.clone(), false)];
+                (Source { place, end, lists: Vec::new() }, written)
+            }
+            Over::List(list) => {
+                // Read where the list is written, so its type is the list's.
+                let items = self.hidden("items");
+                let held = Expr { kind: ExprKind::Name(items.clone()), span: list.span };
+                let object = Box::new(held.clone());
+                let method = ExprKind::Attr { object, name: "len".to_owned(), optional: false };
+                let callee = Box::new(Expr { kind: method, span: self.places.at });
+                let length = ExprKind::Call { callee, args: Vec::new() };
+                let length = Expr { kind: length, span: self.places.counted };
+                let written = vec![
+                    self.assign(&items, None, list.clone(), false),
+                    from(self.int(0)),
+                    self.assign(&end, None, length, false),
+                ];
+                (Source { place, end, lists: vec![(held, self.places.item)] }, written)
+            }
+            Over::Zip { lists: [first, second], end } => {
+                let written = vec![from(self.int(0))];
+                let lists = vec![(first.clone(), self.places.item), (second.clone(), self.places.second)];
+                (Source { place, end: end.clone(), lists }, written)
+            }
+        }
+    }
+
+    /// The place `k` past where the round is.
+    fn place_at(&self, source: &Source, k: i64) -> Expr {
+        if k == 0 {
+            return Expr { kind: ExprKind::Name(source.place.clone()), span: self.places.counted };
+        }
+        Writer::binary(BinOp::Add, self.read(&source.place), self.int(k), self.places.counted)
+    }
+
+    /// What each of the loop's names holds there.
+    fn values_at(&self, source: &Source, k: i64) -> Vec<Expr> {
+        if source.lists.is_empty() {
+            return vec![self.place_at(source, k)];
+        }
+        let item_of = |(list, item): &(Expr, Span)| Expr {
+            kind: ExprKind::Index {
+                object: Box::new(list.clone()),
+                index: Box::new(self.place_at(source, k)),
+            },
+            span: *item,
+        };
+        source.lists.iter().map(item_of).collect()
+    }
 }
 
 /// The same sum, written out eight items a round, each straight into its own total, then the
 /// last few one by one into the first totals: the order of [`fixed_sum`] with nothing to turn
-/// or count. `name` is the loop's name, which `item` reads.
+/// or count. `names` is the loop's names, one for each list, which `item` reads.
 pub fn unrolled(
     total: &str,
     start: Expr,
-    (name, item): (&str, &Expr),
+    (names, item): (&[String], &Expr),
     over: &Over,
     places: Places,
 ) -> Vec<Stmt> {
     let writer = Writer { total, places };
-    let (place, end, items) = (writer.hidden("at"), writer.hidden("end"), writer.hidden("items"));
-    let mut written = writer.started(start);
-    // The list, read where it's written, so its type is the list's.
-    let the_list = |list: &Expr| Expr { kind: ExprKind::Name(items.clone()), span: list.span };
-    // What's `k` past where the round is.
-    let value_at = |k: i64| {
-        let offset = if k == 0 {
-            Expr { kind: ExprKind::Name(place.clone()), span: places.counted }
-        } else {
-            Writer::binary(BinOp::Add, writer.read(&place), writer.int(k), places.counted)
-        };
-        match over {
-            Over::Range { .. } => offset,
-            Over::List(list) => Expr {
-                kind: ExprKind::Index { object: Box::new(the_list(list)), index: Box::new(offset) },
-                span: places.item,
-            },
-        }
-    };
-    match over {
-        Over::Range { first, limit } => {
-            written.push(writer.assign(&place, None, first.clone().unwrap_or_else(|| writer.int(0)), true));
-            written.push(writer.assign(&end, None, limit.clone(), false));
-        }
-        Over::List(list) => {
-            written.push(writer.assign(&items, None, list.clone(), false));
-            written.push(writer.assign(&place, None, writer.int(0), true));
-            let method =
-                ExprKind::Attr { object: Box::new(the_list(list)), name: "len".to_owned(), optional: false };
-            let callee = Box::new(Expr { kind: method, span: places.at });
-            let length = Expr { kind: ExprKind::Call { callee, args: Vec::new() }, span: places.counted };
-            written.push(writer.assign(&end, None, length, false));
-        }
-    }
+    // What it goes over is worked out before the start, as it's written first.
+    let (source, mut written) = writer.worked_out(over);
+    written.extend(writer.started(start));
+    let over_lists = !source.lists.is_empty();
     let mut round = Vec::new();
-    // Over a list, the round's eight items are read first, before anything an item calls, so the
-    // guard below proves each read is in the list and none needs a check of its own.
-    if let Over::List(_) = over {
-        for (k, offset) in (0..LANES).zip(0_i64..) {
-            round.push(writer.assign(&writer.hidden(&format!("item{k}")), None, value_at(offset), true));
+    // Over lists, the round's items are read first, before anything an item calls, so the guard
+    // below proves each read is in its list and none needs a check of its own.
+    let read_first = |at: usize, k: i64| writer.hidden(&format!("item{at}.{k}"));
+    if over_lists {
+        for k in 0..LANES_WRITTEN {
+            for (at, value) in writer.values_at(&source, k).into_iter().enumerate() {
+                round.push(writer.assign(&read_first(at, k), None, value, true));
+            }
         }
     }
-    for (k, offset) in (0..LANES).zip(0_i64..) {
-        let value = match over {
-            Over::List(_) => {
-                Expr { kind: ExprKind::Name(writer.hidden(&format!("item{k}"))), span: places.item }
-            }
-            Over::Range { .. } => value_at(offset),
-        };
-        // The loop's name is made again for each item, as a loop makes it for each round.
-        round.push(writer.assign(name, None, value, true));
-        round.push(writer.assign(&writer.lane(k), Some(BinOp::Add), item.clone(), false));
+    for (lane, k) in (0..LANES).zip(0_i64..) {
+        // The loop's names are made again for each item, as a loop makes them for each round.
+        for (at, (name, value)) in names.iter().zip(writer.values_at(&source, k)).enumerate() {
+            let value = if over_lists {
+                Expr { kind: ExprKind::Name(read_first(at, k)), span: value.span }
+            } else {
+                value
+            };
+            round.push(writer.assign(name, None, value, true));
+        }
+        round.push(writer.assign(&writer.lane(lane), Some(BinOp::Add), item.clone(), false));
     }
-    round.push(writer.assign(&place, Some(BinOp::Add), writer.int(LANES_WRITTEN), false));
+    round.push(writer.assign(&source.place, Some(BinOp::Add), writer.int(LANES_WRITTEN), false));
     // Over a list, `at + 8 <= end`, which can't overflow, as `at` never passes the list's length.
     // Over a range, which may end near the largest int, `end - at >= 8`.
-    let full = match over {
-        Over::List(_) => {
-            let ahead =
-                Writer::binary(BinOp::Add, writer.read(&place), writer.int(LANES_WRITTEN), places.counted);
-            Writer::binary(BinOp::LtEq, ahead, writer.read(&end), places.compared)
-        }
-        Over::Range { .. } => {
-            let left = Writer::binary(BinOp::Sub, writer.read(&end), writer.read(&place), places.counted);
-            Writer::binary(BinOp::GtEq, left, writer.int(LANES_WRITTEN), places.compared)
-        }
+    let full = if over_lists {
+        let ahead = writer.place_at(&source, LANES_WRITTEN);
+        Writer::binary(BinOp::LtEq, ahead, writer.read(&source.end), places.compared)
+    } else {
+        let left =
+            Writer::binary(BinOp::Sub, writer.read(&source.end), writer.read(&source.place), places.counted);
+        Writer::binary(BinOp::GtEq, left, writer.int(LANES_WRITTEN), places.compared)
     };
     written.push(writer.stmt(StmtKind::While { cond: full, body: round }));
     // At most seven are left, into the first totals in order, each only if it's there.
     let mut rest: Vec<Stmt> = Vec::new();
     for k in (0..LANES - 1).rev() {
-        let mut body = vec![
-            writer.assign(name, None, value_at(0), true),
-            writer.assign(&writer.lane(k), Some(BinOp::Add), item.clone(), false),
-            writer.assign(&place, Some(BinOp::Add), writer.int(1), false),
-        ];
+        let mut body: Vec<Stmt> = names
+            .iter()
+            .zip(writer.values_at(&source, 0))
+            .map(|(name, value)| writer.assign(name, None, value, true))
+            .collect();
+        body.push(writer.assign(&writer.lane(k), Some(BinOp::Add), item.clone(), false));
+        body.push(writer.assign(&source.place, Some(BinOp::Add), writer.int(1), false));
         body.append(&mut rest);
-        let there = Writer::binary(BinOp::Lt, writer.read(&place), writer.read(&end), places.compared);
+        let there =
+            Writer::binary(BinOp::Lt, writer.read(&source.place), writer.read(&source.end), places.compared);
         rest = vec![writer.stmt(StmtKind::If { branches: vec![(there, body)], otherwise: None })];
     }
     written.append(&mut rest);

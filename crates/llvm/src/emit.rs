@@ -3400,7 +3400,16 @@ impl Emit<'_, '_, '_> {
                 temp
             }
             Kind::Str if self.grows_in_place(op, lhs, dest) => {
-                return self.header_append(dest, &a, &b);
+                let more = self.known_text(rhs, &b, span);
+                return self.header_append(dest, &a, &b, more);
+            }
+            Kind::Str if self.known.is_character(lhs) && self.known.is_character(rhs) => {
+                let either_ascii = [lhs, rhs]
+                    .iter()
+                    .any(|side| matches!(side, Operand::Str(character) if character.is_ascii()));
+                self.known_text(lhs, &a, span);
+                self.known_text(rhs, &b, span);
+                self.character_binary(op, (&a, &b), either_ascii)?
             }
             Kind::Str => self.header_binary(op, (&a, &b))?,
             // Two `shared` values are the same only if they're one value.
@@ -3870,7 +3879,7 @@ impl Emit<'_, '_, '_> {
         span: Span,
     ) -> Result<(), String> {
         if let ("str.isdigit", Some(dest), [text]) = (name, dest, args) {
-            return self.header_isdigit(dest, text);
+            return self.header_isdigit(dest, text, span);
         }
         if let (Some(dest), [a, b]) = (dest, args)
             && let Some(done) = self.sized_arithmetic(dest, name, (a, b))
@@ -6713,13 +6722,18 @@ def main(stdout: Stdout):
     }
 
     /// A loop over a text's parts looks for each separator from where the last part ended, and
-    /// makes no list of them; `split` used as a list still makes one.
+    /// makes no list of them: compiled code itself where the separator is one letter, the runtime
+    /// where it's longer. `split` used as a list still makes one.
     #[test]
     fn a_loop_over_a_split_makes_no_list() -> Result<(), String> {
         let source = "def walked(text: str, stdout: Stdout):\n    mut count = 0\n    for part in text.split(\",\"):\n        count += len(part)\n    stdout.print(count)\n\ndef listed(text: str, stdout: Stdout):\n    parts = text.split(\",\")\n    stdout.print(len(parts))\n\ndef main(stdout: Stdout):\n    walked(\"a,b\", stdout)\n    listed(\"a,b\", stdout)\n";
         let walked = text_of(source, "walked")?;
-        assert!(walked.contains("@fennec_str_split_at_header("), "{walked}");
+        assert!(walked.contains("call i64 @fen_byte_from("), "{walked}");
+        crate::absent::assert_absent(&walked, "@fennec_str_split_at_header(", &walked);
         crate::absent::assert_absent(&walked, "@fennec_str_split_header(", &walked);
+        let longer = text_of(&source.replace("\",\"", "\", \""), "walked")?;
+        assert!(longer.contains("@fennec_str_split_at_header("), "{longer}");
+        crate::absent::assert_absent(&longer, "@fennec_str_split_header(", &longer);
         let listed = text_of(source, "listed")?;
         assert!(listed.contains("@fennec_str_split_header("), "{listed}");
         Ok(())

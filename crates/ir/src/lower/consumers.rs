@@ -4,6 +4,7 @@
 use fennec_check::Type;
 use fennec_syntax::{Arg, BinOp, CompKind, Expr, ExprKind, Span, Stmt, StmtKind};
 
+use super::lists::HeldZip;
 use super::{Lowered, Lowering, Tail};
 use crate::{InstKind, LocalId, Operand};
 
@@ -313,7 +314,13 @@ impl Lowering<'_> {
             return unrolled;
         }
         let point = Span { start: at.start, end: at.start };
-        let places = fennec_syntax::fixed_sum::Places { at: point, compared, counted: point, item: point };
+        let places = fennec_syntax::fixed_sum::Places {
+            at: point,
+            compared,
+            counted: point,
+            item: point,
+            second: point,
+        };
         let written = fennec_syntax::fixed_sum::fixed_sum(total, start, parts.elem, places);
         let body = with_condition(parts.cond, written.each, at);
         let looped =
@@ -329,8 +336,9 @@ impl Lowering<'_> {
         Ok(Operand::Local(local))
     }
 
-    /// A float sum with no `if`, over a `range` counting up by one or over a list, written out
-    /// eight items a round, so each of the eight totals adds without waiting on the others.
+    /// A float sum with no `if`, over a `range` counting up by one, a list or a `zip` of two,
+    /// written out eight items a round, so each of the eight totals adds without waiting on the
+    /// others.
     fn summing_unrolled(
         &mut self,
         total: &str,
@@ -338,8 +346,21 @@ impl Lowering<'_> {
         parts: &Written<'_>,
         at: Span,
     ) -> Option<Lowered<Operand>> {
-        use fennec_syntax::fixed_sum::{Over, Places, unrolled};
-        let ([name], None) = (parts.names, parts.cond) else { return None };
+        use fennec_syntax::fixed_sum::Over;
+        if parts.cond.is_some() {
+            return None;
+        }
+        if let [_, _] = parts.names {
+            return match self.zip_held(parts.iter, total) {
+                Ok(Some(HeldZip { lists, end, items: (first, second) })) => {
+                    let over = Over::Zip { lists, end };
+                    Some(self.summing_rounds(total, start, parts, (&over, vec![first, second]), at))
+                }
+                Ok(None) => None,
+                Err(why) => Some(Err(why)),
+            };
+        }
+        let [_] = parts.names else { return None };
         let list_item = match self.type_at(parts.iter.span) {
             Some(Type::List(item)) => Some(*item),
             _ => None,
@@ -358,26 +379,39 @@ impl Lowering<'_> {
         } else {
             return None;
         };
+        let items = list_item.into_iter().collect();
+        Some(self.summing_rounds(total, start, parts, (&over, items), at))
+    }
+
+    /// The sum [`Self::summing_unrolled`] writes, over what it found, with the type of each list's
+    /// items.
+    fn summing_rounds(
+        &mut self,
+        total: &str,
+        start: &Expr,
+        parts: &Written<'_>,
+        (over, items): (&fennec_syntax::fixed_sum::Over, Vec<Type>),
+        at: Span,
+    ) -> Lowered<Operand> {
         // Each place what's written is typed from has a span of its own, inside `sum` itself.
         let place = |by: u32| Span { start: at.start + by, end: at.start + by };
-        let places = Places {
+        let places = fennec_syntax::fixed_sum::Places {
             at: place(0),
             compared: Span { start: at.end, end: at.end },
             counted: place(1),
             item: place(2),
+            second: place(3),
         };
-        let written = unrolled(total, start.clone(), (name, parts.elem), &over, places);
+        let written =
+            fennec_syntax::fixed_sum::unrolled(total, start.clone(), (parts.names, parts.elem), over, places);
         let before = self.retyped.len();
         self.retyped.push((places.compared, Type::Bool));
         self.retyped.push((places.counted, Type::Int));
-        if let Some(item) = list_item {
-            self.retyped.push((places.item, item));
-        }
+        self.retyped.extend([places.item, places.second].into_iter().zip(items));
         let done = self.stmts(&written, Tail::Drop);
         self.retyped.truncate(before);
-        Some(done.and_then(|()| {
-            self.lookup(total).map(Operand::Local).ok_or_else(|| "a sum lost its value".to_owned())
-        }))
+        done?;
+        self.lookup(total).map(Operand::Local).ok_or_else(|| "a sum lost its value".to_owned())
     }
 
     fn deciding(&mut self, any: bool, parts: &Written<'_>, at: Span) -> Lowered<Operand> {

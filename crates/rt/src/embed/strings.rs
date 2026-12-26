@@ -827,16 +827,6 @@ fn spec_text_with(
     })
 }
 
-/// A new string with a float's text in a format, like `{x:.9f}`, with no temporary.
-pub extern "C" fn float_spec_text(x: f64, spec: i64, start: i64, end: i64) -> i64 {
-    number_spec_text(&Value::Float(x), spec, (start, end))
-}
-
-/// A new string with an int's text in a format, with no temporary.
-pub extern "C" fn int_spec_text(n: i64, spec: i64, start: i64, end: i64) -> i64 {
-    number_spec_text(&Value::Int(n), spec, (start, end))
-}
-
 /// A new string with the text in the block `address` filled out to a format's width, as
 /// `{name:<12}` writes it.
 pub extern "C" fn str_spec_text(address: i64, spec: i64) -> i64 {
@@ -845,15 +835,6 @@ pub extern "C" fn str_spec_text(address: i64, spec: i64) -> i64 {
         let spec = text(state, spec).unwrap_or_default();
         let filled = fennec_syntax::format::width(&spec).map(|(width, _)| width.filled(&shown, false));
         text_address(state, filled.as_deref().unwrap_or(&shown))
-    })
-}
-
-fn number_spec_text(value: &Value, spec: i64, (start, end): (i64, i64)) -> i64 {
-    attempt(|state: &mut State| {
-        let spec = text(state, spec).unwrap_or_default();
-        let piece = crate::format::with_spec(value, &spec)
-            .map_err(|message| Diagnostic::new(message, span(start, end)))?;
-        Ok(text_address(state, &piece))
     })
 }
 
@@ -1203,9 +1184,68 @@ fn read_two<R>(
     done
 }
 
+/// A new string of what `change` makes of a string's bytes, given eight at a time as a word, the
+/// first lowest: as many characters of as many bytes, each byte made from its own alone. None when
+/// the string is shorter than two bytes, as what's made may be a block there is already.
+fn mapped(state: &mut State, address: i64, change: impl Fn(u64) -> u64) -> Option<i64> {
+    let (length, chars) = lengths(text_block(state, address));
+    if length < 2 {
+        return None;
+    }
+    let words = length.div_ceil(WORD_BYTES);
+    let mut block = state.heap.fresh_written(TEXT_HEADER_WORDS + words, TEXT_HEADER_WORDS + words);
+    let header =
+        text_header((1, state.tables.str_shape), (length, usize::try_from(chars).unwrap_or(length)), words);
+    let (start, made) = block.split_at_mut_checked(TEXT_HEADER_WORDS)?;
+    start.copy_from_slice(&header);
+    let bytes = text_block(state, address).get(TEXT_HEADER_WORDS..).unwrap_or_default();
+    for (to, from) in made.iter_mut().zip(bytes) {
+        *to = change(*from);
+    }
+    // What's past the end stays zero, whatever `change` makes of a zero.
+    let past = (words * WORD_BYTES - length) * 8;
+    if let Some(last) = made.last_mut() {
+        *last = *last << past >> past;
+    }
+    Some(state.heap.insert(block))
+}
+
+/// An ASCII string with each of the 26 letters from `first`, `a` or `A`, in its other case, and None
+/// for any other, whose letters may change how many bytes they take.
+fn in_other_case(state: &mut State, address: i64, first: u8) -> Option<i64> {
+    let (_, ascii) = ascii_bytes_in_block(state, address);
+    // A byte's top bit is set by the first add from `first` on, and by the second past the last.
+    let (from, past) = (u64::from(0x80 - first), u64::from(0x80 - first - 26));
+    let changed = |word: u64| {
+        let letters = (word + from * LOW_BITS) & !(word + past * LOW_BITS) & HIGH_BITS;
+        // The two cases differ in one bit, 0x20.
+        word ^ (letters >> 2)
+    };
+    if ascii { mapped(state, address, changed) } else { None }
+}
+
+/// A string with one ASCII character put for another, `old` and `new`, and None when either is
+/// anything else.
+fn with_one_for_another(state: &mut State, address: i64, old: i64, new: i64) -> Option<i64> {
+    let one = |text: i64| {
+        let ((bytes, length), ascii) = ascii_bytes_in_block(state, text);
+        bytes.first().copied().filter(|_| ascii && length == 1)
+    };
+    let (old, new) = (one(old)?, one(new)?);
+    mapped(state, address, |word| {
+        let same = bytes_that_are(word, old);
+        // Each top bit found, spread over its whole byte.
+        let whole = same | (same - (same >> 7));
+        word ^ (whole & ((old ^ new) * LOW_BITS))
+    })
+}
+
 /// `text.upper()`.
 pub extern "C" fn upper(address: i64) -> i64 {
     super::made_with("upper", |state| {
+        if let Some(made) = in_other_case(state, address, b'a') {
+            return made;
+        }
         read_text(state, address, |state, text| text_address(state, &text.to_uppercase())).unwrap_or(0)
     })
 }
@@ -1213,6 +1253,9 @@ pub extern "C" fn upper(address: i64) -> i64 {
 /// `text.lower()`.
 pub extern "C" fn lower(address: i64) -> i64 {
     super::made_with("lower", |state| {
+        if let Some(made) = in_other_case(state, address, b'A') {
+            return made;
+        }
         read_text(state, address, |state, text| text_address(state, &text.to_lowercase())).unwrap_or(0)
     })
 }
@@ -1220,6 +1263,9 @@ pub extern "C" fn lower(address: i64) -> i64 {
 /// `text.replace(old, new)`.
 pub extern "C" fn replace(address: i64, old: i64, new: i64) -> i64 {
     super::made_with("replace", |state| {
+        if let Some(made) = with_one_for_another(state, address, old, new) {
+            return made;
+        }
         let Some(new) = text(state, new) else { return 0 };
         read_two(state, (address, old), |state, text, old| text_address(state, &text.replace(old, &new)))
             .unwrap_or(0)
@@ -1931,6 +1977,49 @@ mod split_tests {
             }
             assert_eq!(read(super::upper(address)), whole.to_uppercase());
             assert_eq!(read(super::lower(address)), whole.to_lowercase());
+        }
+        finish();
+    }
+
+    /// Every ASCII character next to every kind of neighbour, in words full and part full, changed eight
+    /// at a time to what Rust's own give, and what's past the text's end left zero, which `==` reads.
+    #[test]
+    fn ascii_changed_a_word_at_a_time_is_what_rusts_own_give() {
+        start(Tables { shapes: vec![Rc::new(Element::Str)], ..Tables::default() }, crate::Inputs::default());
+        let string = |text: &str| with(|state| heap::text_address(state, text));
+        let words_of = |address: i64| {
+            with(|state| {
+                let block = state.heap.block(address.cast_unsigned()).unwrap_or_default();
+                let words = block.get(2).map_or(0, |bytes| bytes.div_ceil(8));
+                let end = super::TEXT_HEADER_WORDS + usize::try_from(words).unwrap();
+                block
+                    .get(2..4)
+                    .into_iter()
+                    .chain(block.get(super::TEXT_HEADER_WORDS..end))
+                    .flatten()
+                    .copied()
+                    .collect::<Vec<u64>>()
+            })
+        };
+        let all: String = (0..128_u8).map(char::from).collect();
+        let (rest, part): (String, String) =
+            (all.chars().skip(1).collect(), all.chars().skip(60).take(35).collect());
+        let turned: String = (0..128_u8).rev().map(|byte| char::from(byte ^ 0x20)).collect();
+        let accented = format!("caf\u{e9} {all} \u{65e5}\u{1f98a} au lait");
+        for whole in
+            [all.as_str(), rest.as_str(), part.as_str(), "aZ", "abcdefgh", "{zq\0`@[", &turned, &accented]
+        {
+            let address = string(whole);
+            let same = |made: i64, wanted: &str| {
+                assert_eq!(words_of(made), words_of(string(wanted)), "{whole:?}");
+            };
+            same(super::upper(address), &whole.to_uppercase());
+            same(super::lower(address), &whole.to_lowercase());
+            for (old, new) in
+                [(" ", "_"), ("a", "a"), ("\0", "x"), ("\u{7f}", "\0"), ("`", "a"), ("q", "\u{e9}")]
+            {
+                same(super::replace(address, string(old), string(new)), &whole.replace(old, new));
+            }
         }
         finish();
     }

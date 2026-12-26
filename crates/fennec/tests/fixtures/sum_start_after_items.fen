@@ -1,0 +1,143 @@
+# What a `sum` goes over is worked out before its `start`, as it is written, whatever it goes over.
+from std.collections import Deque
+
+error Low:
+    n: int
+
+struct Bag:
+    held: list[int]
+
+    def iter(self) -> Iterator[int]:
+        for x in self.held:
+            yield x
+
+def said(stdout: Stdout, name: str, n: int) -> int:
+    stdout.print(name, n)
+    return n
+
+def bag(stdout: Stdout) -> Bag:
+    stdout.print("bag")
+    return Bag([1, 2])
+
+def queue(stdout: Stdout) -> Deque[int]:
+    stdout.print("queue")
+    mut made = Deque[int]()
+    made.append(4)
+    made.append(5)
+    return made
+
+def by_name(stdout: Stdout) -> dict[str, int]:
+    stdout.print("dict")
+    return {"a": 1, "b": 2}
+
+def risky(n: int) -> Iterator[int] fails Low:
+    for i in range(n):
+        if i == 3: fail Low(i)
+        yield i
+
+def tried(stdout: Stdout, n: int) -> int fails Low:
+    return sum((i for i in risky(said(stdout, "risky", n))?), start=said(stdout, "start", 1))
+
+def grown(ref xs: list[int]) -> int:
+    xs.append(100)
+    return 1
+
+def next_up(ref n: int) -> int:
+    n += 1
+    return n
+
+def keyed(stdout: Stdout) -> (int) -> int:
+    stdout.print("key")
+    return (n) => -n
+
+def main(stdout: Stdout):
+    stdout.print(sum((x for x in bag(stdout)), start=said(stdout, "start", 1)))
+    stdout.print(sum(bag(stdout), start=said(stdout, "start", 1)))
+    stdout.print(sum((x for x in queue(stdout)), start=said(stdout, "start", 1)))
+    stdout.print(sum(queue(stdout), start=said(stdout, "start", 1)))
+    stdout.print(sum((n for _, n in by_name(stdout).items()), start=said(stdout, "start", 1)))
+    stdout.print(sum(by_name(stdout).values(), start=said(stdout, "start", 1)))
+    stdout.print(
+        sum((n for n in by_name(stdout).values() if n > 1), start=said(stdout, "start", 1)),
+    )
+    got_one = tried(stdout, 3) except Low(at): at
+    stdout.print(got_one)
+    got_two = tried(stdout, 5) except Low(at): at
+    stdout.print(got_two)
+    mut xs = [1, 2]
+    stdout.print(sum((x for x in xs), start=grown(ref xs)))
+    stdout.print(sum((x for x in xs[1:]), start=grown(ref xs)))
+    stdout.print(sum((i * x for i, x in enumerate(xs)), start=grown(ref xs)))
+    stdout.print(sum((i * x for i, x in zip(xs, xs)), start=grown(ref xs)))
+    stdout.print(sum((i for i in range(len(xs))), start=grown(ref xs)))
+    stdout.print(
+        sum(
+            (i for i in range(said(stdout, "from", 1), said(stdout, "to", 4))),
+            start=said(stdout, "start", 1),
+        ),
+    )
+    stdout.print(
+        sum(
+            (
+                i
+                for i in range(
+                    said(stdout, "from", 9),
+                    said(stdout, "to", 4),
+                    -said(stdout, "by", 2),
+                )
+            ),
+            start=said(stdout, "start", 1),
+        ),
+    )
+    stdout.print(
+        sum((i for i in reversed(range(said(stdout, "to", 4)))), start=said(stdout, "start", 1)),
+    )
+    stdout.print(
+        sum((i for i in parallel(range(said(stdout, "to", 4)))), start=said(stdout, "start", 1)),
+    )
+    stdout.print(
+        sum((x * 2 for x in parallel([said(stdout, "one", 1), 4])), start=said(stdout, "start", 1)),
+    )
+    mut n = 3
+    stdout.print(sum((i for i in range(next_up(ref n))), start=n))
+    stdout.print(sum((i for i in range(n)), start=n))
+    stdout.print(sum((i for i in range(n)), start=next_up(ref n)))
+    stdout.print(
+        sum(([i] for i in range(said(stdout, "items", 2))), start=[said(stdout, "start", 7)]),
+    )
+    stdout.print(sorted((i for i in range(said(stdout, "items", 3))), key=keyed(stdout)))
+    stdout.print(max((i for i in range(said(stdout, "items", 3))), key=keyed(stdout)))
+    stdout.print([
+        (i, j)
+        for i, j in zip(
+            (i for i in range(said(stdout, "one", 2))),
+            (i for i in range(said(stdout, "two", 2))),
+        )
+    ])
+    stdout.print(
+        sum(
+            (i for i in range(said(stdout, "items", 3)) if i > said(stdout, "if", 0)),
+            start=said(stdout, "start", 7),
+        ),
+    )
+    stdout.print(
+        sum(
+            sum((j for j in range(said(stdout, "in", i))), start=said(stdout, "inner", i))
+            for i in range(3)
+        ),
+    )
+    stdout.print(
+        sum(
+            (float(i) for i in range(said(stdout, "items", 3))),
+            start=float(said(stdout, "start", 1)),
+        ),
+    )
+    stdout.print(
+        sum(
+            (x for x in [0.5, float(said(stdout, "half", 2))] if x > 0.5),
+            start=float(said(stdout, "start", 1)),
+        ),
+    )
+    kept = (i * 2 for i in parallel(range(said(stdout, "source", 3))))
+    stdout.print("made")
+    stdout.print(sum(kept, start=said(stdout, "start", 1)))

@@ -117,6 +117,11 @@ impl Lowering<'_> {
         let summed = name == "sum"
             && matches!(args, [_] | [_, Arg { is_mut: false, .. }])
             && args.get(1).is_none_or(|start| start.name.as_deref().is_none_or(|named| named == "start"));
+        let held = match args.get(1).filter(|_| summed) {
+            Some(start) => self.held_before(parts.iter, &start.value)?,
+            None => None,
+        };
+        let parts = Written { iter: held.as_ref().unwrap_or(parts.iter), ..parts };
         // Over `parallel(xs)`, when the backend runs it on threads.
         if summed {
             let start = super::parallel::Gives::Sum(args.get(1).map(|start| &start.value));

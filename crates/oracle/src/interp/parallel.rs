@@ -292,7 +292,7 @@ impl Interp {
     }
 
     /// The items a call's rounds take, in order, with its limit worked out after them.
-    fn parallel_items(&mut self, call: Written) -> Run<Vec<Value>> {
+    pub(crate) fn parallel_items(&mut self, call: Written) -> Run<Vec<Value>> {
         let items = match self.eval(call.source)? {
             Value::List(items) => items.into_inner(),
             Value::Table(table) => table.live().map(|(_, item)| item.clone()).collect(),
@@ -831,10 +831,9 @@ impl Interp {
         &mut self,
         elem: &'static Expr,
         names: &'static [String],
-        call: Written,
+        items: Vec<Value>,
         cond: Option<&'static Expr>,
     ) -> Run<()> {
-        let items = self.parallel_items(call)?;
         let count = items.len();
         for (at, item) in items.into_iter().enumerate() {
             self.push_call(true, count)?;

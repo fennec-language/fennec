@@ -72,7 +72,7 @@ extend Parser:
                 "take them out: a type can be used above where it's declared",
             )
         ends = expected == "a name after `.`" and here != .Punct(".")
-        if ends and self.pos > 1 and is_number(self.tokens[self.pos - 2].tok):
+        if ends and self.pos > 1 and is_whole(self.tokens[self.pos - 2].tok):
             return "a number has a digit after its `.`", "write `5.0`"
         return None
 
@@ -119,6 +119,11 @@ def is_number(tok: Tok) -> bool:
     match tok:
         case .Int(_): return True
         case .Float(_): return True
+        case _: return False
+
+def is_whole(tok: Tok) -> bool:
+    match tok:
+        case .Int(_): return True
         case _: return False
 
 def is_type(word: str) -> bool:

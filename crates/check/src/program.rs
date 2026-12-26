@@ -848,9 +848,11 @@ impl Program {
         Ok(if written.optional { Type::optional(ty) } else { ty })
     }
 
-    /// A type's name that nothing declares. One whose import brought nothing in was told of there.
+    /// A type's name that nothing declares. One whose import brought nothing in was told of there,
+    /// as `motion.Stuck` was where there's no module for `motion` to be.
     fn undeclared_type(&self, name: &str, at: Span) -> Result<Type, Diagnostic> {
-        if self.imported_by(at, |imports| imports.failed.get(name)).is_some() {
+        let brought = name.rsplit_once('.').map_or(name, |(module, _)| module);
+        if self.imported_by(at, |imports| imports.failed.get(brought)).is_some() {
             return Ok(Type::Unknown);
         }
         let unknown = unknown_type(name, at);

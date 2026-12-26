@@ -71,7 +71,11 @@ def main(stdout: Stdout):
     # Filled by a loop that starts far along, below 0, or from a name: as long as its turns, not its end.
     far = 100_000_000_000_000
     stdout.print([at for at in range(100_000_000_000_000, 100_000_000_000_003)])
-    stdout.print([at for at in range(far - 1, far + 2)], [at for at in range(-3, 2)], [at for at in range(far, 5)])
+    stdout.print(
+        [at for at in range(far - 1, far + 2)],
+        [at for at in range(-3, 2)],
+        [at for at in range(far, 5)],
+    )
     # Left long before its last turn.
     mut early = list[int]()
     for at in range(1_000_000_000_000):

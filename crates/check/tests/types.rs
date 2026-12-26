@@ -712,7 +712,7 @@ fn types_define_their_own_operators() {
     assert_eq!(
         problems(program),
         [
-            "`other` should be a Money, but this is an int @ 5",
+            "the right side of `+` should be a Money, but this is an int @ 5",
             "can't use `-` on a Money and a Money @ total - total",
             "`at` should be an int, but this is a str @ 'x'".replace('\'', "\"").as_str(),
         ]
@@ -1007,7 +1007,7 @@ fn text_repeats_with_its_own_operator() {
         problems(program),
         [
             "can't use `+` on a str and an int @ repeated + 1",
-            "`times` should be an int, but this is a str @ \"c\"",
+            "the right side of `*` should be an int, but this is a str @ \"c\"",
             "can't use `*` on an int and a str @ 3 * \"ab\"",
         ]
     );

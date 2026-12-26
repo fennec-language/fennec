@@ -21,6 +21,6 @@ def main(stdout: Stdout):
     stdout.print(now + now)
     # error: can't use `+` on a Time and a Time
     stdout.print(now * count)
-    # error: `by` should be a float, but this is an int
+    # error: the right side of `*` should be a float, but this is an int
     stdout.print(now - 1.0)
-    # error: `other` should be a Time, but this is a float
+    # error: the right side of `-` should be a Time, but this is a float

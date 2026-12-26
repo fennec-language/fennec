@@ -890,11 +890,22 @@ impl FnCx<'_> {
         self.note_operator(key, span, [receiver, arg]);
         self.note_lock_call(key, operator_of(key), span);
         let Some(signature) = self.method_signature(receiver, key) else { return Type::Unknown };
-        if let Some(param) = signature.params.get(1) {
-            self.check_arg(param, arg, span);
+        let operator = operator_of(key).to_owned();
+        if let Some(param) = signature.params.get(1)
+            && !self.checker.fits(&param.ty, arg)
+        {
+            // What stands in the brackets, or before `in`, is what the operator's own name for it
+            // says.
+            if matches!(operator.as_str(), "[]" | "[]mut" | "in") {
+                self.check_arg(param, arg, span);
+            } else {
+                let expected = self.checker.settled(&param.ty);
+                self.mismatched(&format!("the right side of `{operator}`"), &expected, arg, span);
+            }
+            // What it gives is no guide to what was meant, as `Time - Duration` for a `Time`.
+            return Type::Unknown;
         }
         let declared = self.checker.declared_params(key);
-        let operator = operator_of(key).to_owned();
         for (param, given) in declared.iter().zip([receiver, arg]) {
             self.maker_given(&operator, param, given, span);
         }

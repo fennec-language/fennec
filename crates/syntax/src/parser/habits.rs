@@ -303,7 +303,22 @@ fn in_case(near: &Near<'_>, expected: &str) -> Habit {
             "a `case` can't look inside a dict".to_owned(),
             "ask the dict for what it holds, as `found = scores.get(\"ann\")`, and `match` that",
         ),
-        "." if expected == "`:`" && near.line == "case" => (
+        "else" if expected == "a pattern" => {
+            ("a `match`'s last case takes what the others leave".to_owned(), "write `case _:`")
+        }
+        ">" | "<" | ">=" | "<=" | "==" | "!=" | "not" if expected == "a pattern" => (
+            "a `case` has no comparison".to_owned(),
+            "name the value and ask with `if`, as `case count if count > 2:`",
+        ),
+        "as" if near.line == "case" && matches!(expected, "`]`" | "`)`") => (
+            "a `case` can't name a part it also tests".to_owned(),
+            "take the part by a name and ask with `if`, as `case [kind, name] if kind in [\"d\", \"f\"]:`",
+        ),
+        "(" if near.line == "case" && is_type(near.before) => (
+            "a `case` doesn't test for a built-in type".to_owned(),
+            "take the value by a name and ask with `is`, as `case (left, right) if left is int:`",
+        ),
+        "." if matches!(expected, "`:`" | "`]`" | "`)`") && near.line == "case" => (
             "a `case` has no range".to_owned(),
             "name the value and ask with `if`, as `case count if 1 <= count < 5:`",
         ),

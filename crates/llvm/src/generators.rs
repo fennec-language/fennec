@@ -185,6 +185,18 @@ impl<'p> Emit<'_, '_, 'p> {
         Ok(())
     }
 
+    /// Ends this generator, from the function that runs it on, with `failure`, a block it owns: the
+    /// slot takes it, as `write_failure` leaves it, and no item comes.
+    pub(crate) fn end_generator_failed(&mut self, failure: &str) -> Result<(), String> {
+        let (generator, _) = self.operand(&Operand::Local(LocalId(0)))?;
+        let at = self.offset(&generator, header(GEN_FAILURE));
+        self.line(&format!("store ptr {failure}, ptr {at}"));
+        let at = self.offset(&generator, header(GEN_PC));
+        self.line(&format!("store i64 {}, ptr {at}", slot::FAILED));
+        self.line("ret i1 false");
+        Ok(())
+    }
+
     /// The slot gets an owner of the value, and lets go of what it held.
     pub(crate) fn set_slot(
         &mut self,

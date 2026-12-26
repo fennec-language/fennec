@@ -1928,11 +1928,12 @@ macro_rules! workers_fixture {
 }
 
 /// The fixtures `a_task_s_failure_stops_its_block_and_comes_out_of_its_line` runs.
-const STOPPED_FIXTURES: [(&str, &str, &str); 8] = [
+const STOPPED_FIXTURES: [(&str, &str, &str); 9] = [
     workers_fixture!("stop_cuts_a_sleep"),
     workers_fixture!("stop_computes_to_its_next_wait"),
     workers_fixture!("stop_passes_an_outer_task"),
     workers_fixture!("failed_inside_a_task"),
+    workers_fixture!("launched_in_a_generator"),
     workers_fixture!("stop_reaches_the_block_s_other_tasks"),
     workers_fixture!("stop_gives_cleanups_a_grace"),
     workers_fixture!("stop_waits_for_a_computing_task"),
@@ -1968,7 +1969,8 @@ fn each_runs_as_pinned(named: &str, fixtures: &[(&str, &str, &str)]) -> std::io:
 /// failure passing out through an outer block stops that block's task; the block's other tasks stop
 /// though its code's computing; a cleanup after the stop may wait for a second, and is cut short
 /// after; the block's end still waits for a task that's computing; and one server round's task
-/// crashing stops only that round (#3238). `docs/language.md` says so, and each output is worked
+/// crashing stops only that round (#3238). In a generator it ends the generator, and was said to be
+/// a bug in Fennec. `docs/language.md` says so, and each output is worked
 /// out from it.
 #[test]
 fn a_task_s_failure_stops_its_block_and_comes_out_of_its_line() -> std::io::Result<()> {

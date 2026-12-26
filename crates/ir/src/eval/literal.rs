@@ -89,8 +89,15 @@ impl<'a> Written<'a> {
             match part {
                 Type::Sized(_) | Type::Optional(_) | Type::Union(_) | Type::Array(..) => needed = true,
                 Type::Named(name) => named &= self.own.contains(&name.as_str()),
-                Type::None | Type::Bool | Type::Int | Type::Float | Type::Bytes => {}
-                Type::List(_) | Type::Set(_) | Type::Dict(..) | Type::Tuple(_) => {}
+                Type::None
+                | Type::Bool
+                | Type::Int
+                | Type::Float
+                | Type::Bytes
+                | Type::List(_)
+                | Type::Set(_)
+                | Type::Dict(..)
+                | Type::Tuple(_) => {}
                 _ => named = false,
             }
             None

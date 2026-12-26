@@ -217,8 +217,8 @@ impl<'p> Machine<'p> {
                     return Ok((value, locals));
                 }
                 Terminator::NoMatch { value, span, .. } => {
-                    let sized = sizes::sized(&sizes, value);
-                    let shown = Some(read(&locals, value)).filter(|_| !sized).and_then(|it| text::repr(&it));
+                    let plain = !sizes::sized(&sizes, value);
+                    let shown = if plain { text::repr(&read(&locals, value)) } else { None };
                     return match shown {
                         Some(shown) => fail(format!("no case matches {shown}"), *span),
                         None => not_here("a match no case takes"),

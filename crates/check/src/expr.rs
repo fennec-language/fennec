@@ -114,9 +114,7 @@ impl FnCx<'_> {
             }
             ExprKind::Binary { op, lhs, rhs } => {
                 let (left, right) = self.operator_operands(*op, lhs, rhs);
-                if *op == BinOp::ShiftLeft && matches!(lhs.kind, ExprKind::Int(_)) {
-                    self.sizing.insert((span.start, span.end), Inside::Shifted(lhs.span));
-                }
+                self.note_shift(*op, lhs, span);
                 if let Some(joined) = self.text_joined(*op, (lhs, &left), (rhs, &right), span) {
                     self.error(joined);
                     return Type::Unknown;
@@ -1518,6 +1516,13 @@ impl FnCx<'_> {
     /// Whether `len(...)` takes a value of this type: a collection, or a type with a `len`.
     pub(crate) fn counted(&self, ty: &Type) -> bool {
         ty.is_collection() || !ty.maybe_none() && self.has_method(ty, "len")
+    }
+
+    /// Keeps where the `1` of `1 << count` is, for `sizing`.
+    fn note_shift(&mut self, op: BinOp, shifted: &Expr, span: Span) {
+        if op == BinOp::ShiftLeft && matches!(shifted.kind, ExprKind::Int(_)) {
+            self.sizing.insert((span.start, span.end), Inside::Shifted(shifted.span));
+        }
     }
 
     pub(crate) fn unary(&mut self, op: UnaryOp, inner: &Expr, span: Span) -> Type {

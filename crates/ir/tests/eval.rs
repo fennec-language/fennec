@@ -29,8 +29,7 @@ fn worked(source: &str, steps: u64) -> Vec<(String, String)> {
             let said = match worked {
                 Worked::Value(value) => {
                     let constant = program.constants.iter().find(|constant| constant.name == name);
-                    let ty = &constant.expect("a constant that's in the program").returns;
-                    match constant_literal(&value, ty, &mut written) {
+                    match constant.and_then(|it| constant_literal(&value, &it.returns, &mut written)) {
                         Some((expr, Some(ty))) => {
                             format!("{}: {}", fennec_syntax::written_type(&ty), shown(&expr))
                         }

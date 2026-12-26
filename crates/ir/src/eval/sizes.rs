@@ -104,7 +104,7 @@ fn all<'a>(locals: &[Holds], operands: impl IntoIterator<Item = &'a Operand>) ->
 
 /// The builtins that only move, count or pick by place what they're given.
 fn only_moves(name: &str) -> bool {
-    name.ends_with(".len")
+    name.rsplit('.').next() == Some("len")
         || matches!(
             name,
             "copy"

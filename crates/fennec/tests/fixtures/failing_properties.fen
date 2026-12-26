@@ -15,6 +15,27 @@ struct Inner:
 struct Outer:
     inner: Inner
 
+struct Unit:
+    name = "ann"
+    hp = 100
+    speed = 1.5
+    kind = Coin.Heads
+    left = 5 * 60
+    tags = list[str]()
+    boss: str? = None
+    _seen = list[int]()
+
+    def seen(self) -> int:
+        return len(self._seen)
+
+struct Branch:
+    value: int
+    twigs: list[Branch]
+
+enum Sum:
+    Of(value: int)
+    Both(left: Sum, right: Sum)
+
 enum Coin:
     Heads
     Tails(times: int)
@@ -65,6 +86,32 @@ test "coins land heads" for coin: Coin:
 
 test "big numbers are odd" for n: int:
     assert n < 100 or n % 2 == 1
+
+test "units are named" for unit: Unit:
+    assert unit.name != "" or unit.hp < 40
+
+test "units keep what's private" for unit: Unit:
+    assert unit.seen() == 0
+
+test "units have no tags or no boss" for units: list[Unit]:
+    assert all(len(unit.tags) < 2 or unit.boss is None for unit in units)
+
+test "trees are flat" for tree: Branch:
+    assert all(len(twig.twigs) == 0 for twig in tree.twigs)
+
+test "sums are short" for whole: Sum:
+    match whole:
+        case .Both(.Of(value), _): assert value < 20
+        case _: pass
+
+test "maps are small" for ages: dict[str, int], seen: set[int]:
+    assert len(ages) < 2 or len(seen) < 3
+
+test "bytes and sizes" for data: bytes, small: u8, big: i32:
+    assert len(data) < 2 or small < 200 or big < 1_000_000
+
+test "either is a number" for either: int | str:
+    assert either is int
 
 test "failing with an error":
     fail Oops("broken")

@@ -20,7 +20,7 @@ error: this assertion failed
 8 |     assert len(word) < 3
   |            ^^^^^^^^^^^^^
   |
-  = help: it failed for word = "nnc"; the left side is 3 and the right side is 3
+  = help: it failed for word = "aaa"; the left side is 3 and the right side is 3
   = in `test "short words"`
 error: this assertion failed
   --> <dir>/game.fen:11:12
@@ -28,7 +28,7 @@ error: this assertion failed
 11 |     assert len(items) < 2
    |            ^^^^^^^^^^^^^^
    |
-   = help: it failed for items = [-1, 1]; the left side is 2 and the right side is 2
+   = help: it failed for items = [0, 0]; the left side is 2 and the right side is 2
    = in `test "short lists"`
 error: this assertion failed
   --> <dir>/game.fen:14:12
@@ -52,5 +52,5 @@ error: this assertion failed
 25 |     assert n < 100
    |            ^^^^^^^
    |
-   = help: it failed for n = 117; the left side is 117 and the right side is 100
+   = help: it failed for n = 100; the left side is 100 and the right side is 100
    = in `test "files"`

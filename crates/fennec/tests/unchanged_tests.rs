@@ -697,7 +697,7 @@ fn a_property_test_that_passes_failures_up_shrinks_when_an_assert_fails() {
     let ran = run_tests(&dir, &["--all"]).unwrap();
     let said = String::from_utf8_lossy(&ran.stderr);
     assert!(!said.contains("crashed"), "{said}");
-    assert!(said.contains("it failed for n = 117; the left side is 117 and the right side is 100"), "{said}");
+    assert!(said.contains("it failed for n = 100; the left side is 100 and the right side is 100"), "{said}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

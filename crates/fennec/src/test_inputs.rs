@@ -6,23 +6,27 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 use fennec_syntax::rename::RENAMED;
-use fennec_syntax::{Field, Item, KIT_MARK, Module, TypeDef, TypeExpr, written_type};
+use fennec_syntax::{Field, Item, KIT_MARK, Module, Span, TestDef, TypeDef, TypeExpr, written_type};
 
 /// What the functions here are called until `crate::llvm_tests` gives them names no program can
 /// write.
 pub(crate) const PREFIX: &str = "fennec_test_";
 
 /// The functions every type's function uses: the next random number below a limit, and how long a
-/// string or list is, which is empty once it's deep inside another.
+/// string or list is, which is shorter the deeper it is inside another.
 const SHARED: &str = "\
 def fennec_test_random(ref state: int, limit: int) -> int:
     state = state * 48271 % 2147483647
     return state % limit
 
 def fennec_test_length(ref state: int, depth: int) -> int:
-    if depth > 2:
-        return 0
-    return fennec_test_random(ref state, 8)
+    if depth < 2:
+        return fennec_test_random(ref state, 8)
+    if depth < 4:
+        return fennec_test_random(ref state, 4)
+    if depth < 6:
+        return fennec_test_random(ref state, 2)
+    return 0
 
 ";
 
@@ -36,6 +40,8 @@ pub(crate) struct Inputs<'m> {
     source: String,
     /// The first type whose values can't be made here, as a message shows it.
     unmade: Option<String>,
+    /// How far the spans of what's written for the tests reach, from `Span::WRITTEN`.
+    spans: u32,
 }
 
 /// What stands in the source here for each mark a type's name can have that no program can write:
@@ -77,7 +83,15 @@ fn with_given(ty: &TypeExpr, given: &HashMap<&str, &TypeExpr>) -> TypeExpr {
 impl<'m> Inputs<'m> {
     pub(crate) fn new(module: &'m Module) -> Self {
         let (made, simpler) = (HashMap::new(), HashMap::new());
-        Inputs { module, made, simpler, source: SHARED.to_owned(), unmade: None }
+        Inputs { module, made, simpler, source: SHARED.to_owned(), unmade: None, spans: 0 }
+    }
+
+    /// Where the spans of `source` start, written for the tests: apart from every other written so
+    /// far, and from all of the program's own text, whose places they'd be taken for.
+    pub(crate) fn spans_for(&mut self, source: &str) -> u32 {
+        let start = Span::WRITTEN + self.spans;
+        self.spans += u32::try_from(source.len() + 1).unwrap_or(0);
+        start
     }
 
     /// The source of every function so far.
@@ -119,31 +133,199 @@ impl<'m> Inputs<'m> {
         if let Some(name) = self.simpler.get(&shown) {
             return Some(name.clone());
         }
-        let body = match (ty.name.as_str(), ty.args.as_slice(), ty.optional) {
-            // Toward 0: 0, half of it rounded toward 0, and one step nearer.
-            ("int", [], false) => "    if value == 0:\n        return []\n    mut half = value // 2\n    if value < 0 and half * 2 != value:\n        half += 1\n    if value > 0:\n        return [0, half, value - 1]\n    return [0, half, value + 1]\n".to_owned(),
-            ("bool", [], false) => "    if value:\n        return [False]\n    return []\n".to_owned(),
-            ("str", [], false) => "    if len(value) == 0:\n        return []\n    return [\"\", value[0:len(value) - 1]]\n".to_owned(),
-            // Empty, then each item left out in turn.
-            ("list", [item], false) => {
-                self.function_for(item)?;
-                format!(
-                    "    if len(value) == 0:\n        return []\n    mut options: list[{shown}] = [[]]\n    for skip in range(len(value)):\n        options.append(value[:skip] + value[skip + 1:])\n    return options\n"
-                )
-            }
-            // Toward 0, as a whole number first.
-            ("float", [], false) => "    if value == 0.0:\n        return []\n    if value % 1.0 == 0.0:\n        return [0.0]\n    whole = value - value % 1.0\n    if value < 0.0:\n        return [0.0, whole + 1.0]\n    return [0.0, whole]\n".to_owned(),
-            // Tuples, structs and optionals have nothing simpler yet. Shrinking structs by their
-            // fields is still to come.
-            _ => {
-                self.function_for(ty)?;
-                "    return []\n".to_owned()
-            }
-        };
+        // What can't be made has nothing to shrink, and says so before anything is written.
+        self.function_for(ty)?;
+        // Named before its body is written, for a type that holds itself.
         let name = format!("{PREFIX}simpler_{}", self.simpler.len());
         self.simpler.insert(shown.clone(), name.clone());
+        let body = if ty.optional {
+            let inner = self.simpler_for(&TypeExpr { optional: false, ..ty.clone() })?;
+            format!(
+                "    if value is None:\n        return []\n    mut options: list[{shown}] = [None]\n    for simpler in {inner}(value):\n        options.append(simpler)\n    return options\n"
+            )
+        } else {
+            self.simpler_body(ty, &shown)?
+        };
         let _ = write!(self.source, "def {name}(value: {shown}) -> list[{shown}]:\n{body}\n");
         Some(name)
+    }
+
+    /// The body of the function giving a value's simpler values, for a type that isn't optional.
+    fn simpler_body(&mut self, ty: &TypeExpr, shown: &str) -> Option<String> {
+        let plain =
+            |name: &str| TypeExpr { name: name.to_owned(), args: Vec::new(), optional: false, span: ty.span };
+        // Each item's own simpler values, in a value that's the same but for that item.
+        let by_item = |simpler: &str| {
+            format!(
+                "    for at in range(len(value)):\n        for simpler in {simpler}(value[at]):\n            mut changed = value\n            changed[at] = simpler\n            options.append(changed)\n    return options\n"
+            )
+        };
+        let start = format!("    mut options: list[{shown}] = []\n");
+        Some(match (ty.name.as_str(), ty.args.as_slice()) {
+            // 0, then nearer the value by half of what's left each time, down to one step.
+            ("int", []) => "    mut options: list[int] = []\n    mut gap = value\n    while gap != 0:\n        options.append(value - gap)\n        half = gap // 2\n        gap = half + 1 if gap < 0 and half * 2 != gap else half\n    return options\n".to_owned(),
+            ("bool", []) => "    if value:\n        return [False]\n    return []\n".to_owned(),
+            ("u8" | "i8" | "u16" | "i16" | "u32" | "i32" | "u64", []) => {
+                let int = self.simpler_for(&plain("int"))?;
+                format!("{start}    for simpler in {int}(int(value)):\n        options.append({}(simpler))\n    return options\n", ty.name)
+            }
+            // The whole number it's just past, then as whole numbers go.
+            ("float", []) => {
+                let int = self.simpler_for(&plain("int"))?;
+                format!("    whole = int(value)\n    if float(whole) != value:\n        return [0.0, float(whole)]\n{start}    for simpler in {int}(whole):\n        options.append(float(simpler))\n    return options\n")
+            }
+            ("f32", []) => {
+                let float = self.simpler_for(&plain("float"))?;
+                format!("{start}    for simpler in {float}(float(value)):\n        options.append(f32(simpler))\n    return options\n")
+            }
+            // Empty, then each letter left out in turn, then each as an `a`.
+            ("str", []) => "    if len(value) == 0:\n        return []\n    mut options: list[str] = [\"\"]\n    for skip in range(len(value)):\n        options.append(value[:skip] + value[skip + 1:])\n    for at in range(len(value)):\n        if value[at] != \"a\":\n            options.append(value[:at] + \"a\" + value[at + 1:])\n    return options\n".to_owned(),
+            ("bytes", []) => {
+                let list = self.simpler_for(&TypeExpr { name: "list".to_owned(), args: vec![plain("int")], ..ty.clone() })?;
+                format!("{start}    for simpler in {list}([item for item in value]):\n        options.append(bytes(simpler))\n    return options\n")
+            }
+            // Empty, then each item left out in turn, then each made simpler.
+            ("list", [item]) => {
+                let item = self.simpler_for(item)?;
+                format!(
+                    "    if len(value) == 0:\n        return []\n    mut options: list[{shown}] = [[]]\n    for skip in range(len(value)):\n        options.append(value[:skip] + value[skip + 1:])\n{}",
+                    by_item(&item)
+                )
+            }
+            ("set", [item]) => {
+                let item = self.simpler_for(item)?;
+                format!(
+                    "    if len(value) == 0:\n        return []\n    mut options: list[{shown}] = [{shown}()]\n    for item in value:\n        mut fewer = value\n        fewer.discard(item)\n        options.append(fewer)\n        for simpler in {item}(item):\n            mut changed = fewer\n            changed.add(simpler)\n            options.append(changed)\n    return options\n"
+                )
+            }
+            ("dict", [key, item]) => {
+                let (key, item) = (self.simpler_for(key)?, self.simpler_for(item)?);
+                format!(
+                    "    if len(value) == 0:\n        return []\n    mut options: list[{shown}] = [{shown}()]\n    for key, item in value.items():\n        mut fewer = value\n        fewer.discard(key)\n        options.append(fewer)\n        for simpler in {key}(key):\n            mut changed = fewer\n            changed[simpler] = item\n            options.append(changed)\n        for simpler in {item}(item):\n            mut changed = value\n            changed[key] = simpler\n            options.append(changed)\n    return options\n"
+                )
+            }
+            ("array", [item, _]) => {
+                let item = self.simpler_for(item)?;
+                format!("{start}{}", by_item(&item))
+            }
+            ("tuple", items) => self.simpler_of_tuple(items, start)?,
+            ("|", members) => self.simpler_of_union(members, start)?,
+            (name, args) => self.simpler_of_type(name, args, &start)?,
+        })
+    }
+
+    /// The body for a tuple: the same one with an item made simpler.
+    fn simpler_of_tuple(&mut self, items: &[TypeExpr], mut body: String) -> Option<String> {
+        for (at, item) in items.iter().enumerate() {
+            let item = self.simpler_for(item)?;
+            let made: Vec<String> = (0..items.len())
+                .map(|place| if place == at { "simpler".to_owned() } else { format!("value[{place}]") })
+                .collect();
+            let _ = writeln!(
+                body,
+                "    for simpler in {item}(value[{at}]):\n        options.append(({}))",
+                made.join(", ")
+            );
+        }
+        body.push_str("    return options\n");
+        Some(body)
+    }
+
+    /// The body for a union: a member's own simpler values. `is` asks about no type that takes types
+    /// in brackets, so one of those is told apart as what's left.
+    fn simpler_of_union(&mut self, members: &[TypeExpr], mut body: String) -> Option<String> {
+        let (bracketed, plain): (Vec<_>, Vec<_>) = members.iter().partition(|member| !member.args.is_empty());
+        let mut said = "if";
+        for member in plain {
+            let simpler = self.simpler_for(member)?;
+            let _ = writeln!(
+                body,
+                "    {said} value is {}:\n        for simpler in {simpler}(value):\n            options.append(simpler)",
+                written(member)
+            );
+            said = "elif";
+        }
+        if let ([member], "elif") = (bracketed.as_slice(), said) {
+            let simpler = self.simpler_for(member)?;
+            let _ = writeln!(
+                body,
+                "    else:\n        for simpler in {simpler}(value):\n            options.append(simpler)"
+            );
+        }
+        body.push_str("    return options\n");
+        Some(body)
+    }
+
+    /// The body for a type a program declares: a value of the same type held inside one, then an
+    /// enum's cases that hold nothing, then the value with each of its fields made simpler.
+    fn simpler_of_type(&mut self, name: &str, args: &[TypeExpr], start: &str) -> Option<String> {
+        if let Some(stands_for) = self.alias(name, args) {
+            return Some(format!("    return {}(value)\n", self.simpler_for(stands_for)?));
+        }
+        let def = self.declared(name, args)?;
+        let given: HashMap<&str, &TypeExpr> =
+            def.generics.iter().map(|generic| generic.name.as_str()).zip(args).collect();
+        let own = |ty: &TypeExpr| ty.name == name && ty.args.iter().map(written).eq(args.iter().map(written));
+        let mut body = start.to_owned();
+        if def.cases.is_empty() {
+            let fields: Vec<(&str, TypeExpr)> = typed_fields(&def.fields, &given);
+            for (field, ty) in &fields {
+                body.push_str(&held_inside(&format!("value.{field}"), ty, &own, "    "));
+            }
+            for (field, ty) in &fields {
+                let simpler = self.simpler_for(ty)?;
+                let _ = writeln!(
+                    body,
+                    "    for simpler in {simpler}(value.{field}):\n        mut changed = value\n        changed.{field} = simpler\n        options.append(changed)"
+                );
+            }
+            body.push_str("    return options\n");
+            return Some(body);
+        }
+        body.push_str("    match value:\n");
+        // A case that holds nothing is simpler than any that holds something, and than one like it
+        // declared after it.
+        let mut empty: Vec<&str> = Vec::new();
+        for case in def.cases.iter().filter(|case| case.fields.is_empty()) {
+            let _ = writeln!(body, "        case .{}:", case.name);
+            for name in &empty {
+                let _ = writeln!(body, "            options.append(.{name})");
+            }
+            if empty.is_empty() {
+                body.push_str("            pass\n");
+            }
+            empty.push(&case.name);
+        }
+        for case in def.cases.iter().filter(|case| !case.fields.is_empty()) {
+            let fields = typed_fields(&case.fields, &given);
+            let names: Vec<String> = (0..fields.len()).map(|at| format!("part{at}")).collect();
+            let _ = writeln!(body, "        case .{}({}):", case.name, names.join(", "));
+            for name in &empty {
+                let _ = writeln!(body, "            options.append(.{name})");
+            }
+            for ((_, ty), part) in fields.iter().zip(&names) {
+                body.push_str(&held_inside(part, ty, &own, "            "));
+            }
+            for (at, (_, ty)) in fields.iter().enumerate() {
+                let simpler = self.simpler_for(ty)?;
+                let made: Vec<String> = fields
+                    .iter()
+                    .zip(&names)
+                    .enumerate()
+                    .map(|(place, ((field, _), part))| {
+                        format!("{field}={}", if place == at { "simpler" } else { part.as_str() })
+                    })
+                    .collect();
+                let _ = writeln!(
+                    body,
+                    "            for simpler in {simpler}(part{at}):\n                options.append(.{}({}))",
+                    case.name,
+                    made.join(", ")
+                );
+            }
+        }
+        body.push_str("    return options\n");
+        Some(body)
     }
 
     fn body_for(&mut self, ty: &TypeExpr) -> Option<String> {
@@ -214,6 +396,14 @@ impl<'m> Inputs<'m> {
         })
     }
 
+    /// What the alias called `name` stands for, if it's one.
+    fn alias(&self, name: &str, args: &[TypeExpr]) -> Option<&'m TypeExpr> {
+        self.module.items.iter().find_map(|item| match item {
+            Item::TypeAlias { name: alias, ty, .. } if alias == name && args.is_empty() => Some(ty),
+            _ => None,
+        })
+    }
+
     /// The type a program declares as `name`, unless it takes type parameters it isn't given.
     fn declared(&self, name: &str, args: &[TypeExpr]) -> Option<&'m TypeDef> {
         self.module.items.iter().find_map(|item| match item {
@@ -228,15 +418,12 @@ impl<'m> Inputs<'m> {
 
     /// A struct's fields, or one of an enum's cases with its fields, or what an alias stands for.
     fn body_of_type(&mut self, name: &str, args: &[TypeExpr], written: &str) -> Option<String> {
-        let alias = self.module.items.iter().find_map(|item| match item {
-            Item::TypeAlias { name: alias, ty, .. } if alias == name && args.is_empty() => Some(ty),
-            _ => None,
-        });
-        if let Some(stands_for) = alias {
+        if let Some(stands_for) = self.alias(name, args) {
             return Some(format!("    return {}(ref state, depth)\n", self.function_for(stands_for)?));
         }
         let Some(def) = self.declared(name, args).filter(|def| !def.shared) else {
-            self.unmade.get_or_insert_with(|| shown(name));
+            // A function's type is named by all of it, as `(int) -> int`.
+            self.unmade.get_or_insert_with(|| shown(if name == "->" { written } else { name }));
             return None;
         };
         let given: HashMap<&str, &TypeExpr> =
@@ -315,6 +502,9 @@ impl<'m> Inputs<'m> {
         let mut lines = String::new();
         let mut args = Vec::with_capacity(fields.len());
         for field in fields {
+            if keeps_its_default(field) {
+                continue;
+            }
             if field.rule.is_some() {
                 self.unmade.get_or_insert_with(|| shown(&def.name));
                 return None;
@@ -325,6 +515,73 @@ impl<'m> Inputs<'m> {
             args.push(format!("{0}=field_{0}", field.name));
         }
         Some((lines, args.join(", ")))
+    }
+}
+
+/// The fields a value is made with, and the type of each where the type's parameters are `given`.
+fn typed_fields<'f>(fields: &'f [Field], given: &HashMap<&str, &TypeExpr>) -> Vec<(&'f str, TypeExpr)> {
+    let typed = |field: &'f Field| Some((field.name.as_str(), with_given(field.ty.as_ref()?, given)));
+    fields.iter().filter(|field| !keeps_its_default(field)).filter_map(typed).collect()
+}
+
+/// Whether a field starts as its default in every value made here: a `_` field, private to its
+/// type's file, whose methods count on what it holds, or one with `@skip`.
+fn keeps_its_default(field: &Field) -> bool {
+    field.is_skipped() && field.default.is_some()
+}
+
+/// `module` with the type of every field written out, where a field says only its default, as
+/// `hp = 100` does, or None when no test of `tests` takes inputs or no field is missing its type.
+/// It's only to make inputs by: a field is made as its type says, and without one was always its
+/// default, so a test tried the same value every time.
+pub(crate) fn with_field_types(module: &Module, tests: &[&TestDef]) -> Option<Module> {
+    let untyped = |fields: &[Field]| {
+        fields.iter().any(|field| field.ty.is_none() && field.default.is_some() && !keeps_its_default(field))
+    };
+    let missing = |item: &Item| match item {
+        Item::Struct(def) | Item::Enum(def) | Item::Error(def) => {
+            untyped(&def.fields) || def.cases.iter().any(|case| untyped(&case.fields))
+        }
+        _ => false,
+    };
+    if tests.iter().all(|test| test.inputs.is_empty()) || !module.items.iter().any(missing) {
+        return None;
+    }
+    let signatures = fennec_check::check_to_emit(module).ok()?;
+    let mut typed = module.clone();
+    let write = |fields: &mut [Field], types: &[(String, fennec_check::Type)]| {
+        for field in fields.iter_mut().filter(|field| field.ty.is_none()) {
+            let found = types.iter().find(|(name, _)| *name == field.name);
+            field.ty = found.and_then(|(_, ty)| ty.written(field.span));
+        }
+    };
+    for item in &mut typed.items {
+        let (Item::Struct(def) | Item::Enum(def) | Item::Error(def)) = item else { continue };
+        if let Some(found) = signatures.structure(&def.name).or_else(|| signatures.error_type(&def.name)) {
+            write(&mut def.fields, &found.fields);
+        }
+        let Some(found) = signatures.enumeration(&def.name) else { continue };
+        for case in &mut def.cases {
+            if let Some((_, types)) = found.cases.iter().find(|(name, _)| *name == case.name) {
+                write(&mut case.fields, types);
+            }
+        }
+    }
+    Some(typed)
+}
+
+/// Lines that add to `options` each value of the type itself that `part`, a `ty`, holds: a tree's
+/// branches, which `own` says are trees.
+fn held_inside(part: &str, ty: &TypeExpr, own: &dyn Fn(&TypeExpr) -> bool, indent: &str) -> String {
+    match (ty.name.as_str(), ty.args.as_slice(), ty.optional) {
+        ("list", [item], false) if own(item) && !item.optional => {
+            format!("{indent}options.extend({part})\n")
+        }
+        (_, _, false) if own(ty) => format!("{indent}options.append({part})\n"),
+        (_, _, true) if own(ty) => {
+            format!("{indent}if {part} is not None:\n{indent}    options.append({part})\n")
+        }
+        _ => String::new(),
     }
 }
 
@@ -352,6 +609,9 @@ mod tests {
 struct Point:
     x: int
     label: str
+    others: list[Point]
+    above: Point?
+    _seen = list[int]()
 
 enum Shape:
     Dot
@@ -392,6 +652,8 @@ type Either = int | str
             "Lost",
             "Either",
             "list[(int | Point)?]",
+            "(int | bool | list[Point])?",
+            "list[int] | dict[str, int]",
         ];
         for ty in types {
             let test = format!("test \"t\" for a: {ty}:\n    pass\n");
@@ -430,6 +692,7 @@ test \"t\" for a: Ruled:
             ("Boxed[Holds]", "Ruled"),
             ("Unknown", "Unknown"),
             ("dict[int, Deque[int]]", "Deque"),
+            ("(int) -> bool", "(int) -> bool"),
         ] {
             let test = format!("test \"t\" for a: {ty}:\n    pass\n");
             let parsed = fennec_syntax::parse(&test).unwrap();

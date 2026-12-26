@@ -79,10 +79,12 @@ pub(super) fn lookups() -> &'static Blocking {
     &LOOKUPS
 }
 
-/// For tests: how many threads the lookups' pool has, waiting or busy.
+/// For tests: how many threads the lookups' pool holds, those still being started too, as its most
+/// counts them: on a busy machine the last of a burst can begin after the burst has given up.
 #[cfg(test)]
 pub(crate) fn lookup_threads() -> usize {
-    LOOKUPS.threads()
+    let state = LOOKUPS.lock();
+    state.threads + state.starting
 }
 
 /// Starts a thread named `name` running `body`.

@@ -1,0 +1,136 @@
+# Loops that look through structs and keep, put away or give back the one they were after, while what
+# they look through goes on and changes afterwards: what was kept stays as it was.
+
+struct Inner:
+    values: list[int]
+
+struct Unit:
+    id: int
+    name: str
+    tags: list[int]
+    inner: Inner
+
+struct World:
+    units: list[Unit]
+    named: dict[str, Unit]
+
+enum Found:
+    One(unit: Unit)
+    Tags(tags: list[int])
+    Nothing
+
+def unit(id: int) -> Unit:
+    return Unit(
+        id=id,
+        name=f"a name long enough for a block of its own {id}",
+        tags=[id],
+        inner=Inner(values=[id, id]),
+    )
+
+def first_over(units: list[Unit], limit: int) -> Unit?:
+    for unit in units:
+        if unit.id > limit: return unit
+    return None
+
+def last_under(world: World, limit: int) -> Unit:
+    mut found = world.units[0]
+    for unit in world.units:
+        if unit.id < limit and unit.id > found.id:
+            found = unit
+    return found
+
+def over(units: list[Unit], limit: int) -> list[Unit]:
+    mut kept = list[Unit]()
+    for unit in units:
+        if unit.id > limit and len(unit.name) > 3:
+            kept.append(unit)
+    return kept
+
+def tags_of(world: World, id: int) -> list[int]:
+    for unit in world.units:
+        if unit.id == id and len(unit.tags) > 0: return unit.tags
+    return []
+
+def sorted_out(world: World, id: int) -> Found:
+    mut found = Found.Nothing
+    for unit in world.units:
+        if unit.id == id and id % 2 == 0:
+            found = .One(unit)
+        if unit.id == id and id % 2 == 1:
+            found = .Tags(unit.tags)
+    return found
+
+def new_units(count: int) -> list[Unit]:
+    return [unit(id) for id in range(count)]
+
+## Out of a list only this function holds, which goes as it ends.
+def from_its_own(count: int, wanted: int) -> Unit:
+    units = new_units(count)
+    for unit in units:
+        if unit.id == wanted and len(unit.tags) > 0: return unit
+    for unit in new_units(count + 1):
+        if unit.id == wanted and len(unit.tags) > 0: return unit
+    return units[0]
+
+def touch(ref unit: Unit, tag: int):
+    unit.tags.append(tag)
+
+## The world changes while an item of the list it had is in use.
+def moved_on(ref world: World) -> list[Unit]:
+    mut kept = list[Unit]()
+    units = world.units
+    for at, unit in enumerate(units):
+        before = unit.tags
+        touch(ref world.units[at], 100 + at)
+        world.units[at].inner.values[0] += 5
+        world.units[0] = unit
+        kept.append(unit)
+        world.units[-1].tags = before
+        if len(unit.tags) + len(before) > 1:
+            world.units[at].name = unit.name + "!"
+    return kept
+
+## A field written from itself, of an item a loop takes out to change.
+def written_from_itself(ref world: World):
+    for _, ref one in world.named.items():
+        one.inner = one.inner
+        one.tags = one.tags
+        one.inner = Inner(values=one.inner.values + one.tags)
+    for ref one in world.units:
+        tags = one.tags
+        one.tags.append(len(tags))
+        one.inner.values = tags
+
+## A loop over part of a list goes through what it was, whichever item is written over meanwhile.
+def written_over(ref world: World):
+    for unit in world.units[1:]:
+        world.units[-1] = unit
+    for unit in world.units[1:]:
+        world.units[1] = unit
+    for at, unit in enumerate(world.units[2:]):
+        world.units[at] = unit
+
+def main(stdout: Stdout):
+    mut world = World(units=new_units(4), named={"a": unit(7), "b": unit(8)})
+    mut first = first_over(world.units, 1) else unit(-1)
+    under = last_under(world, 3)
+    mut kept = over(world.units, 0)
+    mut tags = tags_of(world, 2)
+    found = [sorted_out(world, id) for id in range(5)]
+    first.tags.append(-1)
+    kept[0].inner.values.append(-2)
+    tags.append(-3)
+    touch(ref world.units[2], 9)
+    world.units[1].name = "another name long enough for a block of its own"
+    stdout.print(first, under, kept, tags, found)
+    stdout.print(
+        first_over(world.units, 9),
+        from_its_own(3, 2),
+        from_its_own(3, 3),
+        from_its_own(3, 5),
+    )
+    stdout.print(moved_on(ref world))
+    written_from_itself(ref world)
+    stdout.print(world)
+    written_over(ref world)
+    stdout.print([unit.id for unit in world.units])

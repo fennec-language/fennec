@@ -22,6 +22,9 @@ use corosensei::{Coroutine, CoroutineResult};
 
 #[expect(unsafe_code, reason = "following the running task's yielder, under the invariants in `current`")]
 mod current;
+#[cfg(feature = "tsan")]
+#[expect(unsafe_code, reason = "naming ThreadSanitizer's own function, which only its runs have")]
+mod tsan;
 
 /// A task's number, which no other task on its thread ever has.
 pub type TaskId = u64;
@@ -225,6 +228,8 @@ impl Scheduler {
                 Step::Parked(request)
             }
             CoroutineResult::Return(result) => {
+                #[cfg(feature = "tsan")]
+                tsan::task_ended();
                 // It's ended, so nothing's on its stack any more, and its stack can be used again.
                 if let Some(ended) = running.coroutine.take() {
                     self.keep(running.stack_bytes, ended.into_stack());

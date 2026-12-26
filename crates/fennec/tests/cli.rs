@@ -11111,6 +11111,42 @@ fn a_hot_loop_over_a_table_makes_nothing() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A `@hot` loop over two lists side by side makes no pairs and checks no index, nor does a `sum` of
+/// floats, whose last few items are read one by one after a test of each, or an index short of the
+/// smaller of two lengths.
+#[test]
+fn a_hot_loop_over_two_lists_makes_and_checks_nothing() {
+    let dir = scratch("hot_two_lists").unwrap();
+    let program = dir.join("hot.fen");
+    let source = "@hot
+def dot(left: list[float], right: list[float]) -> float:
+    return sum(a * b for a, b in zip(left, right)) + sum(a * a for a in left)
+
+@hot
+def longest(names: list[str], limits: list[int]) -> int:
+    mut most = 0
+    for name, limit in zip(names, limits):
+        if len(name) < limit: most = max(most, limit)
+    for pair in zip(limits, limits): most = max(most, pair[0])
+    return most
+
+@hot
+def begins(left: list[int], right: list[int]) -> bool:
+    for at in range(min(len(left), len(right))):
+        if left[at] != right[at]: return False
+    return True
+
+def main(stdout: Stdout):
+    stdout.print(dot([1.0, 2.0], [3.0, 4.0, 5.0]), longest([\"fox\"], [9, 10]), begins([1], [1, 2]))
+";
+    std::fs::write(&program, source).unwrap();
+    let checked = fennec(&["check", program.to_str().unwrap()], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    let output = fennec(&["run", program.to_str().unwrap()], "").unwrap();
+    assert_eq!(text(&output.stdout), "16.0 10 True\n", "{}", text(&output.stderr));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 const HOT_FAR_FROM_A_CLEANUP: &str = "from std.collections import Table
 from std.math import Vec3
 

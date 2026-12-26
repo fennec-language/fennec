@@ -1,0 +1,43 @@
+a word long enough for the heap 0 one
+a word long enough for the heap 1 two
+a word long enough for the heap 2 three
+8 changed
+one changed
+three a word long enough for the heap 2
+one 1.5 a
+two 2.5 b
+two
+none
+onechanged
+twoa word long enough for the heap 1
+threea word long enough for the heap 2
+[4, 8]
+{"one": 1, "two": 2, "three": 3}
+1
+2
+3
+1 1
+2 2
+[1, 2, 99]
+1 1
+2 2
+99 99
+[31, 2, 99]
+203 0
+first
+second
+77.14000000000001
+items
+start
+40.7
+first
+start
+77.24000000000001
+limit
+start
+406.1
+0.30000000000000004
+0.25
+True
+7
+4

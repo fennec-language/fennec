@@ -59,6 +59,9 @@ sanitize = ["fennec-rt/sanitize"]
 # For AddressSanitizer runs of the threads runtime only: a task's stack switch is told to ASan (see
 # `fennec-rt`'s feature of the same name).
 asan-fibers = ["fennec-rt/asan-fibers"]
+# For ThreadSanitizer runs of the threads runtime only: a task's end is told to TSan (see
+# `fennec-rt`'s feature of the same name).
+tsan-tasks = ["fennec-rt/tsan-tasks"]
 # For audited test builds only: the heap's audit (see `fennec-rt`'s feature of the same name).
 audit = ["fennec-rt/audit"]
 # For tests only: `std.fs`'s work fails where `FENNEC_FAULTS` says (see `fennec-rt`'s feature of

@@ -1692,12 +1692,21 @@ impl Lowering<'_> {
     }
 }
 
+/// The two lists of a `zip`, each held under a name, as the shorter one's length is.
+pub(super) struct HeldZip {
+    pub(super) lists: [Expr; 2],
+    pub(super) end: String,
+    pub(super) items: (Type, Type),
+}
+
 /// A loop that goes through what it's over with no list made for it.
 enum Unlisted<'e> {
     /// `for x in items[start:end]`, a slice of a list, either bound left out or not.
     Part { items: &'e Expr, bounds: (Option<&'e Expr>, Option<&'e Expr>), item: Type },
     /// `for part in text.split(separator)`, the call written at `call`.
     Split { text: &'e Expr, separator: &'e Expr, call: Span },
+    /// `for x, y in zip(xs, ys)`, two lists, with the type of each one's items.
+    Zip { lists: (&'e Expr, &'e Expr), items: (Type, Type), call: Span },
 }
 
 impl Lowering<'_> {
@@ -1713,13 +1722,35 @@ impl Lowering<'_> {
                 let bounds = (start.as_deref(), end.as_deref());
                 Some(Unlisted::Part { items: object, bounds, item: *item })
             }
-            // A text split by a separator given: a part at a time.
-            ExprKind::Call { .. } => {
+            // Two lists side by side, or a text split by a separator given, a part at a time.
+            ExprKind::Call { .. } => self.zip_of(iter).or_else(|| {
                 let (text, separator) = self.split_of(iter)?;
                 Some(Unlisted::Split { text, separator, call: iter.span })
-            }
+            }),
             _ => None,
         }
+    }
+
+    /// `zip` of two lists, if that's what `expr` is. One given anything else goes through the
+    /// generator or the list it makes.
+    fn zip_of<'e>(&self, expr: &'e Expr) -> Option<Unlisted<'e>> {
+        let ExprKind::Call { callee, args } = &expr.kind else { return None };
+        let [first, second] = args.as_slice() else { return None };
+        let called = matches!(&callee.kind, ExprKind::Name(name) if name == "zip")
+            && self.lookup("zip").is_none()
+            && !self.own_function("zip");
+        if !called || [first, second].iter().any(|arg| arg.name.is_some() || arg.is_mut) {
+            return None;
+        }
+        let item_of = |arg: &fennec_syntax::Arg| match self.type_at(arg.value.span) {
+            Some(Type::List(item)) => Some(*item),
+            _ => None,
+        };
+        let items = (item_of(first)?, item_of(second)?);
+        // What the pairs were checked to hold, which the loop's names are declared as.
+        let pair = Type::Tuple(vec![items.0.clone(), items.1.clone()]);
+        let gives = self.type_at(expr.span) == Some(Type::List(Box::new(pair)));
+        gives.then_some(Unlisted::Zip { lists: (&first.value, &second.value), items, call: expr.span })
     }
 
     /// The text and the separator of `text.split(separator)`, a str's own `split` given one, if
@@ -1751,11 +1782,113 @@ impl Lowering<'_> {
                 let read = self.both(text, |lowering| lowering.expr(separator), call)?;
                 self.through_split(names, read, (span, call), body)
             }
+            Unlisted::Zip { lists: (first, second), items, call } => {
+                let first = self.expr(first)?;
+                let lists = self.both(first, |lowering| lowering.expr(second), call)?;
+                self.through_both(names, lists, items, span, body)
+            }
         }
+    }
+
+    /// Two lists, each held in a local of its own as they are now, and the shorter one's length.
+    fn side_by_side(
+        &mut self,
+        lists: (Operand, Operand),
+        items: &(Type, Type),
+        span: Span,
+    ) -> ([LocalId; 2], Operand) {
+        let mut held = |value: Operand, item: &Type| {
+            let list = self.temporary(Type::List(Box::new(item.clone())));
+            self.emit(InstKind::Copy { dest: list, value }, span);
+            let length = self.temporary(Type::Int);
+            let args = vec![Operand::Local(list)];
+            let name = "list.len".to_owned();
+            self.emit(InstKind::Builtin { dest: Some(length), name, args, changes: false }, span);
+            (list, Operand::Local(length))
+        };
+        let (first, first_length) = held(lists.0, &items.0);
+        let (second, second_length) = held(lists.1, &items.1);
+        ([first, second], self.extreme("min", (first_length, second_length), span))
+    }
+
+    /// The two lists of a `zip`, if that's what `iter` is, each held under a name of its own that
+    /// starts with `hidden`, with the shorter one's length, and the type of each one's items.
+    pub(super) fn zip_held(&mut self, iter: &Expr, hidden: &str) -> Lowered<Option<HeldZip>> {
+        let Some(Unlisted::Zip { lists: (first, second), items, call }) = self.zip_of(iter) else {
+            return Ok(None);
+        };
+        let value = self.expr(first)?;
+        let values = self.both(value, |lowering| lowering.expr(second), call)?;
+        let (held, end) = self.side_by_side(values, &items, call);
+        let Operand::Local(end) = end else { return Err("a `zip` of no known length".to_owned()) };
+        let mut named = |part: &str, local: LocalId| {
+            let name = format!("{hidden}\0{part}");
+            if let Some(scope) = self.scopes.last_mut() {
+                scope.insert(name.clone(), local);
+            }
+            name
+        };
+        let [one, other] = held;
+        let lists = [(named("first", one), first.span), (named("second", other), second.span)]
+            .map(|(name, span)| Expr { kind: ExprKind::Name(name), span });
+        Ok(Some(HeldZip { lists, end: named("shorter", end), items }))
+    }
+
+    /// `for x, y in zip(xs, ys)`: both lists by place, for as many turns as the shorter has items,
+    /// with no pairs made. Each list goes into the loop as any list a loop goes through does, so
+    /// the body changing `xs` changes nothing here. A single name holds the pair.
+    fn through_both<F>(
+        &mut self,
+        names: &[String],
+        lists: (Operand, Operand),
+        items: (Type, Type),
+        span: Span,
+        body: F,
+    ) -> Lowered<()>
+    where
+        F: FnOnce(&mut Self) -> Lowered<()>,
+    {
+        let ([first, second], limit) = self.side_by_side(lists, &items, span);
+        let counted = [String::from("\0zip.at")];
+        let counting =
+            Counting { names: &counted, first: Operand::Int(0), limit, down: false, items: None, back: None };
+        self.counting(counting, span, |lowering| {
+            let [at] = &counted;
+            let index = Operand::Local(lowering.lookup(at).ok_or("a loop's count has no name")?);
+            let both = [(Operand::Local(first), items.0), (Operand::Local(second), items.1)];
+            if let [name] = names {
+                let mut pair = Vec::with_capacity(both.len());
+                let types = both.iter().map(|(_, item)| item.clone()).collect();
+                for (object, item) in both {
+                    let dest = lowering.temporary(item);
+                    lowering.emit(InstKind::GetIndex { dest, object, index: index.clone() }, span);
+                    pair.push(Operand::Local(dest));
+                }
+                let dest = lowering.declare(name, Type::Tuple(types));
+                lowering.emit(InstKind::MakeTuple { dest, items: pair }, span);
+            } else {
+                for (name, (object, item)) in names.iter().zip(both) {
+                    let dest = lowering.declare(name, item);
+                    lowering.emit(InstKind::GetIndex { dest, object, index: index.clone() }, span);
+                }
+            }
+            body(lowering)
+        })
     }
 }
 
 impl Lowering<'_> {
+    /// A separator as it was read, whatever its name comes to hold: one written as text is itself,
+    /// which says what to look for.
+    fn separator_held(&mut self, separator: Operand, span: Span) -> Operand {
+        if matches!(separator, Operand::Str(_)) {
+            return separator;
+        }
+        let held = self.temporary(Type::Str);
+        self.emit(InstKind::Copy { dest: held, value: separator }, span);
+        Operand::Local(held)
+    }
+
     /// `for part in text.split(separator)`, a part at a time from where the last separator
     /// ended, so nothing is made but each part, and no list of them all, as `split` would make.
     /// `str.split_at(text, separator, at)` gives the byte where the next separator starts from
@@ -1782,12 +1915,11 @@ impl Lowering<'_> {
         let whole = self.temporary(Type::Str);
         self.emit(InstKind::Copy { dest: whole, value: text }, span);
         let separator_given = separator.clone();
-        let between = self.temporary(Type::Str);
-        self.emit(InstKind::Copy { dest: between, value: separator }, span);
+        let between = self.separator_held(separator, span);
         let length = self.temporary(Type::Int);
         self.emit(builtin("intrinsics.text_size", length, vec![Operand::Local(whole)]), span);
         let step = self.temporary(Type::Int);
-        self.emit(builtin("intrinsics.text_size", step, vec![Operand::Local(between)]), span);
+        self.emit(builtin("intrinsics.text_size", step, vec![between.clone()]), span);
         let (start, head, then, next, exit) =
             (self.new_block(), self.new_block(), self.new_block(), self.new_block(), self.new_block());
         // An empty separator: `split` fails for it, and so does this, saying so where the call is.
@@ -1802,7 +1934,7 @@ impl Lowering<'_> {
             self.finish(Terminator::Branch { cond: Operand::Local(empty), then: refused, otherwise: start });
             self.current = refused;
             let parts = self.temporary(Type::List(Box::new(Type::Str)));
-            let args = vec![Operand::Local(whole), Operand::Local(between)];
+            let args = vec![Operand::Local(whole), between.clone()];
             self.emit(builtin("str.split", parts, args), call);
             self.finish(Terminator::Jump(exit));
         }
@@ -1817,7 +1949,7 @@ impl Lowering<'_> {
         self.finish(Terminator::Branch { cond: Operand::Local(last), then: exit, otherwise: then });
         self.current = then;
         let end = self.temporary(Type::Int);
-        let args = vec![Operand::Local(whole), Operand::Local(between), Operand::Local(at)];
+        let args = vec![Operand::Local(whole), between.clone(), Operand::Local(at)];
         self.emit(builtin("str.split_at", end, args), span);
         let (lhs, rhs) = (Operand::Local(end), Operand::Local(length));
         self.emit(InstKind::Binary { dest: last, op: BinOp::Eq, lhs, rhs }, span);
@@ -1912,8 +2044,7 @@ impl Lowering<'_> {
         };
         let whole = self.temporary(Type::Str);
         self.emit(InstKind::Copy { dest: whole, value: text }, span);
-        let between = self.temporary(Type::Str);
-        self.emit(InstKind::Copy { dest: between, value: separator }, span);
+        let between = self.separator_held(separator, span);
         let part = self.temporary(Type::Str);
         let (listed, join) = (self.new_block(), self.new_block());
         // A place written as a number below zero counts from the end, so the list is made for it.
@@ -1950,7 +2081,7 @@ impl Lowering<'_> {
             // and there's no part at the place.
             self.current = over;
             let end = self.temporary(Type::Int);
-            let args = vec![Operand::Local(whole), Operand::Local(between), Operand::Local(at)];
+            let args = vec![Operand::Local(whole), between.clone(), Operand::Local(at)];
             self.emit(builtin("str.split_at", end, args), span);
             let last = self.temporary(Type::Bool);
             let (lhs, rhs) = (Operand::Local(end), Operand::Local(length));
@@ -1963,7 +2094,7 @@ impl Lowering<'_> {
             self.emit(InstKind::Binary { dest: left, op: BinOp::Sub, lhs, rhs }, span);
             self.finish(Terminator::Jump(head));
             self.current = found;
-            let args = vec![Operand::Local(whole), Operand::Local(between), Operand::Local(at)];
+            let args = vec![Operand::Local(whole), between.clone(), Operand::Local(at)];
             self.emit(builtin("str.split_at", end, args), span);
             let args = vec![Operand::Local(whole), Operand::Local(at), Operand::Local(end)];
             self.emit(builtin("intrinsics.text_part", part, args), span);
@@ -1971,7 +2102,7 @@ impl Lowering<'_> {
         }
         self.current = listed;
         let parts = self.temporary(Type::List(Box::new(Type::Str)));
-        let args = vec![Operand::Local(whole), Operand::Local(between)];
+        let args = vec![Operand::Local(whole), between.clone()];
         self.emit(builtin("str.split", parts, args), call);
         let list = Type::List(Box::new(Type::Str));
         let item = self.read_item(&list, Operand::Local(parts), place, &Type::Str, span);

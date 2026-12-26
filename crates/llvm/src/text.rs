@@ -916,18 +916,6 @@ impl Emit<'_, '_, '_> {
         let spec = self.literal(spec);
         let (from, to) = self.place_in_source(span);
         match kind {
-            Kind::Int => {
-                self.declare("declare ptr @fennec_int_spec_text(i64, ptr, i64, i64) nounwind");
-                self.line(&format!(
-                    "{temp} = call ptr @fennec_int_spec_text(i64 {value}, ptr {spec}, i64 {from}, i64 {to})"
-                ));
-            }
-            Kind::Float => {
-                self.declare("declare ptr @fennec_float_spec_text(double, ptr, i64, i64) nounwind");
-                self.line(&format!(
-                    "{temp} = call ptr @fennec_float_spec_text(double {value}, ptr {spec}, i64 {from}, i64 {to})"
-                ));
-            }
             Kind::U64 | Kind::F32 => {
                 let (call, ty) = if kind == Kind::U64 { ("u64", "i64") } else { ("f32", "double") };
                 self.declare(&format!("declare ptr @fennec_{call}_spec_text({ty}, ptr, i64, i64) nounwind"));
@@ -1197,22 +1185,10 @@ impl Emit<'_, '_, '_> {
     /// for it, or anything else written out as a string block.
     fn value_piece(&mut self, value: &Operand, spec: Option<&str>, span: Span) -> Result<Piece, String> {
         let (held, kind) = self.operand(value)?;
-        let header = crate::headers::HEADER;
+        let formatted = self.formatted_header(&held, &kind, spec)?;
         let made = match (&kind, spec) {
             (Kind::Str, None) => None,
-            (Kind::Int, None) => Some(self.int_header(&held)),
-            (Kind::Float, None) => {
-                let (call, ty) = ("float", "double");
-                self.declare(&format!(
-                    "declare void @fennec_{call}_header(ptr sret({header}) align 8, {ty}) nounwind"
-                ));
-                let (place, made) = (self.place_for_text(), self.temp());
-                self.line(&format!(
-                    "call void @fennec_{call}_header(ptr sret({header}) align 8 {place}, {ty} {held})"
-                ));
-                self.line(&format!("{made} = load {header}, ptr {place}"));
-                Some(made)
-            }
+            _ if formatted.is_some() => formatted,
             _ => {
                 let block = self.piece(value, spec, span)?;
                 let (size, chars) = (self.temp(), self.temp());
@@ -1229,8 +1205,82 @@ impl Emit<'_, '_, '_> {
         let text = made.clone().unwrap_or(held);
         let (from, size) = (self.header_bytes(&text), self.header_byte_length(&text));
         // An int's text is ASCII, so its characters are its bytes.
-        let chars = if kind == Kind::Int { size.clone() } else { self.header_chars(&text) };
+        let chars = if kind == Kind::Int && spec.is_none() { size.clone() } else { self.header_chars(&text) };
         Ok(Piece { from, size, chars, owned: made.map(Owned::Header) })
+    }
+
+    /// A number's text, or a string's in a format, as a header with an owner of its own. `None` for
+    /// a string as it is, a value of another kind, and the few formats of a `u64` or an `f32` that
+    /// the runtime makes a block for.
+    fn formatted_header(
+        &mut self,
+        held: &str,
+        kind: &Kind,
+        spec: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        use fennec_rt::embed::text::formats::{LEFT, MIDDLE, RIGHT, ZEROS};
+        use fennec_syntax::format::{Side, width};
+        let number = matches!(kind, Kind::Int | Kind::Float | Kind::U64 | Kind::F32);
+        if !(number || *kind == Kind::Str && spec.is_some()) {
+            return Ok(None);
+        }
+        let spec = spec.unwrap_or("");
+        let (width, rest) = width(spec).map_or((None, spec), |(width, rest)| (Some(width), rest));
+        let (commas, rest) = rest.strip_prefix(',').map_or((false, rest), |rest| (true, rest));
+        let rest = rest.strip_suffix(['d', 'f']).unwrap_or(rest);
+        let places = rest.strip_prefix('.').map(str::parse::<i64>).transpose();
+        let places = places.map_err(|_| format!("the format `{spec}`, which the compiler can't build"))?;
+        let shown = match (kind, places, commas) {
+            (Kind::Str, None, false) => held.to_owned(),
+            (Kind::Int, None, false) => self.int_header(held),
+            (Kind::Int, None, true) => self.made_header("grouped_header", &format!("i64 {held}")),
+            (Kind::Float, None, false) => self.made_header("float_header", &format!("double {held}")),
+            (Kind::Float, None, true) => self.made_header("grouped_float_header", &format!("double {held}")),
+            (Kind::U64, None, false) => self.made_header("u64_header", &format!("i64 {held}")),
+            (Kind::F32, None, false) => self.made_header("f32_header", &format!("double {held}")),
+            (Kind::Int | Kind::Float | Kind::F32, Some(places), _) => {
+                let mut number = held.to_owned();
+                if *kind == Kind::Int {
+                    number = self.temp();
+                    self.line(&format!("{number} = sitofp i64 {held} to double"));
+                }
+                let given = format!("double {number}, i64 {places}, i8 {}", i8::from(commas));
+                self.made_header("fixed_header", &given)
+            }
+            _ => return Ok(None),
+        };
+        let Some(width) = width else { return Ok(Some(shown)) };
+        let side = match width.side {
+            _ if width.zeros => ZEROS,
+            Some(Side::Left) => LEFT,
+            Some(Side::Middle) => MIDDLE,
+            None if *kind == Kind::Str => LEFT,
+            Some(Side::Right) | None => RIGHT,
+        };
+        let [a, b, c] = [0, 1, 2].map(|at| self.header_word(&shown, at));
+        let fill = u32::from(if width.zeros { '0' } else { width.fill });
+        let at_least = width.at_least;
+        let given = format!("i64 {a}, i64 {b}, i64 {c}, i64 {at_least}, i64 {fill}, i64 {side}");
+        let padded = self.made_header("text_padded", &given);
+        // What was filled out was made for that, but a string's own text.
+        if *kind != Kind::Str {
+            self.release_text(&shown);
+        }
+        Ok(Some(padded))
+    }
+
+    /// The header `fennec_{function}` makes given `args`, each with its type.
+    fn made_header(&mut self, function: &str, args: &str) -> String {
+        let header = crate::headers::HEADER;
+        let types: Vec<&str> = args.split(", ").filter_map(|arg| arg.split(' ').next()).collect();
+        self.declare(&format!(
+            "declare void @fennec_{function}(ptr sret({header}) align 8, {}) nounwind",
+            types.join(", ")
+        ));
+        let (place, made) = (self.place_for_text(), self.temp());
+        self.line(&format!("call void @fennec_{function}(ptr sret({header}) align 8 {place}, {args})"));
+        self.line(&format!("{made} = load {header}, ptr {place}"));
+        made
     }
 
     /// Writes an f-string's pieces one after another from `start`: with a few moves each when
@@ -1424,36 +1474,26 @@ impl Emit<'_, '_, '_> {
     /// back the block they're in.
     fn append_each(&mut self, mut text: String, parts: &[FormatPart], span: Span) -> Result<String, String> {
         for part in parts {
-            // A string's header goes straight on, with no block made for it, and so does a
-            // number's text, written as a header: its digits always fit in one.
-            if let FormatPart::Value { value, spec: None } = part
-                && matches!(self.operand_kind(value)?, Kind::Str | Kind::Int | Kind::Float)
-            {
+            // A string's header goes straight on, with no block made for it, and so does a number's
+            // text or one in a format, written as a header.
+            if let FormatPart::Value { value, spec } = part {
                 let (held, kind) = self.operand(value)?;
-                let header = match kind {
-                    Kind::Int => self.int_header(&held),
-                    Kind::Float => {
-                        let header = crate::headers::HEADER;
-                        self.declare(&format!(
-                            "declare void @fennec_float_header(ptr sret({header}) align 8, double) nounwind"
-                        ));
-                        let (place, made) = (self.place_for_text(), self.temp());
-                        self.line(&format!(
-                            "call void @fennec_float_header(ptr sret({header}) align 8 {place}, double {held})"
-                        ));
-                        self.line(&format!("{made} = load {header}, ptr {place}"));
-                        made
+                let made = self.formatted_header(&held, &kind, spec.as_deref())?;
+                if made.is_some() || (kind == Kind::Str && spec.is_none()) {
+                    // An int's text is inline and ASCII, at most 20 digits and a sign, so its
+                    // characters are its bytes. A float's can take 24, past what a header holds
+                    // inline, and a format's more.
+                    let header = made.clone().unwrap_or(held);
+                    if kind == Kind::Int && spec.is_none() {
+                        text = self.append_header_known(&text, &header, Known::Ascii);
+                        continue;
                     }
-                    _ => held,
-                };
-                // An int's text is inline and ASCII, at most 20 digits and a sign, so its characters
-                // are its bytes. A float's can take 24, past what a header holds inline.
-                text = if kind == Kind::Int {
-                    self.append_header_known(&text, &header, true)
-                } else {
-                    self.append_piece(&text, &header)
-                };
-                continue;
+                    text = self.append_piece(&text, &header);
+                    if let Some(made) = made {
+                        self.release_text(&made);
+                    }
+                    continue;
+                }
             }
             // A literal's length and characters are known here. One that fits inline goes on as
             // a header made of constants, which LLVM sees through; a longer one is its block,
@@ -1461,7 +1501,12 @@ impl Emit<'_, '_, '_> {
             if let FormatPart::Text(literal) = part {
                 text = if literal.len() <= 23 {
                     let header = self.literal_header(literal);
-                    self.append_header_known(&text, &header, literal.is_ascii())
+                    let known = match (literal.chars().count(), literal.is_ascii()) {
+                        (1, _) => Known::Character,
+                        (_, true) => Known::Ascii,
+                        _ => Known::Nothing,
+                    };
+                    self.append_header_known(&text, &header, known)
                 } else {
                     let block = self.literal(literal);
                     self.append_text_counted(&text, &block, Some((literal.len(), literal.chars().count())))
@@ -1600,6 +1645,65 @@ done:
 "
             ),
         );
+    }
+
+    /// Where an ASCII byte is next in a header's text, from byte `at` on, or the text's length when
+    /// it isn't there. Eight bytes are looked at together, a word of the text at a time: a word is
+    /// all there, zero after the text's end, in a block as in a header. With the bytes' low seven
+    /// bits compared, a byte that's the same leaves its top bit clear and no other does.
+    fn byte_from(&mut self, text: &str, byte: u8, at: &str) -> String {
+        self.declare("declare i64 @llvm.cttz.i64(i64, i1)");
+        self.declare("declare i64 @llvm.umin.i64(i64, i64)");
+        self.module.add_helper(
+            "fen_byte_from",
+            "define internal i64 @fen_byte_from(ptr %bytes, i64 %length, i64 %alike, i64 %at) #0 {
+entry:
+  %inside = icmp ult i64 %at, %length
+  br i1 %inside, label %start, label %none
+start:
+  %first = and i64 %at, -8
+  %into = and i64 %at, 7
+  %shift = shl nuw nsw i64 %into, 3
+  %past = shl nsw i64 -1, %shift
+  br label %look
+look:
+  %word_at = phi i64 [ %first, %start ], [ %next, %further ]
+  %counted = phi i64 [ %past, %start ], [ -1, %further ]
+  %place = getelementptr inbounds i8, ptr %bytes, i64 %word_at
+  %word = load i64, ptr %place, align 8
+  %differs = xor i64 %word, %alike
+  %low = and i64 %differs, 9187201950435737471
+  %carried = add nuw i64 %low, 9187201950435737471
+  %either = or i64 %carried, %differs
+  %other = or i64 %either, 9187201950435737471
+  %same = xor i64 %other, -1
+  %found = and i64 %same, %counted
+  %any = icmp ne i64 %found, 0
+  br i1 %any, label %there, label %further
+further:
+  %next = add nuw nsw i64 %word_at, 8
+  %more = icmp ult i64 %next, %length
+  br i1 %more, label %look, label %none
+there:
+  %bits = call i64 @llvm.cttz.i64(i64 %found, i1 true)
+  %which = lshr i64 %bits, 3
+  %position = add nuw nsw i64 %word_at, %which
+  %result = call i64 @llvm.umin.i64(i64 %position, i64 %length)
+  ret i64 %result
+none:
+  ret i64 %length
+}
+
+"
+            .to_owned(),
+        );
+        let (bytes, length) = (self.header_bytes(text), self.header_byte_length(text));
+        let alike = u64::from_ne_bytes([byte; 8]);
+        let found = self.temp();
+        self.line(&format!(
+            "{found} = call i64 @fen_byte_from(ptr {bytes}, i64 {length}, i64 {alike}, i64 {at})"
+        ));
+        found
     }
 
     /// Which of two strings comes first, as -1, 0 or 1.
@@ -1999,7 +2103,8 @@ tagged:
                 }
                 "str.code" => {
                     let (text, _) = self.operand(first)?;
-                    return self.header_code(dest, &text, span);
+                    let known = self.known_text(first, &text, span);
+                    return self.header_code(dest, &text, known, span);
                 }
                 _ => {}
             }
@@ -2229,9 +2334,17 @@ tagged:
             }
             // Where the next separator starts from byte `at`, or the text's length when there's
             // none: where the part a loop over a `split` takes next ends. Both go as their
-            // headers' words, only read, so neither is made a block first.
+            // headers' words, only read, so neither is made a block first. A separator written as
+            // one ASCII letter is one byte, looked for here.
             "str.split_at" => {
                 let (text, _) = self.operand(first.ok_or("no argument")?)?;
+                if let Some(Operand::Str(separator)) = args.get(1)
+                    && let [byte @ 0..0x80] = separator.as_bytes()
+                {
+                    let (at, _) = self.operand(args.get(2).ok_or("no place")?)?;
+                    let end = self.byte_from(&text, *byte, &at);
+                    return self.assign(dest.ok_or("no result")?, &end);
+                }
                 let (separator, _) = self.operand(args.get(1).ok_or("no separator")?)?;
                 let (at, _) = self.operand(args.get(2).ok_or("no place")?)?;
                 let [t0, t1, t2] = [0, 1, 2].map(|word| self.header_word(&text, word));
@@ -2316,6 +2429,16 @@ struct Piece {
     size: String,
     chars: String,
     owned: Option<Owned>,
+}
+
+/// What's known of a text while compiling.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Known {
+    Nothing,
+    /// It's inline and all ASCII, as an int's text is, so its characters are its bytes.
+    Ascii,
+    /// It's one character, so it's inline.
+    Character,
 }
 
 /// How much room a text's block is made with.

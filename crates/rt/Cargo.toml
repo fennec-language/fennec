@@ -60,6 +60,9 @@ sanitize = []
 # frames against its own stack. Apart from `sanitize`, which ThreadSanitizer builds use too, since
 # ASan's fiber calls aren't in TSan's runtime.
 asan-fibers = ["sanitize", "fennec-parked?/sanitizer"]
+# For ThreadSanitizer runs of the threads runtime only: a parked task's end is told to TSan, which
+# otherwise keeps a call for each, and crashes at 65,536.
+tsan-tasks = ["fennec-parked?/tsan"]
 # For audited test builds only: the heap's audit, which counts every live block's holders again at
 # the end of a run under `FENNEC_AUDIT` and compares them with its count. A runtime that ships is
 # built without it.

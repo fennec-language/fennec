@@ -3400,7 +3400,16 @@ impl Emit<'_, '_, '_> {
                 temp
             }
             Kind::Str if self.grows_in_place(op, lhs, dest) => {
-                return self.header_append(dest, &a, &b);
+                let more = self.known_text(rhs, &b, span);
+                return self.header_append(dest, &a, &b, more);
+            }
+            Kind::Str if self.known.is_character(lhs) && self.known.is_character(rhs) => {
+                let either_ascii = [lhs, rhs]
+                    .iter()
+                    .any(|side| matches!(side, Operand::Str(character) if character.is_ascii()));
+                self.known_text(lhs, &a, span);
+                self.known_text(rhs, &b, span);
+                self.character_binary(op, (&a, &b), either_ascii)?
             }
             Kind::Str => self.header_binary(op, (&a, &b))?,
             // Two `shared` values are the same only if they're one value.
@@ -3870,7 +3879,7 @@ impl Emit<'_, '_, '_> {
         span: Span,
     ) -> Result<(), String> {
         if let ("str.isdigit", Some(dest), [text]) = (name, dest, args) {
-            return self.header_isdigit(dest, text);
+            return self.header_isdigit(dest, text, span);
         }
         if let (Some(dest), [a, b]) = (dest, args)
             && let Some(done) = self.sized_arithmetic(dest, name, (a, b))
@@ -4381,7 +4390,7 @@ impl Emit<'_, '_, '_> {
             // The last use of an inline struct's local hands its blocks over.
             if let Operand::Local(from) = value
                 && self.owns_inline(*from)
-                && (self.known.moves(*from) || self.known.is_last_copy(self.at.0, self.at.1))
+                && self.hands_over(*from)
             {
                 self.assign_memory_owned(dest, &held)?;
                 let zero = self.zero_line(&kind, &held);
@@ -4396,10 +4405,7 @@ impl Emit<'_, '_, '_> {
             self.known.is_taken(dest) && matches!(value, Operand::Local(from) if self.known.is_taken(*from));
         if kind.counted() && !self.known.is_borrowed(dest) && !handed_over {
             match value {
-                Operand::Local(from)
-                    if self.owns(*from)
-                        && (self.known.moves(*from) || self.known.is_last_copy(self.at.0, self.at.1)) =>
-                {
+                Operand::Local(from) if self.owns(*from) && self.hands_over(*from) => {
                     let (slot, text) = (self.slot(*from), self.text_of(&kind));
                     self.line(&format!("store {text} zeroinitializer, ptr {slot}"));
                 }
@@ -4883,6 +4889,31 @@ impl Emit<'_, '_, '_> {
         let_go
     }
 
+    /// Whether what this instruction reads out of a local goes where it's being put with its owner,
+    /// as nothing reads the local again.
+    pub(crate) fn hands_over(&self, local: LocalId) -> bool {
+        self.known.moves(local)
+            || self.known.is_last_copy(self.at.0, self.at.1)
+            || self.known.is_last_made(self.at, local)
+            || self.goes_here(local)
+    }
+
+    /// Whether a local is let go of straight after this instruction, which reads it once: what it
+    /// holds can go where it's being put, with its owner. Let go of after that instead, it was still
+    /// an owner as a new name for it was asked whether it's the only one.
+    fn goes_here(&self, local: LocalId) -> bool {
+        let (block, index) = self.at;
+        if !self.dying.after.get(&(block, index)).is_some_and(|dying| dying.contains(&local)) {
+            return false;
+        }
+        let mut reads = 0;
+        if let Some(inst) = self.function.blocks.get(block).and_then(|block| block.insts.get(index)) {
+            let count = |operand: &Operand| reads += usize::from(*operand == Operand::Local(local));
+            visit(&inst.kind, count, |_| {});
+        }
+        reads == 1
+    }
+
     /// The owned locals this function reads for the last time at each instruction, which are let
     /// go of there: see `dying`. `untracked` are left to the function's end, as are any something
     /// else stands for, a crash reads, or a generator keeps across a pause.
@@ -4892,12 +4923,10 @@ impl Emit<'_, '_, '_> {
         if self.module.reads.generator(name).is_some() {
             return crate::dying::Dying::default();
         }
-        let (stands, leaned_on) = crate::dying::standing(function, self.known);
-        let eligible = |at: usize| {
+        let owned = |at: usize| {
             at >= function.params
                 && (self.owns(LocalId(at)) || self.owns_inline(LocalId(at)))
                 && !untracked.contains(&at)
-                && !leaned_on.contains(&at)
                 && !self.on_crash.contains(&at)
                 && !self.saving.contains(&at)
                 && self
@@ -4905,6 +4934,8 @@ impl Emit<'_, '_, '_> {
                     .get(at)
                     .is_some_and(|kind| crate::dying::lets_go_quietly(self.module.layouts, kind))
         };
+        let (stands, leaned_on) = crate::dying::standing(function, self.known, &owned);
+        let eligible = |at: usize| owned(at) && !leaned_on.contains(&at);
         crate::dying::dying(function, &eligible, &stands)
     }
 
@@ -5484,6 +5515,50 @@ mod tests {
             .into_iter()
             .find(|unit| unit.function == function)
             .map_or_else(String::new, |unit| unit.text))
+    }
+
+    /// What a local holds goes where it's put last with its owner, whichever way that's seen: read
+    /// only there, put last in a struct or given another name after one of two writes, or, for what
+    /// frees only memory, let go of there. Read twice there, it stays till both have it.
+    #[test]
+    fn whats_put_somewhere_last_goes_with_its_owner() -> Result<(), String> {
+        let types = "struct Held:\n    say: () -> int\n\nstruct Bag:\n    items: list[int]\n\nstruct Box:\n    bag: Bag\n    more = 0\n\n";
+        let gains = |body: &str| -> Result<usize, String> {
+            let source = format!("{types}{body}\ndef main(stdout: Stdout):\n    stdout.print(go(1))\n");
+            let text = text_of(&source, "go")?;
+            let own = text.split("\ndefine ").find(|one| one.contains("@\"f_go\"(")).ok_or("no `go`")?;
+            let one_more = |line: &&str| line.contains(" = add i64 %") && line.ends_with(", 1");
+            let kept = own.matches("call void @\"fen_keep_inline").count();
+            Ok(own.lines().filter(one_more).count() + kept)
+        };
+        // Calling what a struct holds holds it for the call: one more, wherever it came from.
+        for (body, called) in [
+            (
+                "def go(n: int) -> int:\n    say = () => n + 1\n    held = Held(say)\n    return held.say() + n\n",
+                1,
+            ),
+            (
+                "def go(n: int) -> int:\n    mut say = () => n + 1\n    if n > 3: say = () => n + 2\n    held = Held(say)\n    return held.say() + n\n",
+                1,
+            ),
+            (
+                "def go(n: int) -> int:\n    mut say = () => n + 1\n    if n > 3: say = () => n + 2\n    mut other = say\n    if n > 5: other = () => n + 7\n    return other() + n\n",
+                0,
+            ),
+            (
+                "def go(n: int) -> int:\n    bag = Bag(items=[n])\n    seen = len(bag.items)\n    box = Box(bag=bag)\n    return seen + len(box.bag.items)\n",
+                0,
+            ),
+            (
+                "def go(n: int) -> int:\n    items = [n]\n    seen = len(items)\n    rows = [items]\n    return seen + len(rows)\n",
+                0,
+            ),
+        ] {
+            assert_eq!(gains(body)?, called, "{body}");
+        }
+        let twice = "def go(n: int) -> int:\n    items = [n]\n    seen = len(items)\n    rows = [items, items]\n    return seen + len(rows)\n";
+        assert_eq!(gains(twice)?, 2);
+        Ok(())
     }
 
     /// A list whose items hold no blocks, ints or a struct of plain fields, is cleared by setting
@@ -6713,13 +6788,18 @@ def main(stdout: Stdout):
     }
 
     /// A loop over a text's parts looks for each separator from where the last part ended, and
-    /// makes no list of them; `split` used as a list still makes one.
+    /// makes no list of them: compiled code itself where the separator is one letter, the runtime
+    /// where it's longer. `split` used as a list still makes one.
     #[test]
     fn a_loop_over_a_split_makes_no_list() -> Result<(), String> {
         let source = "def walked(text: str, stdout: Stdout):\n    mut count = 0\n    for part in text.split(\",\"):\n        count += len(part)\n    stdout.print(count)\n\ndef listed(text: str, stdout: Stdout):\n    parts = text.split(\",\")\n    stdout.print(len(parts))\n\ndef main(stdout: Stdout):\n    walked(\"a,b\", stdout)\n    listed(\"a,b\", stdout)\n";
         let walked = text_of(source, "walked")?;
-        assert!(walked.contains("@fennec_str_split_at_header("), "{walked}");
+        assert!(walked.contains("call i64 @fen_byte_from("), "{walked}");
+        crate::absent::assert_absent(&walked, "@fennec_str_split_at_header(", &walked);
         crate::absent::assert_absent(&walked, "@fennec_str_split_header(", &walked);
+        let longer = text_of(&source.replace("\",\"", "\", \""), "walked")?;
+        assert!(longer.contains("@fennec_str_split_at_header("), "{longer}");
+        crate::absent::assert_absent(&longer, "@fennec_str_split_header(", &longer);
         let listed = text_of(source, "listed")?;
         assert!(listed.contains("@fennec_str_split_header("), "{listed}");
         Ok(())

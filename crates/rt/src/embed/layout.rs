@@ -292,16 +292,6 @@ mod tests {
         finish();
     }
 
-    #[test]
-    fn numbers_format_without_a_temporary() {
-        let tables = Tables { shapes: vec![Rc::new(Element::Str)], ..Tables::default() };
-        start(tables, crate::Inputs::default());
-        let (two, comma) = with(|state| (heap::text_address(state, ".2f"), heap::text_address(state, ",")));
-        assert_eq!(text_of(strings::float_spec_text(1.5, two, 0, 0)), "1.50");
-        assert_eq!(text_of(strings::int_spec_text(1000, comma, 0, 0)), "1,000");
-        finish();
-    }
-
     /// These restate how the runtime lays out blocks, for code generators. They can't drift.
     #[test]
     fn the_offsets_match_the_runtime() {

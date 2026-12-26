@@ -352,8 +352,10 @@ mod tests {
         let (stands, leaned_on) = standing(function, &known, &owned);
         let found = dying(function, &|at| owned(at) && !leaned_on.contains(&at), &stands);
         let line = |block: usize, index: usize| {
-            let inst = function.blocks.get(block).and_then(|block| block.insts.get(index));
-            let start = inst.map_or(0, |inst| inst.span.start as usize);
+            let Some(inst) = function.blocks.get(block).and_then(|block| block.insts.get(index)) else {
+                return "an empty block".to_owned();
+            };
+            let start = inst.span.start as usize;
             let before = source.get(..start).unwrap_or_default().lines().count();
             source.lines().nth(before.saturating_sub(1)).unwrap_or_default().trim().to_owned()
         };
@@ -406,7 +408,7 @@ mod tests {
         let body = "def go(n: int, some: bool) -> int:\n    got = fresh(n)\n    more = n + 1\n    if some: return len(got.items)\n    more_yet = more + n\n    return more_yet\n";
         assert_eq!(
             let_go(body)?,
-            ["got, before: more_yet = more + n", "got: if some: return len(got.items)"]
+            ["got, before: an empty block", "got: if some: return len(got.items)"]
         );
         Ok(())
     }

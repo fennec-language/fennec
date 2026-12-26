@@ -868,7 +868,7 @@ pub extern "C" fn parallel_map_heavy(list: i64, body: MapBody, env: i64, element
 
 /// `fennec_parallel_keep(list, body, env, element) -> list`: `parallel_map`, for ranges that each put
 /// one thing in the result, all that they kept, as `[x for x in parallel(xs) if x > 0]`'s do. The
-/// result has at least a position a range, and few more (see [`Room::Ranges`]).
+/// result has at least a position a range, and few more (see `Room::Ranges`).
 pub extern "C" fn parallel_keep(list: i64, body: MapBody, env: i64, element: i64) -> i64 {
     run_map(list, body, env, element, (Weight::Light, Room::Ranges))
 }

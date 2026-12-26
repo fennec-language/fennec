@@ -33,8 +33,8 @@ enum Way {
 }
 
 /// Has a program change where it is what nothing reads there again: what a call is given (see
-/// [`give_away`]), and what's read out of a place that's written over next (see
-/// [`crate::written_over`]).
+/// `give_away`), and what's read out of a place that's written over next (see
+/// `written_over`).
 pub fn change_in_place(program: &mut Program) {
     let left_out = left_out(program);
     give_away(program, &left_out);

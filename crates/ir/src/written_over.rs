@@ -972,8 +972,8 @@ mod tests {
     const WORLD: &str = "enum Mode:\n    Empty\n    Many(held: list[int])\n\nstruct World:\n    mode: Mode\n    modes: list[Mode]\n    nums: list[int]\n    count: int\n\ndef shown(mode: Mode) -> int:\n    match mode:\n        case .Many(held): return len(held)\n        case _: return 0\n\ndef main(stdout: Stdout):\n    mut world = World(.Many([1]), [.Many([2])], [3], 0)\n";
 
     fn in_world(body: &str) -> Vec<String> {
-        let body: String = body.lines().map(|line| format!("    {line}\n")).collect();
-        let_go(&format!("{WORLD}{body}    stdout.print(world)\n"))
+        let body = body.replace('\n', "\n    ");
+        let_go(&format!("{WORLD}    {body}\n    stdout.print(world)\n"))
     }
 
     #[test]

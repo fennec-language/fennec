@@ -1123,6 +1123,52 @@ fn a_round_that_never_waits_makes_way_for_a_connection_that_arrives_meanwhile() 
     });
 }
 
+/// A worker with one short job after another looks at its poll between them now and then: often
+/// enough to answer a connection meanwhile, and no more often than it says, as a look takes longer
+/// than a short job.
+#[test]
+fn a_worker_running_short_jobs_looks_at_its_poll_now_and_then() {
+    use crate::embed::parallel::Pool;
+
+    /// Runs one job after another on `pool`, counting them, until `stop`.
+    fn jobs(pool: &'static Pool, ran: Arc<AtomicUsize>, stop: Arc<AtomicBool>) {
+        pool.push(Box::new(move || {
+            ran.fetch_add(1, Ordering::SeqCst);
+            if !stop.load(Ordering::SeqCst) {
+                jobs(pool, ran, stop);
+            }
+        }));
+    }
+    /// How many times the pool's one worker has looked at its poll.
+    fn polls(pool: &Pool) -> usize {
+        let (sent, count) = std::sync::mpsc::channel();
+        pool.run_on(0, Box::new(move |io| sent.send(io.polls).unwrap()));
+        count.recv().unwrap()
+    }
+    let pool = crate::embed::parallel::with_setup(1, &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
+    run_on(pool, &echo(), move |address| {
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let (ran, stop) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+        jobs(pool, Arc::clone(&ran), Arc::clone(&stop));
+        wait_until("the jobs to run", || ran.load(Ordering::SeqCst) > 0);
+        let (began, polled_before, ran_before) =
+            (std::time::Instant::now(), polls(pool), ran.load(Ordering::SeqCst));
+        stream.write_all(b"ping\n").unwrap();
+        let mut back = String::new();
+        let answered = reader.read_line(&mut back);
+        wait_until("a thousand jobs more", || ran.load(Ordering::SeqCst) > ran_before + 1000);
+        let (polled, took) = (polls(pool) - polled_before, began.elapsed());
+        stop.store(true, Ordering::SeqCst);
+        assert!(answered.is_ok(), "the connection wasn't answered while the jobs ran: {answered:?}");
+        assert_eq!(back, "ping\n");
+        let most = took.as_nanos() / super::BETWEEN_POLLS.as_nanos() + 1;
+        assert!(polled > 0 && polled as u128 <= most, "it looked {polled} times in {took:?}");
+        goodbye(&mut stream, &mut reader);
+    });
+}
+
 /// A round lingering on a client that sends flat out makes way as it reads, so on a single worker
 /// another connection is answered long before the linger's 2 seconds are up. Its reads never found
 /// the client quiet, and only then did it park, so the other waited for all of them. The reads are

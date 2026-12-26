@@ -121,11 +121,11 @@ impl<'a> Lowering<'a> {
         }
         let lowered = self.expr(value)?;
         let lowered = self.coerce(lowered, &item, span)?;
-        self.yield_operand(lowered);
-        Ok(())
+        self.yield_operand(lowered, span)
     }
 
-    pub(super) fn yield_operand(&mut self, value: Operand) {
+    pub(super) fn yield_operand(&mut self, value: Operand, span: Span) -> Lowered<()> {
+        let waiting = self.put_back_to_wait(span)?;
         let block = self.current;
         let next = self.new_block();
         self.finish(Terminator::Jump(next));
@@ -133,6 +133,7 @@ impl<'a> Lowering<'a> {
         if let Some(generating) = &mut self.generating {
             generating.yields.push(Yield { block, value, next, abandonable: false });
         }
+        self.read_after_waiting(&waiting, span)
     }
 
     /// `intrinsics.abandoning()`, asked right after a `yield` inside a `with` source's block:
@@ -571,7 +572,7 @@ impl<'a> Lowering<'a> {
             } else {
                 inner.narrowed_as(item, (&held, wanted), span)?
             };
-            inner.yield_operand(fitted);
+            inner.yield_operand(fitted, span)?;
             Ok(())
         })?;
         lifted.end_function(span)?;
@@ -610,7 +611,7 @@ impl<'a> Lowering<'a> {
             inner.emit(InstKind::MakeTuple { dest, items: fields }, span);
             let lhs = Operand::Local(count);
             inner.emit(InstKind::Binary { dest: count, op: BinOp::Add, lhs, rhs: Operand::Int(1) }, span);
-            inner.yield_operand(Operand::Local(dest));
+            inner.yield_operand(Operand::Local(dest), span)?;
             Ok(())
         })?;
         lifted.end_function(span)?;
@@ -682,7 +683,7 @@ impl<'a> Lowering<'a> {
             let dest = inner.temporary(tuple_ty);
             let fields = vec![Operand::Local(item), Operand::Local(taken)];
             inner.emit(InstKind::MakeTuple { dest, items: fields }, span);
-            inner.yield_operand(Operand::Local(dest));
+            inner.yield_operand(Operand::Local(dest), span)?;
             Ok(())
         })?;
         lifted.end_function(span)?;

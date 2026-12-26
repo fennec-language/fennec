@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 use fennec_syntax::{Arg, Expr, ExprKind, Module, Pattern, REF, Span, Stmt, StmtKind, TypeExpr};
 
 use crate::checker::Checker;
-use crate::lend_lowering::{assign, here, name, stmt};
+use crate::lend_lowering::{assign, here, name};
 use crate::loops::{Place, place};
 use crate::types::Type;
 
@@ -279,6 +279,21 @@ const STANDS: &str = ".";
 /// anything a `T` can be, whatever is known of what it was given.
 const FORGETS: &str = "..";
 
+/// The name in what says which item a loop's turn is for, which no program can write.
+const TURN: &str = "...";
+
+/// `ref ... = items[at]`, at the start of a turn of a loop that changes its items where they are. The
+/// next check takes it as it does `known_from_here`'s.
+pub(crate) fn turn_for(item: Expr, span: Span) -> Stmt {
+    let written = TypeExpr { name: REF.to_owned(), args: Vec::new(), optional: false, span: here(span) };
+    assign(TURN, item, true, Some(written))
+}
+
+/// The item in what `turn_for` writes.
+pub(crate) fn item_of_turn(each: &Stmt) -> Option<&Expr> {
+    each.kind.local_ref().filter(|(name, _)| *name == TURN).map(|(_, item)| item)
+}
+
 /// `..: T = place`, for the next check alone, as `known_from_here` is. With no type, `place` is as it
 /// was, and what's known of its fields is forgotten.
 pub(crate) fn anything_from_here(place: &Expr, ty: Option<TypeExpr>) -> Stmt {
@@ -306,7 +321,7 @@ pub(crate) fn named_ref(each: &Stmt) -> Option<(&str, &Expr)> {
 /// Whether a statement is what a `ref` written in left behind, or says to forget what's known of a
 /// place: nothing runs for either.
 pub(crate) fn stands_in(each: &Stmt) -> bool {
-    forgets(each) || each.kind.local_ref().is_some_and(|(name, _)| name == STANDS)
+    forgets(each) || each.kind.local_ref().is_some_and(|(name, _)| name == STANDS || name == TURN)
 }
 
 /// `for ref item in items:` written in as a loop by position or `Id`, the indexes `items` is
@@ -335,9 +350,10 @@ fn by_place(each: &Stmt, through: Through) -> Option<Vec<Stmt>> {
     });
     let index = Box::new(name(&count, span));
     let item = Expr { kind: ExprKind::Index { object: Box::new(respanned(&items)), index }, span };
-    body.insert(0, known_from_here(&item, span));
+    body.insert(0, turn_for(standing_for(&item), span));
     let kind = StmtKind::For { names: vec![count], is_mut: false, iter: looped, body };
-    held.push(stmt(kind, span));
+    // A `where` rule broken as a turn ends is shown at the loop.
+    held.push(Stmt { kind, span });
     Some(held)
 }
 

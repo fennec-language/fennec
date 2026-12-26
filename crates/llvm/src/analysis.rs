@@ -3293,13 +3293,10 @@ fn settle_place_takes(function: &Function, known: &mut Analysis) {
 /// is read in, and the append comes in a later one: `x` is then every block between the two
 /// ([`blocks_before_append`]), and each has to leave them as they are.
 fn find_path_takes(function: &Function, changes: Changes<'_>, known: &mut Analysis) {
-    let steady = |operand: &Operand, known: &Analysis| match operand {
-        // A number or a string written out: a list's position, or a dict's key.
-        Operand::Int(_) | Operand::Str(_) => true,
-        Operand::Local(local) => {
-            known.writes.get(local.0).copied().unwrap_or(0) <= 1 || known.given_back.contains(&local.0)
-        }
-        _ => false,
+    let writes_to = |inst: &InstKind, wanted: LocalId| {
+        let mut writes = false;
+        visit(inst, |_| {}, |local| writes |= local == wanted);
+        writes
     };
     // A lock's handle is a root only when the lock saves what it changes: the take asks its log.
     let saving = crate::rollback::saving_handles(function);
@@ -3358,15 +3355,25 @@ fn find_path_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
             if crate::rollback::is_lock_handle(function, root) && !saving.contains(&root.0) {
                 continue;
             }
-            if !steady(&index, known) || !known.borrowed.contains(&item.0) {
+            if !known.borrowed.contains(&item.0) {
                 continue;
             }
             // What's worked out for the append before it stands by: it may read the root, but
             // changes neither it nor the index, and touches nothing read on the way to the field.
             let index_local = match &index {
                 Operand::Local(local) => Some(*local),
-                _ => None,
+                // A number or a string written out: a list's position, or a dict's key.
+                Operand::Int(_) | Operand::Str(_) => None,
+                _ => continue,
             };
+            // The index is the same all the way, from the item's being read to its being put back. It
+            // can be written elsewhere, as a loop's name is that a generator gets back after a `yield`.
+            let moves_index = |inst: &InstKind| index_local.is_some_and(|index| writes_to(inst, index));
+            let since_item = block.insts.get(..at).unwrap_or_default().iter().rev();
+            if since_item.take_while(|inst| !writes_to(&inst.kind, *item)).any(|inst| moves_index(&inst.kind))
+            {
+                continue;
+            }
             let on_the_way: Vec<LocalId> = [*dest, *item].into_iter().chain(chain.iter().copied()).collect();
             let stands_by = |inst: &InstKind| {
                 let (mut read, mut written) = (Vec::new(), Vec::new());
@@ -3409,6 +3416,7 @@ fn find_path_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
             };
             for (after, next) in rest.iter().enumerate() {
                 match &next.kind {
+                    other if moves_index(other) => break,
                     InstKind::Builtin { name, args, .. }
                         if name == "list.append"
                             && args.first() == Some(&Operand::Local(*dest))

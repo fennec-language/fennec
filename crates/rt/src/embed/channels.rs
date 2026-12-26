@@ -16,7 +16,7 @@
 //!   one receiver each (see `every`).
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -55,12 +55,13 @@ struct Channel {
     size: usize,
     /// Its name, in a recording or a replay, where what's done to it is logged and replayed in turn.
     replay: Option<Arc<str>>,
-    queue: Mutex<Queue>,
+    queue: Apart<Mutex<Queue>>,
+    ahead: Apart<Ahead>,
     /// For waits that block their thread: `Queue::asleep` says how many are in one.
     changed: Condvar,
     /// Whether it's been freed, and is gone from `CHANNELS`: a thread that found it before, and kept
     /// it to find again, takes it for gone as `CHANNELS` would.
-    freed: std::sync::atomic::AtomicBool,
+    freed: AtomicBool,
     /// For tests: how many times it's told the threads asleep on it to look again.
     #[cfg(test)]
     told: AtomicI64,
@@ -74,9 +75,40 @@ struct Channel {
     taken: [std::sync::atomic::AtomicU64; 2],
 }
 
+/// Something in cache lines of its own, so a thread that changes it doesn't take what's beside it
+/// from another's cache: 128 bytes, as an ARM Mac's lines are, and as Intel's come in pairs.
+#[derive(Default)]
+#[repr(align(128))]
+struct Apart<T>(T);
+
+/// The messages receivers have taken off the queue ahead of time, all there were when this ran out,
+/// and take one by one from here.
+///
+/// A sender and a receiver on two processor cores took turns with the queue's lock for every
+/// message, and the wait for its cache line to cross each time was a third of `chat_server`'s time.
+/// They're still the channel's: any receiver takes the oldest, they count toward what it holds, and
+/// a receiver that ends leaves them here. A recording or a replay takes each from the queue instead,
+/// as its log has the sends and receives in the order they held it, and so does a channel to
+/// `.Every`, whose messages stay in its queue.
+#[derive(Default)]
+struct Ahead {
+    /// Locked before the queue by whoever locks both.
+    messages: Mutex<Ring>,
+    /// How many there are, for a sender to read without the lock. It only goes up with the queue
+    /// held.
+    count: AtomicUsize,
+    /// Whether a sender found the channel full, and may wait for room: whoever takes a message
+    /// then looks at the queue for it. A sender sets it, with the queue held, before it last reads
+    /// `count`, and a receiver changes `count` before it reads this, so one of them sees the other.
+    wanted: AtomicBool,
+}
+
 #[derive(Default)]
 struct Queue {
     messages: Ring,
+    /// `Ahead::count` as last seen: there are no more than that. Room is counted by it until that
+    /// says there's none, so a send reads the count, which each receive changes, now and then.
+    ahead: usize,
     closed: bool,
     /// Parked tasks waiting for room, and for a message, to wake when there may be one.
     senders: Vec<Waiter>,
@@ -277,26 +309,82 @@ fn kept_to_find(channel: i64) -> bool {
     )
 }
 
-impl Channel {
-    /// Its queue, held. A sender and a receiver on two threads take it in turn for a push or a
-    /// pop, so it's let go of almost at once: a thread that finds it held tries again a few times
-    /// before it waits, as a wait goes through the system both to sleep and to be woken.
-    fn queue(&self) -> MutexGuard<'_, Queue> {
-        for _ in 0..QUEUE_TRIES {
-            match self.queue.try_lock() {
-                Ok(queue) => return queue,
-                Err(TryLockError::Poisoned(queue)) => return queue.into_inner(),
-                Err(TryLockError::WouldBlock) => std::hint::spin_loop(),
-            }
+/// What's in one of a channel's locks, held. It's let go of almost at once, after a push or a pop:
+/// a thread that finds it held tries again a few times before it waits, as a wait goes through the
+/// system both to sleep and to be woken.
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    for _ in 0..QUEUE_TRIES {
+        match lock.try_lock() {
+            Ok(held) => return held,
+            Err(TryLockError::Poisoned(held)) => return held.into_inner(),
+            Err(TryLockError::WouldBlock) => std::hint::spin_loop(),
         }
-        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Channel {
+    /// Its queue, held.
+    fn queue(&self) -> MutexGuard<'_, Queue> {
+        held(&self.queue.0)
     }
 
     /// Its queue, held, when a message can go in now: it's open, has room, and isn't one to
     /// `.Every`, whose sends don't wait for room.
     fn room(&self) -> Option<MutexGuard<'_, Queue>> {
-        let queue = self.queue();
-        (!queue.closed && queue.every.is_none() && queue.messages.len() < self.size).then_some(queue)
+        let mut queue = self.queue();
+        (!queue.closed && queue.every.is_none() && self.has_room(&mut queue)).then_some(queue)
+    }
+
+    /// Whether `queue`, its own, has room for a message more.
+    #[inline]
+    fn has_room(&self, queue: &mut Queue) -> bool {
+        if queue.messages.len() + queue.ahead < self.size {
+            return true;
+        }
+        queue.ahead = self.ahead.0.count.load(Ordering::SeqCst);
+        !self.is_full(queue)
+    }
+
+    /// Whether it holds as many messages as it can, with `queue`, its own, held. If it does, the
+    /// next message taken looks for whoever waits for room.
+    fn is_full(&self, queue: &Queue) -> bool {
+        let full = || queue.messages.len() + self.ahead.0.count.load(Ordering::SeqCst) >= self.size;
+        full() && {
+            self.ahead.0.wanted.store(true, Ordering::SeqCst);
+            full()
+        }
+    }
+
+    /// Takes the oldest message with `take`, which gives back `None` when there's none. Then the
+    /// queue's given back, held, for the receiver to wait on.
+    #[inline]
+    fn take<T>(&self, take: impl Fn(&mut Ring) -> Option<T>) -> Result<T, MutexGuard<'_, Queue>> {
+        if self.replay.is_some() {
+            let mut queue = self.queue();
+            let Some(message) = take(&mut queue.messages) else { return Err(queue) };
+            self.taken_from(queue, 1);
+            return Ok(message);
+        }
+        let Ahead { messages, count, wanted } = &self.ahead.0;
+        let mut ahead = held(messages);
+        if let Some(message) = take(&mut ahead) {
+            count.store(ahead.len(), Ordering::SeqCst);
+            drop(ahead);
+            if wanted.load(Ordering::SeqCst) {
+                self.taken_from(self.queue(), 0);
+            }
+            return Ok(message);
+        }
+        let mut queue = self.queue();
+        let all = queue.messages.len();
+        std::mem::swap(&mut *ahead, &mut queue.messages);
+        let Some(message) = take(&mut ahead) else { return Err(queue) };
+        queue.ahead = ahead.len();
+        count.store(queue.ahead, Ordering::SeqCst);
+        drop(ahead);
+        self.taken_from(queue, all);
+        Ok(message)
     }
 
     /// A message was just added to `queue`, its own: a send went through, and whoever waits for one
@@ -333,14 +421,20 @@ impl Channel {
         self.tell(asleep);
     }
 
-    /// A message was just taken from `queue`, its own: whoever waits for room is woken, with the
-    /// queue let go of.
+    /// A message was just taken, and `taken` of them from `queue`, its own: whoever waits for room
+    /// is woken, with the queue let go of.
     #[inline]
-    fn taken_from(&self, mut queue: MutexGuard<'_, Queue>) {
+    fn taken_from(&self, mut queue: MutexGuard<'_, Queue>, taken: usize) {
         #[cfg(any(test, feature = "threads"))]
         {
-            queue.taken_since += 1;
+            queue.taken_since += taken;
             queue.soon = None;
+        }
+        #[cfg(not(any(test, feature = "threads")))]
+        let _ = taken;
+        // Everyone waiting for room is told below, and says so again if there's still none.
+        if self.ahead.0.wanted.load(Ordering::Relaxed) {
+            self.ahead.0.wanted.store(false, Ordering::Relaxed);
         }
         met(self, "receive", DONE);
         let waiting = self.take_notes(&mut queue, Side::Sending);
@@ -357,8 +451,10 @@ impl Channel {
         let open = !queue.closed && !self.freed.load(Ordering::Acquire);
         open && match (side, listener) {
             (Side::Receiving, Some(listener)) => every::caught_up(queue, listener),
-            (Side::Receiving, None) => queue.messages.is_empty(),
-            (Side::Sending, _) => queue.messages.len() >= self.size,
+            (Side::Receiving, None) => {
+                queue.messages.is_empty() && self.ahead.0.count.load(Ordering::SeqCst) == 0
+            }
+            (Side::Sending, _) => self.is_full(queue),
         }
     }
 
@@ -428,9 +524,10 @@ pub extern "C" fn channel_new(size: i64) -> i64 {
         number,
         size,
         replay: crate::replay::place("c"),
-        queue: Mutex::new(Queue::default()),
+        queue: Apart::default(),
+        ahead: Apart::default(),
         changed: Condvar::new(),
-        freed: std::sync::atomic::AtomicBool::new(false),
+        freed: AtomicBool::new(false),
         #[cfg(test)]
         told: AtomicI64::new(0),
         to_every: false,
@@ -498,7 +595,7 @@ fn send_on(channel: &Arc<Channel>, message: Message, timeout_ns: i64) -> i64 {
             channel.tell(asleep);
             return DONE;
         }
-        if queue.messages.len() < channel.size {
+        if channel.has_room(&mut queue) {
             if let Some(message) = message.take() {
                 queue.messages.push(message);
             }
@@ -545,8 +642,8 @@ fn next(channel: i64, timeout_ns: i64) -> Result<Message, i64> {
     next_by(channel, timeout_ns, Ring::pop)
 }
 
-/// [`next`], for a channel's own number, with how to take the oldest message off its queue: `take`
-/// runs with the queue held, and gives back `None` when it's empty.
+/// [`next`], for a channel's own number, with how to take the oldest message out of a ring of them:
+/// `take` runs with the ring held, and gives back `None` when it's empty.
 #[inline]
 fn next_by<T>(channel: i64, timeout_ns: i64, take: impl Fn(&mut Ring) -> Option<T>) -> Result<T, i64> {
     let Some(channel) = find(channel) else { return Err(CLOSED) };
@@ -569,11 +666,10 @@ fn next_by<T>(channel: i64, timeout_ns: i64, take: impl Fn(&mut Ring) -> Option<
     };
     let deadline = deadline(timeout_ns);
     loop {
-        let mut queue = channel.queue();
-        if let Some(message) = take(&mut queue.messages) {
-            channel.taken_from(queue);
-            return Ok(message);
-        }
+        let queue = match channel.take(&take) {
+            Ok(message) => return Ok(message),
+            Err(queue) => queue,
+        };
         if queue.closed {
             met(&channel, "receive", CLOSED);
             return Err(CLOSED);
@@ -693,10 +789,13 @@ pub extern "C" fn channel_free(channel: i64) {
     every::forget(channel);
     let Some(channel) = channels(|channels| channels.remove(&channel)) else { return };
     channel.freed.store(true, Ordering::Release);
+    let mut ahead = held(&channel.ahead.0.messages);
     let mut queue = channel.queue();
     queue.closed = true;
     // Its room goes with what's in it, as a thread that found it may keep the channel a while.
-    let left = std::mem::take(&mut queue.messages);
+    let left = [std::mem::take(&mut *ahead), std::mem::take(&mut queue.messages)];
+    channel.ahead.0.count.store(0, Ordering::SeqCst);
+    drop(ahead);
     if let Some(every) = &mut queue.every {
         every.forget_all();
     }
@@ -706,7 +805,7 @@ pub extern "C" fn channel_free(channel: i64) {
     wake(senders);
     wake(receivers);
     channel.changed.notify_all();
-    for message in left.into_messages() {
+    for message in left.into_iter().flat_map(Ring::into_messages) {
         let_go(Some(message));
     }
 }

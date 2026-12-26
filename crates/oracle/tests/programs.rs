@@ -8118,3 +8118,29 @@ fn a_part_read_through_a_types_own_index_keeps_what_its_value_changes() {
         prints(&types.replace("LINE", line), wanted);
     }
 }
+
+/// A rule broken in a `case` with `ref` stops the program at the change, though the value goes back
+/// where it was after that, which breaks the rule again.
+#[test]
+fn a_rule_broken_in_a_ref_case_is_said_where_it_broke() {
+    let (printed, ended) = ran("
+        struct Unit:
+            nums: list[int] where len(nums) != 0
+
+        enum Mode:
+            Off
+            On(unit: Unit)
+
+        def main(stdout: Stdout):
+            mut mode: Mode = .On(Unit([1]))
+            match mode:
+                case .Off: pass
+                case .On(ref unit):
+                    stdout.print('before')
+                    unit.nums.clear()
+            stdout.print(mode)
+        ");
+    assert_eq!(printed, "before\n");
+    let said = "this breaks the `where` rule on `Unit.nums`\n  --> test.fen:14:13\n";
+    assert!(matches!(&ended, Ended::Stopped(stopped) if stopped.contains(said)), "{ended:?}");
+}

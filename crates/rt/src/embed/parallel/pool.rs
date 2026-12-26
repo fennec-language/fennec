@@ -337,7 +337,7 @@ impl Pool {
                 }
                 idle = 0;
                 due = true;
-                io.poll_now();
+                io.poll_between_jobs();
             } else if io.has_ready() {
                 idle = 0;
                 // A task that made way at a tick is ready again at once: the poll's looked at
@@ -544,7 +544,7 @@ impl Pool {
     }
 
     /// Adds a job: to this worker's own deque on one of its workers, else to the shared queue.
-    pub(super) fn push(&self, job: Job) {
+    pub(in crate::embed) fn push(&self, job: Job) {
         let left = OWN.with_borrow(|own| match own {
             Some(own) if WORKER.get() => {
                 own.push(job);

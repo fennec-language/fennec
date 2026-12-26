@@ -269,7 +269,8 @@ fn is_on_an_optional_union_asks_for_none_first() {
         )
     };
     let asked = program("thing is Walker");
-    assert_eq!(problems(&asked).first().map(String::as_str), Some("this might be None @ thing"));
+    // Said once: what the `if` holds is a `Walker`, as it was asked about.
+    assert_eq!(problems(&asked), ["this might be None @ thing"]);
     assert_eq!(
         helps(&asked).first().map(String::as_str),
         Some("ask that first, as `thing is not None and thing is Walker`")

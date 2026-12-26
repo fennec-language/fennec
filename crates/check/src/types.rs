@@ -700,10 +700,14 @@ impl fmt::Display for Type {
             Type::Arrow(params, ret) => {
                 let params: Vec<String> = params.iter().map(ToString::to_string).collect();
                 match ret.as_ref() {
-                    // A function type that can fail reads as it's written, `() -> int fails Broken`.
-                    Type::Result(value, error) => {
-                        write!(f, "({}) -> {value} fails {error}", params.join(", "))
-                    }
+                    // A function type that can fail reads as it's written, `() -> int fails Broken`,
+                    // and so does a generator's, whose items fail with the same.
+                    Type::Result(value, error) => match value.as_ref() {
+                        Type::Iterator(item, Some(failure)) if failure == error => {
+                            write!(f, "({}) -> Iterator[{item}] fails {error}", params.join(", "))
+                        }
+                        value => write!(f, "({}) -> {value} fails {error}", params.join(", ")),
+                    },
                     _ => write!(f, "({}) -> {ret}", params.join(", ")),
                 }
             }

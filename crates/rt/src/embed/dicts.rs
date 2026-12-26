@@ -2229,10 +2229,45 @@ pub extern "C" fn popped() -> i64 {
     POPPED.replace(0).cast_signed()
 }
 
+/// The most slots a dict keeps through `clear` for each entry it had used. One that once held far
+/// more than it does now is made anew, small, so clearing it takes time in proportion to what's
+/// in it and not to the most it ever held.
+const SLOTS_KEPT: usize = 32;
+
+/// Empties the dict at `at` in its own block, letting go of what its entries hold. `None`, with
+/// nothing changed, for one that has another owner, one a lock's log has, whose words it may have
+/// to put back, and one with far more room than it uses.
+fn emptied(state: &mut State, at: u64) -> Option<()> {
+    let block = state.heap.block(at)?;
+    if !state.heap.is_alone(at, block) {
+        return None;
+    }
+    let layout = layout(state, block)?;
+    let (start, used) = (entries_at(block), entries_used(block));
+    let slots = usize::try_from(*block.get(4)?).ok()? + 1;
+    if slots > MIN_SLOTS.max(used * SLOTS_KEPT) {
+        return None;
+    }
+    let live = entries(block, layout.width());
+    let block = state.heap.block_mut(at)?;
+    block.get_mut(DICT_HEADER_WORDS..start + used * layout.width())?.fill(0);
+    block.get_mut(2..4)?.fill(0);
+    for entry in live.chunks_exact(layout.width()) {
+        release_entry(state, layout, entry);
+    }
+    Some(())
+}
+
 /// `set.clear()`: takes over the set's owner and gives back an empty set's.
+///
+/// One nothing else holds is emptied where it is and keeps its room, as a list does, so one filled
+/// and cleared every frame allocates only until it has room for what it holds.
 pub extern "C" fn set_clear(set: i64) -> i64 {
     super::made_with("fennec_set_clear", |state| {
         let at = u64::try_from(set).unwrap_or(0);
+        if emptied(state, at).is_some() {
+            return set;
+        }
         let shape = state.heap.block(at).and_then(shape_word).unwrap_or(0);
         release(state, at);
         let width = shape_layout(state, shape).map_or(ENTRY_WORDS, Layout::width);

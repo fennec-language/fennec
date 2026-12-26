@@ -266,7 +266,8 @@ fn a_list_a_loop_also_empties_gets_no_room_for_every_turn() -> std::io::Result<(
     std::fs::remove_dir_all(&dir)
 }
 
-const BATCHES: &str = r#"def emptied(ref batch: list[int]) -> int:
+const BATCHES: &str = "\
+def emptied(ref batch: list[int]) -> int:
     total = sum(batch)
     batch.clear()
     return total
@@ -306,7 +307,7 @@ def last_five(turns: int) -> int:
 
 def main(stdout: Stdout):
     stdout.print(cleared(1_000_000), given(1_000_000), taken_from(1_000_000), last_five(1_000_000))
-"#;
+";
 
 /// `u64`s sort as unsigned numbers natively, those past `int`'s top after the rest: by themselves,
 /// in place, by a key, and as a tuple's first item. `f32`s sort as the floats they are, and both

@@ -60,6 +60,7 @@ mod idmaps;
 mod index;
 mod json;
 mod kept;
+mod unmade;
 pub use kept::{
     AnalysesCheck, KeptForNext, analyses_kept_and_checked, analyses_used_again, keep_analyses_between_builds,
     keep_from_bytes, keeps_between_builds, kept_to_bytes, use_kept_analyses, wait_for_analyses_check,
@@ -104,6 +105,7 @@ pub use entry::{Image, entry, tests_entry};
 pub use failure_checks::unchecked_failures;
 pub use fennec_layout::Layouts;
 pub use parallel::{uses_launch, uses_parallel, uses_serve, uses_tls};
+pub use unmade::unmade;
 pub use waits::{Waits, Why, may_wait};
 
 /// What a build does with a check the compiler proved can't fail.

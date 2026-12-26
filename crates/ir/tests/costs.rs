@@ -335,3 +335,28 @@ fn a_copy_a_generator_holds_is_said_in_words() {
     let said = copies(source).unwrap();
     assert_eq!(said, ["`more` is copied here, since a generator still holds it and is used again"]);
 }
+
+/// A `with`'s source written in where it's called, and what a `lock` holds, are named apart from the
+/// program's own names. What's said of them has the names the program wrote.
+#[test]
+fn a_name_the_compiler_made_is_shown_as_the_program_wrote_it() {
+    let source = "def opened(names: list[str]) -> with list[str]:\n    mut mine = names\n    \
+                  mine.append(\"more\")\n    lend mine\n\n\
+                  def main(stdout: Stdout):\n    names = [\"a\"]\n    with opened(names) as mine:\n        \
+                  stdout.print(len(mine))\n    with opened([\"b\"]) as mine:\n        \
+                  stdout.print(len(mine), names)\n";
+    let copied = copies(source).unwrap();
+    assert!(copied.iter().any(|message| message.starts_with("`mine` is copied here")), "{copied:?}");
+    assert!(copied.iter().all(|message| !message.contains("__")), "{copied:?}");
+}
+
+/// A list of a type with its own order is sorted by library functions a program can't name. Together
+/// they're what the call reaches, said once.
+#[test]
+fn library_functions_a_program_cant_name_arent_named() {
+    let source = "struct Money:\n    cents: int\n\n    def <(self, other: Money) -> bool:\n        \
+                  return self.cents < other.cents\n\n\
+                  def least(items: list[Money]) -> int:\n    return sorted(items)[0].cents\n";
+    let said = allocations(source).unwrap();
+    assert_eq!(said, [("what this calls may allocate".to_owned(), 0)]);
+}

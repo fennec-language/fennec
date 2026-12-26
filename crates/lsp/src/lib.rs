@@ -37,8 +37,9 @@ mod text;
 mod typed;
 mod wire;
 
+use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
-use std::sync::mpsc::{self, TryRecvError};
+use std::sync::mpsc;
 
 pub use json::Json;
 pub use session::Session;
@@ -53,6 +54,10 @@ pub use wire::{read, write};
 /// sent meanwhile, as the hovers and outlines an editor asks for on opening a file, from what the
 /// checker found. So `input` is read on a thread of its own, which is left reading once the
 /// session ends: whatever runs this closes `input`, or ends, to stop it.
+///
+/// Someone typing changes a file faster than a check of it takes, so only the newest text of those
+/// waiting is checked, and a request the editor has called off meanwhile is worked out for no one:
+/// otherwise the mistakes shown fall further behind the text with each key.
 pub fn serve(input: impl BufRead + Send + 'static, output: &mut dyn Write) -> io::Result<bool> {
     let (sender, received) = mpsc::channel();
     let mut input = input;
@@ -66,18 +71,28 @@ pub fn serve(input: impl BufRead + Send + 'static, output: &mut dyn Write) -> io
         }
     });
     let mut session = Session::staged();
+    let mut waiting = VecDeque::new();
     loop {
-        let message = match received.try_recv() {
-            Ok(message) => message,
-            Err(TryRecvError::Empty) if session.pending() => {
+        waiting.extend(received.try_iter());
+        for answer in called_off(&mut waiting) {
+            write(output, &answer)?;
+        }
+        let message = match waiting.pop_front() {
+            Some(message) => message,
+            None if session.pending() => {
                 for answer in session.finish() {
                     write(output, &answer)?;
                 }
                 continue;
             }
-            Err(_) => received.recv().unwrap_or(Ok(None)),
+            None => received.recv().unwrap_or(Ok(None)),
         };
         let Some(message) = message? else { return Ok(false) };
+        if let Some(Ok(Some(next))) = waiting.front()
+            && replaces(next, &message)
+        {
+            continue;
+        }
         for answer in session.handle(&message) {
             write(output, &answer)?;
         }
@@ -85,4 +100,38 @@ pub fn serve(input: impl BufRead + Send + 'static, output: &mut dyn Write) -> io
             return Ok(session.shut_down());
         }
     }
+}
+
+/// A message as the thread that reads them hands it over.
+type Received = io::Result<Option<Json>>;
+
+/// The document a `didChange` gives a new text, and None for any other message. Documents are
+/// synced whole, so that's all of its text.
+fn retyped(message: &Json) -> Option<&str> {
+    let changes = message.at(&["params", "contentChanges"]).and_then(Json::as_array)?;
+    changes.last()?.get("text")?.as_str()?;
+    let is_retyped = message.get("method").and_then(Json::as_str) == Some("textDocument/didChange");
+    is_retyped.then(|| message.at(&["params", "textDocument", "uri"])?.as_str()).flatten()
+}
+
+/// Whether `next` gives the document `message` changes a newer text, so nothing would see the older.
+fn replaces(next: &Json, message: &Json) -> bool {
+    retyped(message).is_some_and(|uri| retyped(next) == Some(uri))
+}
+
+/// Takes out each request that's waiting along with the editor's word to call it off, and gives
+/// back the protocol's answer to it. One that's been answered by then has nothing to call off.
+fn called_off(waiting: &mut VecDeque<Received>) -> Vec<Json> {
+    let field = |message: &Received, name: &str| message.as_ref().ok()?.as_ref()?.get(name).cloned();
+    let call_off = Json::string("$/cancelRequest");
+    let mut answers = Vec::new();
+    while let Some(at) = waiting.iter().position(|sent| field(sent, "method").as_ref() == Some(&call_off)) {
+        let Some(Ok(Some(called))) = waiting.remove(at) else { continue };
+        let Some(id) = called.at(&["params", "id"]).cloned() else { continue };
+        let request = waiting.iter().take(at).position(|sent| field(sent, "id").as_ref() == Some(&id));
+        if request.is_some_and(|request| waiting.remove(request).is_some()) {
+            answers.push(session::called_off(id));
+        }
+    }
+    answers
 }

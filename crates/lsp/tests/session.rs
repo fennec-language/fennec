@@ -360,6 +360,19 @@ fn lints_and_copies_show_with_their_rules_and_fixes() {
     assert_eq!(edits.as_array().unwrap()[0].get("newText"), Some(&Json::string("")));
 }
 
+/// What may copy shows in a function whose body checking writes in again, as the one with a
+/// `_ = ...` is, where it was written: its place was in the copy, so it was left out.
+#[test]
+fn copies_show_in_a_function_that_drops_a_value() {
+    let mut editor = Editor::new("copied_body").unwrap();
+    let text = "def one() -> int:\n    return 1\n\ndef main(stdout: Stdout):\n    mut items = [1]\n    \
+                held = items\n    items.append(2)\n    _ = one()\n    stdout.print(len(held), len(items))\n";
+    let published = editor.open("src/main.fen", text);
+    let in_main = for_file(&published, "main.fen").unwrap();
+    assert_eq!(codes(in_main), ["copies"], "{:?}", messages(in_main));
+    assert_eq!(line_of(&in_main[0]), 6);
+}
+
 /// The server's session publishes a program's mistakes as soon as the checker has found them, and
 /// what the linter finds and what may copy, which take longer, once it's done: a program with a
 /// mistake has nothing more to show. A code action, which may be a lint's fix, waits for them.

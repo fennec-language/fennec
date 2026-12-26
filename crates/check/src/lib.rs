@@ -40,7 +40,7 @@ mod fields;
 mod function;
 pub use fields::{each_field_type, fields_of};
 pub use lend_lowering::held_by_a_with;
-pub use lock_lowering::held_name;
+pub use lock_lowering::{held_name, place_as_written};
 mod generic;
 mod generic_copies;
 mod gone;
@@ -1939,15 +1939,20 @@ impl Checked {
         Signatures { types: self.types, ..self.signatures }.without_literal()
     }
 
-    /// Writes into `module`, a copy of the one checked, what `check_and_resolve` would, and gives
-    /// back the signatures lowering takes: a program checked with `check_typed` can then be
-    /// lowered without being checked twice.
+    /// Writes into `module`, a copy of the one checked, what `check_to_lower` would, and gives back
+    /// the signatures lowering takes: a program checked with `check_typed` can then be lowered
+    /// without what's written being checked twice. What's written in is checked with only what the
+    /// program reaches of the standard library, which would otherwise take most of the time an
+    /// editor waits for a small program's lints.
     ///
     /// # Errors
     ///
     /// When the program as lowering rewrote it doesn't check, which is the compiler's mistake.
     pub fn resolve(&self, module: &mut Module) -> Result<Signatures, Vec<Diagnostic>> {
-        resolved(module, self.clone(), checker::Scope::Everything)
+        lend_lowering::start_program();
+        // The check named some of what's written apart, as each `_`, and what it found goes by those.
+        let _ = own_types_apart(module);
+        resolved(module, self.clone(), checker::Scope::ReachedWithFields)
     }
 }
 

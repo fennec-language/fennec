@@ -320,6 +320,10 @@ fn tuples_are_indexed_and_sliced_with_numbers_written_out() {
             "a tuple's slice needs its positions written as numbers @ pair[at:]",
         ]
     );
+    assert_eq!(
+        in_main("for item in ():\n            stdout.print(item)"),
+        ["there's nothing in `()` to loop over @ ()"]
+    );
 }
 
 #[test]

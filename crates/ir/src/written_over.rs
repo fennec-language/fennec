@@ -313,6 +313,9 @@ struct Looked<'f> {
     from: HashMap<LocalId, Vec<LocalId>>,
     /// The locals whose value is changed where it is.
     changed: HashSet<LocalId>,
+    /// Those changed by an instruction that isn't seen to write them, as a call given one by `ref`
+    /// does: an index that was moved so names another item after.
+    moved: HashSet<LocalId>,
     /// The locals a change to a place goes by, there and back (see [`crate::ChangedPlace`]), which
     /// the backend takes out and puts back together.
     together: HashSet<LocalId>,
@@ -354,6 +357,12 @@ impl<'f> Looked<'f> {
             out_of: HashMap::new(),
             from: HashMap::new(),
             changed: insts(function).flat_map(|inst| changed(&inst.kind, changed_by)).collect(),
+            moved: insts(function)
+                .flat_map(|inst| {
+                    let written = inst.kind.dest();
+                    changed(&inst.kind, changed_by).into_iter().filter(move |local| Some(*local) != written)
+                })
+                .collect(),
             together: HashSet::new(),
         };
         for place in &function.places {
@@ -399,6 +408,10 @@ impl<'f> Looked<'f> {
 
     /// What's read out of a place, where something read out of it is changed.
     fn taken_from(&self, place: &Place, holds: &Holds<'_>) -> Option<TakenFrom> {
+        // Once its index has moved, what's written over is another item.
+        if matches!(&place.index, Some(Operand::Local(index)) if self.moved.contains(index)) {
+            return None;
+        }
         // What's read out of the place, and the steps on the way to it.
         let whole = place.path.is_empty() && place.index.is_none();
         let along = if whole { Along::new() } else { self.steps_towards(place) };
@@ -1050,6 +1063,22 @@ mod tests {
         // One taken before, held under another name, is an owner of its own all along.
         let whole = "mut nums = world.nums\nfor n in world.nums: nums.append(n)\nworld.nums = nums";
         assert_eq!(in_world(whole), Vec::<String>::new());
+    }
+
+    /// An index a call is given by `ref` may be another after it: the item it went back to isn't the
+    /// one it came from, which was gone from the list for good.
+    #[test]
+    fn an_item_whose_index_a_call_moves_stays() {
+        let changed = |between: &str| {
+            let_go(&format!(
+                "def moved(ref at: int):\n    at += 1\n\ndef main(stdout: Stdout):\n    mut rows = [[1], [2]]\n    \
+                 mut at = 0\n    mut row = rows[at]\n    {between}\n    row.append(3)\n    rows[at] = row\n    \
+                 stdout.print(rows, at)\n"
+            ))
+        };
+        assert_eq!(changed("moved(ref at)"), Vec::<String>::new());
+        assert_eq!(changed("at += 1"), Vec::<String>::new());
+        assert_eq!(changed("stdout.print(at)"), ["[]"]);
     }
 
     /// Read before it's written over, on any way there, a place keeps what it holds till then.

@@ -328,19 +328,28 @@ mod tests {
 
     use super::*;
 
-    const TYPES: &str = "struct Bag:\n    items: list[int]\n    full = False\n\nstruct Room:\n    bag: Bag\n    name = \"\"\n\ndef fresh(n: int) -> Bag:\n    return Bag(items=[n])\n\ndef put(ref bag: Bag, n: int):\n    bag.items.append(n)\n\n";
+    const TYPES: &str = "struct Bag:\n    items: list[int]\n    full = False\n\nstruct Room:\n    bag: Bag\n    name = \"\"\n\ndef fresh(n: int) -> Bag:\n    return Bag(items=[n])\n\ndef mark(ref bag: Bag, n: int):\n    bag.full = n > 3\n\n";
 
     /// Where the named locals of a function called `go` are let go of before it leaves, as
     /// `name: line`, the line being the one that reads it last, or, after `name, before: `, the
     /// one that a block it isn't read in starts with.
     fn let_go(body: &str) -> Result<Vec<String>, String> {
+        let mut said = every_let_go(body)?;
+        said.retain(|one| !one.starts_with('_'));
+        Ok(said)
+    }
+
+    /// [`let_go`], with what the program gave no name to as `_`.
+    fn every_let_go(body: &str) -> Result<Vec<String>, String> {
         let source = format!("{TYPES}{body}");
         let mut module = fennec_syntax::parse(&source).map_err(|err| format!("{err:?}"))?;
         let checked = fennec_check::check_and_resolve(&mut module).map_err(|err| format!("{err:?}"))?;
         let program = fennec_ir::lower(&module, &checked);
         let function = program.functions.iter().find(|function| function.name == "go").ok_or("no `go`")?;
-        let known = crate::analysis::analyzed_alone(function);
-        let named = |local: LocalId| function.locals.get(local.0).and_then(|local| local.name.as_deref());
+        let known = crate::analysis::analyzed_alone(&program, function);
+        let named = |local: LocalId| {
+            function.locals.get(local.0).and_then(|local| local.name.as_deref()).unwrap_or("_")
+        };
         let owned = |at: usize| {
             let holds = function.locals.get(at).is_some_and(|local| {
                 matches!(local.ty, Type::List(_) | Type::Dict(..) | Type::Named(_) | Type::Str)
@@ -360,10 +369,10 @@ mod tests {
             source.lines().nth(before.saturating_sub(1)).unwrap_or_default().trim().to_owned()
         };
         let after = found.after.iter().flat_map(|(at, locals)| {
-            locals.iter().filter_map(|local| Some(format!("{}: {}", named(*local)?, line(at.0, at.1))))
+            locals.iter().map(|local| format!("{}: {}", named(*local), line(at.0, at.1)))
         });
         let entering = found.entering.iter().flat_map(|(at, locals)| {
-            locals.iter().filter_map(|local| Some(format!("{}, before: {}", named(*local)?, line(*at, 0))))
+            locals.iter().map(|local| format!("{}, before: {}", named(*local), line(*at, 0)))
         });
         let mut said: Vec<String> = after.chain(entering).collect();
         said.sort();
@@ -407,6 +416,25 @@ mod tests {
     fn a_way_on_that_looks_no_more_lets_go() -> Result<(), String> {
         let body = "def go(n: int, some: bool) -> int:\n    got = fresh(n)\n    more = n + 1\n    if some: return len(got.items)\n    more_yet = more + n\n    return more_yet\n";
         assert_eq!(let_go(body)?, ["got, before: an empty block", "got: if some: return len(got.items)"]);
+        Ok(())
+    }
+
+    /// One nothing looks into, only put somewhere whole on one way on, is left to the function's end
+    /// on the others: letting go of each as every block starts would be code for nothing.
+    #[test]
+    fn whats_only_put_somewhere_stays_on_the_other_ways() -> Result<(), String> {
+        let body = "def go(n: int, some: bool) -> int:\n    got = fresh(n)\n    more = n + 1\n    if some: return len([got])\n    return more\n";
+        assert_eq!(let_go(body)?, ["got: if some: return len([got])"]);
+        Ok(())
+    }
+
+    /// What a loop reads turn after turn goes as it ends, with a name or without: here the owner the
+    /// loop has of `bag.items`.
+    #[test]
+    fn what_a_loop_holds_without_a_name_goes_as_it_ends() -> Result<(), String> {
+        let body = "def go(ref bag: Bag, n: int) -> int:\n    mut seen = 0\n    for item in bag.items:\n        seen += item\n        mark(ref bag, seen)\n    more = n + 1\n    return seen + more\n";
+        let gone = every_let_go(body)?;
+        assert!(gone.iter().any(|one| one == "_, before: more = n + 1"), "{gone:?}");
         Ok(())
     }
 

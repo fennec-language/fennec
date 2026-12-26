@@ -2720,6 +2720,27 @@ fn what_a_generator_keeps_and_changes_isnt_copied() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A `ref` name held across a `yield` is changed where it is: a loop's item, over a name, a field, a
+/// `Table`, inside another loop and by `enumerate`, and a case's. The item was in its list and
+/// beside it while the generator waited, so the first change after each `yield` copied it: 480
+/// copies here. What it changed is in the list when the loop is left, and when the generator fails.
+/// The one copy is a list's a `where` rule reads.
+#[test]
+fn a_ref_name_held_across_a_yield_isnt_copied() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("refs_across_a_yield")?;
+    std::fs::write(dir.join("refs_across_a_yield.fen"), include_str!("../fixtures/refs_across_a_yield.fen"))?;
+    for how in [&[][..], &["--release"][..]] {
+        let (printed, counts) = printed_and_counts(&dir, "refs_across_a_yield", how)?;
+        assert_eq!(printed, include_str!("../fixtures/refs_across_a_yield.out"), "{how:?}");
+        assert!(counts.starts_with("copies 1 ") && counts.ends_with(" live 0"), "{how:?}: {counts}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// `ref` in a loop never copies, items that hold blocks of their own included: a dict, a list
 /// and a string. A `Table` gone through as a local, a parameter or a field, or by `enumerate`,
 /// a list in a field, an item changed through `units[id]`, and one copied out with `mut`,

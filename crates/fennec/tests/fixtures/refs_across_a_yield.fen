@@ -1,0 +1,134 @@
+from std.collections import Table
+
+struct Unit:
+    hp: int
+    tags: list[int]
+
+struct World:
+    units: list[Unit]
+    more = Table[Unit]()
+
+enum Mode:
+    Many(held: list[int])
+    Idle
+
+error Tired:
+    At(hp: int)
+
+def units(count: int) -> list[Unit]:
+    return [Unit(hp=at, tags=list(range(at, at + 100))) for at in range(count)]
+
+def tally(all: list[Unit]) -> int:
+    return sum([unit.hp + sum(unit.tags) for unit in all])
+
+## A loop over a name, whose item waits at each `yield`.
+def walked(rounds: int) -> Iterator[int]:
+    mut all = units(20)
+    for round in range(rounds):
+        for ref unit in all:
+            unit.tags.append(round)
+            yield unit.hp
+            unit.tags.append(unit.hp)
+            if unit.hp == 15: break
+            if unit.hp % 4 == 0: continue
+            yield len(unit.tags)
+            unit.hp += 1
+        yield tally(all)
+
+## Over a field, by its place, and leaving from inside.
+def in_a_field(rounds: int) -> Iterator[int]:
+    mut world = World(units=units(20))
+    for round in range(rounds):
+        for at, ref unit in enumerate(world.units):
+            yield at
+            unit.tags.append(at)
+            if round == 2 and at == 7:
+                yield tally(world.units[:3])
+                return
+        yield tally(world.units)
+
+## One loop in another: the outer item waits too.
+def nested(rounds: int) -> Iterator[int]:
+    mut worlds = [World(units=units(4)) for _ in range(4)]
+    for round in range(rounds):
+        for ref world in worlds:
+            for ref unit in world.units:
+                yield unit.hp
+                unit.tags.append(round)
+            yield len(world.units)
+            world.units.append(Unit(hp=round, tags=[]))
+    yield sum([tally(world.units) for world in worlds])
+
+def in_a_table(rounds: int) -> Iterator[int]:
+    mut world = World(units=[])
+    for unit in units(20):
+        _ = world.more.add(unit)
+    for round in range(rounds):
+        for ref unit in world.more:
+            yield unit.hp
+            unit.tags.append(round)
+    yield tally([unit for unit in world.more])
+
+## A case's name, given back at the end of the case.
+def in_a_case(rounds: int) -> Iterator[int]:
+    mut mode: Mode = .Many(list(range(100)))
+    for round in range(rounds):
+        match mode:
+            case .Many(ref held):
+                held.append(round)
+                yield len(held)
+                held.append(round)
+            case .Idle: yield 0
+    match mode:
+        case .Many(held): yield sum(held)
+        case .Idle: yield 1
+
+struct Kept:
+    each: list[Unit] where all([unit.hp >= 0 for unit in each])
+
+## A rule on what the list is in runs once the turn ends, wherever the generator waited in it.
+def with_a_rule() -> Iterator[int]:
+    mut kept = Kept(units(8))
+    for at, ref unit in enumerate(kept.each):
+        unit.hp -= 50
+        yield unit.hp
+        unit.tags.append(at)
+        unit.hp += 51
+        yield unit.hp
+    yield tally(kept.each)
+
+## What the body has changed so far is read back out of the list.
+def reading_it() -> Iterator[int]:
+    mut all = units(8)
+    for at, ref unit in enumerate(all):
+        unit.tags.append(at)
+        yield all[at].hp + len(all[at].tags)
+        unit.hp += 100
+        yield tally(all)
+
+## The item's change is in the list when the generator fails, and when it's let go of.
+def tiring(limit: int) -> Iterator[int] fails Tired:
+    mut all = units(20)
+    for ref unit in all:
+        yield unit.hp
+        unit.tags.append(1)
+        if unit.hp == limit: fail .At(unit.hp)
+    yield tally(all)
+
+def tired(limit: int) -> int fails Tired:
+    mut total = 0
+    for got in tiring(limit)?:
+        total += got
+    return total
+
+def main(stdout: Stdout):
+    stdout.print(sum(walked(6)), sum(in_a_field(6)), sum(nested(6)))
+    stdout.print(sum(in_a_table(6)), sum(in_a_case(60)), sum(with_a_rule()), sum(reading_it()))
+    mut few = 0
+    for got in walked(3):
+        few += got
+        if few > 200: break
+    rested = tired(40) except .At(): 0
+    worn = tired(5) except why:
+        case .At(hp): hp * 1000
+    stdout.print(few, rested, worn)

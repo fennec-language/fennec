@@ -73,7 +73,7 @@ impl Place {
 /// What has to happen on leaving part of a function, however that happens.
 #[derive(Clone)]
 pub(super) enum Leaving {
-    /// A `for mut` loop writes its item back to where it came from.
+    /// A `for ref` loop writes its item back to where it came from.
     Item { place: Place, item: LocalId, index: Operand },
     /// One over a list made its place's own puts its item straight back in it.
     OwnItem { list: LocalId, item: LocalId, at: LocalId },
@@ -386,10 +386,16 @@ impl Lowering<'_> {
         value: Operand,
         span: Span,
     ) -> Lowered<()> {
-        if !self.store_inside(local, steps, &value, span)? {
-            self.write_place(local, steps, value, span)?;
-        }
+        self.store_unruled(local, steps, &value, span)?;
         self.check_rules(local, steps, span)
+    }
+
+    /// Changes a place as `store` does, and runs no `where` rule.
+    fn store_unruled(&mut self, local: LocalId, steps: &[Step], value: &Operand, span: Span) -> Lowered<()> {
+        if !self.store_inside(local, steps, value, span)? {
+            self.write_place(local, steps, value.clone(), span)?;
+        }
+        Ok(())
     }
 
     /// Runs the `where` rule of every field a write to a place went through.
@@ -798,6 +804,64 @@ impl Lowering<'_> {
             ty = self.step_type(&ty, step)?;
         }
         Ok(self.context.is_handle(&ty))
+    }
+
+    /// The `for ref` loops around this whose items go back where they came from while a generator
+    /// waits at a `yield`, outermost first. Kept beside the list for the wait, an item would have two
+    /// owners from then on, and the first change after it would copy the item, and the list too.
+    pub(super) fn put_back_to_wait(&mut self, span: Span) -> Lowered<Vec<Leaving>> {
+        let waiting: Vec<Leaving> = self
+            .leaving
+            .iter()
+            .filter(|entered| !matches!(entered, Leaving::Unlock { .. } | Leaving::Generator { .. }))
+            .cloned()
+            .collect();
+        for entered in waiting.iter().rev() {
+            // A `where` rule waits for the end of the turn, as in any loop.
+            match entered {
+                Leaving::Item { place, item, index } => {
+                    let steps = [place.steps.clone(), vec![Step::Index(index.clone())]].concat();
+                    self.store_unruled(place.local, &steps, &Operand::Local(*item), span)?;
+                }
+                Leaving::Place { place, item } => {
+                    self.store_unruled(place.local, &place.steps, &Operand::Local(*item), span)?;
+                }
+                _ => self.undo(entered, span)?,
+            }
+        }
+        Ok(waiting)
+    }
+
+    /// Reads each item that `put_back_to_wait` put back again.
+    pub(super) fn read_after_waiting(&mut self, waiting: &[Leaving], span: Span) -> Lowered<()> {
+        for entered in waiting {
+            let (root, steps, item) = match entered {
+                Leaving::Item { place, item, index } => {
+                    (place.local, [place.steps.clone(), vec![Step::Index(index.clone())]].concat(), item)
+                }
+                Leaving::OwnItem { list, item, at } => (*list, vec![Step::Index(Operand::Local(*at))], item),
+                Leaving::Place { place, item } => (place.local, place.steps.clone(), item),
+                Leaving::Unlock { .. } | Leaving::Generator { .. } => continue,
+            };
+            let (last, before) = steps.split_last().ok_or("a loop's item came from nowhere")?;
+            let object = self.read_steps(root, before, span)?;
+            match last {
+                // Straight into the item, as its loop reads it.
+                Step::Index(index)
+                    if matches!(
+                        crate::type_in(&self.locals, &object),
+                        Some(Type::List(_) | Type::Array(..))
+                    ) =>
+                {
+                    self.emit(InstKind::GetIndex { dest: *item, object, index: index.clone() }, span);
+                }
+                _ => {
+                    let value = self.read_steps(root, &steps, span)?;
+                    self.emit(InstKind::Copy { dest: *item, value }, span);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Does what leaving a `for mut` loop or `with` block has to.

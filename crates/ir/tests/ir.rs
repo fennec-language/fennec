@@ -3710,3 +3710,19 @@ fn a_list_its_own_argument_reads_past_is_read_once() -> Result<(), String> {
     assert!(field.contains("_5 = _4.items") && field.contains("list.append(ref _5, "), "{field}");
     Ok(())
 }
+
+/// A `for ref` loop's item is back in its list while its generator waits at a `yield`, and read again
+/// after, so what's kept is the list, once, and the loop's count and end.
+#[test]
+fn a_ref_item_waits_at_a_yield_in_its_list() {
+    let source = "def steps() -> Iterator[int]:
+    mut rows = [[1], [2]]
+    for ref row in rows:
+        yield len(row)
+        row.append(1)
+";
+    let program = lowered(source).unwrap();
+    let kept: Vec<Vec<String>> =
+        program.generators.iter().map(|def| def.slots.iter().map(ToString::to_string).collect()).collect();
+    assert_eq!(kept, [["list[list[int]]", "int", "int"]]);
+}

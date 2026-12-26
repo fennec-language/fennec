@@ -1049,7 +1049,7 @@ impl Lowering<'_> {
         let read =
             InstKind::GetIndex { dest: item, object: Operand::Local(chunk), index: Operand::Local(at) };
         self.emit(read, span);
-        self.yield_operand(Operand::Local(item));
+        self.yield_operand(Operand::Local(item), span)?;
         let let_go = self.temporary(Type::Bool);
         self.abandoning(let_go, span)?;
         let (leaving, staying) = (self.new_block(), self.new_block());

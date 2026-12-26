@@ -1317,7 +1317,16 @@ impl Lowering<'_> {
         };
         let bound = if let [name] = names {
             let dest = self.declare(name, item.clone());
-            walk.ask(self, dest, "Table.at_slot", Some(count))
+            match (&back, id) {
+                // A generator's reads it again by its `Id` after each `yield`, and so from the start.
+                (Some(back), Some(id)) if self.generating.is_some() => {
+                    let object = self.read_steps(back.place.local, &back.place.steps, span)?;
+                    let index = Operand::Local(id);
+                    self.emit(InstKind::GetIndex { dest, object, index }, span);
+                    Ok(())
+                }
+                _ => walk.ask(self, dest, "Table.at_slot", Some(count)),
+            }
         } else {
             let read = self.temporary(item.clone());
             walk.ask(self, read, "Table.at_slot", Some(count))?;
@@ -1491,6 +1500,22 @@ impl Lowering<'_> {
         self.current = then;
         self.scopes.push(HashMap::new());
         let by_id = back.as_ref().is_some_and(|back| back.by_id);
+        // A generator's loop reads each item from its place: what it goes through, kept beside the
+        // place while it waits at a `yield`, would be the list's second owner.
+        let items = match (items, &back) {
+            (Some((_, item)), Some(back))
+                if self.generating.is_some()
+                    && !back.by_id
+                    && matches!(self.steps_type(&back.place)?, Type::List(held) | Type::Array(held, _) if *held == item) =>
+            {
+                let place = &back.place;
+                match self.read_steps(place.local, &place.steps, span)? {
+                    Operand::Local(list) => Some((list, item)),
+                    _ => return Err("a list held in no local".to_owned()),
+                }
+            }
+            (items, _) => items,
+        };
         let bound = self.bind_item(names, items, count, by_id, span);
         let item = names.first().and_then(|name| self.lookup(name));
         let leaving = match (back, item, &bound) {

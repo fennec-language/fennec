@@ -535,27 +535,21 @@ impl FnCx<'_> {
         if self.with_on_shared(&ty, value, at, names) {
             ty = Type::Unknown;
         }
-        let (items, types) = match (&value.kind, ty) {
+        let (items, mut types) = match (&value.kind, ty) {
             (ExprKind::Tuple(items), Type::Tuple(types)) if names.len() != 1 => {
                 (items.iter().collect(), types)
             }
             (_, ty) => (vec![value], vec![ty]),
         };
         self.several_held(value, &items, &types);
-        for item in &items {
+        for (item, ty) in items.iter().zip(&mut types) {
             self.launch_takes_a_try(item);
+            if let Some(opened) = self.opened_without_a_try(item, ty) {
+                *ty = opened;
+            }
         }
         for (item, ty) in items.iter().zip(&types).filter(|_| names.is_empty()) {
-            self.takes_a_source("", item, ty);
-            if self.checker.program.takes_lock(ty) {
-                let written = crate::loops::shown_place(item);
-                self.error(
-                    Diagnostic::new(format!("this `with` locks {}, so it needs a name for it", a(ty)), item.span)
-                        .with_help(format!(
-                            "name it after `as`, like `with {written} as ref locked:`, and change it through that name"
-                        )),
-                );
-            }
+            self.goes_with_no_name(item, ty);
         }
         // A `lock` lowering wrote in was held to `lock`'s own rules when it was checked as
         // written, so the rules for a `with` on a `shared` declaration's value don't apply to it.
@@ -617,6 +611,21 @@ impl FnCx<'_> {
         flow
     }
 
+    /// `with item:`, with no `as`: only a source is run for its block alone, and a lock's value needs
+    /// a name to be changed through.
+    fn goes_with_no_name(&mut self, item: &Expr, ty: &Type) {
+        self.takes_a_source("", item, ty);
+        if self.checker.program.takes_lock(ty) {
+            let written = crate::loops::shown_place(item);
+            self.error(
+                Diagnostic::new(format!("this `with` locks {}, so it needs a name for it", a(ty)), item.span)
+                    .with_help(format!(
+                        "name it after `as`, like `with {written} as ref locked:`, and change it through that name"
+                    )),
+            );
+        }
+    }
+
     /// Has the value of `body`, a `with` or a `lock` by `word`, looked at once its type is known: a
     /// generator that can fail isn't held past the block. It's said at the block's last line.
     pub(crate) fn gives_no_failing_generator(
@@ -656,6 +665,22 @@ impl FnCx<'_> {
                 .with_help(help)
                 .with_fix(end, "?"),
         );
+    }
+
+    /// Refuses a source that can fail with no `?` after it, as `with fs.open(path) as file:`, and
+    /// gives the type it would have with one. An `except` can't go after a `with`'s source, so `?`
+    /// is the only way on. `launch` is told in its own words.
+    fn opened_without_a_try(&mut self, item: &Expr, ty: &Type) -> Option<Type> {
+        let settled = self.checker.settled(ty);
+        let Type::Result(opened, error) = &settled else { return None };
+        crate::lend::lent(opened)?;
+        let launched = matches!(&item.kind, ExprKind::Call { callee, .. }
+            if matches!(&callee.kind, ExprKind::Name(name) if name == "launch"));
+        if launched || !crate::gone::written_by_hand(item.span) {
+            return None;
+        }
+        self.error(crate::messages::unhandled_source(item, error));
+        Some(opened.as_ref().clone())
     }
 
     /// The names a `with` gives what it opens, each for its own value.
@@ -830,7 +855,9 @@ impl FnCx<'_> {
         if matches!(op, fennec_syntax::BinOp::Eq | fennec_syntax::BinOp::NotEq) {
             return;
         }
-        for side in [lhs, rhs] {
+        // What's after `is` is a type or None, with nothing to show.
+        let asks = matches!(op, fennec_syntax::BinOp::Is | fennec_syntax::BinOp::IsNot);
+        for side in if asks { vec![lhs] } else { vec![lhs, rhs] } {
             let ty = self.peek_type(side);
             if self.shown_in_lock(&ty, "this `assert`", side.span) {
                 return;

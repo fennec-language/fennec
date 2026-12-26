@@ -21,8 +21,20 @@ use crate::types::Type;
 pub(crate) use fennec_syntax::read::stmt_exprs as exprs;
 use fennec_syntax::read::{all_cases, blocks_under, line_cases, stmt_exprs};
 
-/// A step along a place: a field, or an index, which could be any item.
+/// A step along a place: a field, or an index, which could be any item. In a summary the last step
+/// can be a method an interface asks for, as `turn()`, which stands for what the method of the type
+/// given there changes (`Loops::known`).
 type Step = Option<String>;
+
+/// The method a step stands for the changes of, if it's one an interface asks for.
+fn asked_for(step: &Step) -> Option<&str> {
+    step.as_ref()?.strip_suffix("()")
+}
+
+/// Whether two steps can go to the same place.
+fn meet(a: &Step, b: &Step) -> bool {
+    a.is_none() || b.is_none() || a == b || asked_for(a).is_some() || asked_for(b).is_some()
+}
 
 /// A place: a name and the steps after it, like `xs[i].hp`.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,8 +47,7 @@ impl Place {
     /// Whether changing one can change the other: one is inside the other, where an index
     /// matches any item and different fields are different places.
     pub(crate) fn overlaps(&self, other: &Place) -> bool {
-        self.root == other.root
-            && self.steps.iter().zip(&other.steps).all(|(a, b)| a.is_none() || b.is_none() || a == b)
+        self.root == other.root && self.steps.iter().zip(&other.steps).all(|(a, b)| meet(a, b))
     }
 
     /// Whether this is an item of `other`, or something in one, rather than all of it.
@@ -63,7 +74,8 @@ impl Place {
 
     /// The place as it's written, with `[...]` for any index.
     fn shown(&self) -> String {
-        self.steps.iter().fold(self.root.clone(), |text, step| match step {
+        let named = self.steps.iter().take_while(|step| asked_for(step).is_none());
+        named.fold(self.root.clone(), |text, step| match step {
             Some(field) => format!("{text}.{field}"),
             None => format!("{text}[...]"),
         })
@@ -558,7 +570,8 @@ impl Loops<'_, '_> {
         let callee_key = self.function_key(callee, body);
         for (at, arg) in placed(args) {
             let Some(given) = place(&arg.value).filter(|_| arg.is_mut) else { continue };
-            let inner = callee_key.as_ref().and_then(|key| self.param_changes(key, at, arg.name.as_ref()));
+            let ty = body.and_then(|body| body.expr(arg.value.span));
+            let inner = callee_key.as_ref().and_then(|key| self.param_changes(key, (at, arg), ty));
             for inner in inner.unwrap_or_else(|| vec![Vec::new()]) {
                 held.push((given.under(&inner), &arg.value));
             }
@@ -637,8 +650,8 @@ impl Loops<'_, '_> {
             let callee_key = self.function_key(callee, body);
             for (at, arg) in placed(args) {
                 let Some(given) = place(&arg.value).filter(|_| arg.is_mut) else { continue };
-                let inner =
-                    callee_key.as_ref().and_then(|key| self.param_changes(key, at, arg.name.as_ref()));
+                let ty = body.and_then(|body| body.expr(arg.value.span));
+                let inner = callee_key.as_ref().and_then(|key| self.param_changes(key, (at, arg), ty));
                 for inner in inner.unwrap_or_else(|| vec![Vec::new()]) {
                     found.push((given.under(&inner), arg.value.span));
                 }
@@ -654,20 +667,76 @@ impl Loops<'_, '_> {
         }
     }
 
-    /// What a method call changes under what it's called on: everything, for a built-in
-    /// method that changes its value, and what the method's summary says for a `mut self` one,
-    /// std's own for a built-in type included, as a list's `extend` and `remove`.
+    /// What a method call changes under what it's called on.
     fn method_changes(&mut self, object: &Expr, method: &str, body: Option<&Body>) -> Vec<Vec<Step>> {
         let Some(ty) = body.and_then(|body| body.expr(object.span)) else { return Vec::new() };
+        self.changes_by(ty, method)
+    }
+
+    /// What a method changes under a value of type `ty`: everything, for a built-in method that
+    /// changes its value, and what the method's summary says for a `mut self` one, std's own for a
+    /// built-in type included, as a list's `extend` and `remove`. A union's is what any of its
+    /// members' changes, and one a type parameter's interface asks for is known where the type is.
+    fn changes_by(&mut self, ty: &Type, method: &str) -> Vec<Vec<Step>> {
         if let Some(found) = builtins::method(ty, method) {
             return if found.changes { vec![Vec::new()] } else { Vec::new() };
         }
+        let program = &self.checker.program;
+        match ty {
+            Type::Union(members) => {
+                return members.iter().flat_map(|member| self.changes_by(member, method)).collect();
+            }
+            // One that isn't None there, as a check showed: the call is written on what it holds.
+            Type::Optional(held) => return self.changes_by(held, method),
+            Type::Param(_) => {
+                let changes = |def: &FnDef| {
+                    def.name == method
+                        && def.params.first().is_some_and(|param| param.is_self && param.is_mut)
+                };
+                let asked =
+                    program.interfaces.values().any(|interface| interface.methods.iter().any(changes));
+                return if asked { vec![vec![Some(format!("{method}()"))]] } else { Vec::new() };
+            }
+            _ => {}
+        }
         let Some(owner) = ty.method_owner() else { return Vec::new() };
-        let Some((key, entry)) = self.checker.program.method(owner, method) else { return Vec::new() };
+        let Some((key, entry)) = program.method(owner, method) else { return Vec::new() };
         if !entry.def.params.first().is_some_and(|param| param.is_self && param.is_mut) {
             return Vec::new();
         }
-        self.summary(&key).get("self").cloned().unwrap_or_default()
+        let found = self.summary(&key).get("self").cloned().unwrap_or_default();
+        found.into_iter().flat_map(|steps| self.known(Some(ty), steps)).collect()
+    }
+
+    /// The places a summary's `steps` are under a value of type `ty`: where the last is a method an
+    /// interface asks for, what that method of the type there changes. It stays as it is where the
+    /// type isn't known, as in another function with a type parameter.
+    fn known(&mut self, ty: Option<&Type>, mut steps: Vec<Step>) -> Vec<Vec<Step>> {
+        let Some(method) = steps.last().and_then(asked_for).map(str::to_owned) else { return vec![steps] };
+        let before = steps.get(..steps.len() - 1).unwrap_or_default();
+        let Some(there) = ty.and_then(|ty| self.type_under(ty, before)) else { return vec![steps] };
+        steps.pop();
+        let changes = self.changes_by(&there, &method);
+        changes.into_iter().map(|inner| steps.iter().cloned().chain(inner).collect()).collect()
+    }
+
+    /// The type of what `steps` go to in a value of type `ty`, where it's plain to see.
+    fn type_under(&self, ty: &Type, steps: &[Step]) -> Option<Type> {
+        let mut ty = ty.clone();
+        for step in steps {
+            ty = match (ty.without_none(), step) {
+                (Type::List(item) | Type::Array(item, _) | Type::Dict(_, item) | Type::Table(item), None) => {
+                    *item
+                }
+                (Type::Generic(owner, given), Some(field)) => {
+                    let params = self.checker.program.type_params(&owner).into_iter();
+                    let named: Vec<(String, Type)> = params.zip(given).collect();
+                    self.checker.field_type_known(&owner, None, field)?.substitute(&named)
+                }
+                _ => return None,
+            };
+        }
+        Some(ty)
     }
 
     /// The key of the function a call names, when it's one of the program's.
@@ -694,17 +763,23 @@ impl Loops<'_, '_> {
         }
     }
 
-    /// What a function changes under the parameter an argument is given for, by position or
-    /// name. A method's `self` comes first, so positions skip it.
-    fn param_changes(&mut self, key: &str, at: usize, named: Option<&String>) -> Option<Vec<Vec<Step>>> {
+    /// What a function changes under the parameter an argument of type `ty` is given for, by
+    /// position or name. A method's `self` comes first, so positions skip it.
+    fn param_changes(
+        &mut self,
+        key: &str,
+        (at, arg): (usize, &Arg),
+        ty: Option<&Type>,
+    ) -> Option<Vec<Vec<Step>>> {
         let def = &self.checker.program.functions.get(key)?.def;
         let skip = usize::from(def.takes_self());
-        let param = match named {
+        let param = match &arg.name {
             Some(name) => def.params.iter().find(|param| &param.name == name)?,
             None => def.params.get(at + skip)?,
         };
         let name = param.name.clone();
-        Some(self.summary(key).get(&name).cloned().unwrap_or_default())
+        let found = self.summary(key).get(&name).cloned().unwrap_or_default();
+        Some(found.into_iter().flat_map(|steps| self.known(ty, steps)).collect())
     }
 
     /// What a function changes under each `mut` parameter, worked out once. Functions that

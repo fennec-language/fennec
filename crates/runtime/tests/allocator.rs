@@ -7,6 +7,24 @@ fn starts() {
     assert_ne!(fennec_runtime::SYMBOLS.len(), 0);
 }
 
+/// Whether this process runs the test called `name` and no other. If not, one that does is started,
+/// and has to pass. The tests of a process run at once and share its memory, so where one's blocks
+/// lie depends on what the others have taken between them.
+#[cfg(not(feature = "sanitize"))]
+fn alone(name: &str) -> std::io::Result<bool> {
+    const ALONE: &str = "FENNEC_TEST_ALONE";
+    if std::env::var_os(ALONE).is_some() {
+        return Ok(true);
+    }
+    let ran = std::process::Command::new(std::env::current_exe()?)
+        .args(["--exact", name, "--test-threads=1"])
+        .env(ALONE, "1")
+        .output()?;
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+    Ok(false)
+}
+
 /// mimalloc reserves its arenas 64 MiB at a time, as `.cargo/config.toml` builds it to.
 #[test]
 #[cfg(not(feature = "sanitize"))]
@@ -25,11 +43,15 @@ fn the_allocator_reserves_its_arenas_64_mib_at_a_time() -> std::io::Result<()> {
 /// a list growing past them all, once, holds ten.
 #[test]
 #[cfg(not(feature = "sanitize"))]
-fn blocks_of_many_sizes_lie_close_together() {
+fn blocks_of_many_sizes_lie_close_together() -> std::io::Result<()> {
+    if !alone("blocks_of_many_sizes_lie_close_together")? {
+        return Ok(());
+    }
     let blocks: Vec<Vec<u8>> = (1..=10).map(|size| Vec::with_capacity(50_000 + size * 50_000)).collect();
     let addresses = || blocks.iter().map(|block| block.as_ptr().addr());
     let (first, last) = (addresses().min().unwrap(), addresses().max().unwrap());
     assert!(last - first < 8 * 1024 * 1024, "ten blocks were spread over {} KB", (last - first) / 1024);
+    Ok(())
 }
 
 /// Big zeroed blocks, which a program's long lists and dicts are, each start at another place in a
@@ -57,11 +79,15 @@ fn big_blocks_start_at_different_places_in_a_page() {
 /// Small zeroed blocks lie together, wherever in a page that puts them.
 #[test]
 #[cfg(not(feature = "sanitize"))]
-fn small_blocks_are_not_spread() {
+fn small_blocks_are_not_spread() -> std::io::Result<()> {
+    if !alone("small_blocks_are_not_spread")? {
+        return Ok(());
+    }
     let blocks: Vec<Vec<u64>> = (0..1000).map(|_| vec![0; 8]).collect();
     let addresses = || blocks.iter().map(|block| block.as_ptr().addr());
     let (first, last) = (addresses().min().unwrap(), addresses().max().unwrap());
     assert!(last - first < 1024 * 1024, "1000 blocks of 64 bytes lie {} KB apart", (last - first) / 1024);
+    Ok(())
 }
 
 /// A program's first 4 MB of memory come from Linux in small pages and the rest of its first arena

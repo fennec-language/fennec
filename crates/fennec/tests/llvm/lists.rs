@@ -2864,3 +2864,50 @@ fn a_range_of_any_length_makes_a_list() -> std::io::Result<()> {
     assert!(!ran.status.success() && said.contains("this is too big to make"), "{said}");
     Ok(())
 }
+
+/// A list or a text in a struct's field has one owner when it changes, though what's added is given
+/// by a method that changes the struct: `self.names.append(self.next())` read the list first, for the
+/// method to run while it was held, and copied it every time.
+#[test]
+fn a_field_added_to_with_what_changes_its_struct_is_never_copied() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Tag:
+    words = ["t"]
+
+struct Book:
+    names = ["a"]
+    one = Tag()
+    text = "abc"
+    count = 0
+
+    def next(ref self) -> str:
+        self.count += 1
+        return f"{self.count}"
+
+    def fill(ref self):
+        self.names.append(self.next())
+        self.names.append(self.next() + self.next())
+        self.names.insert(1, self.next())
+        self.names.extend([self.next(), "b" if self.count > 9 else "c"])
+        self.names[-1] += self.next()
+        self.one.words.append(self.next())
+        grow(ref self.names, self.next())
+        grow(ref self.one.words, self.next())
+        self.text += self.next()
+
+def grow(ref words: list[str], word: str): words.append(word)
+
+def main(stdout: Stdout):
+    mut book = Book()
+    for _ in range(100): book.fill()
+    stdout.print(book.count, len(book.names), len(book.one.words), len(book.text))
+    stdout.print(book.names[:3], book.names[-3:], book.one.words[-2:], book.text[-6:])
+"#;
+    let shown = "1000 601 201 295\n[\"a\", \"994\", \"984\"] [\"995\", \"b996\", \"998\"] [\"997\", \"999\"] 901000\n";
+    assert_eq!(printed_by("field_added_to", source)?, shown);
+    let counts = counts_of("field_added_to_counts", source)?;
+    assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}

@@ -108,6 +108,28 @@ fn a_shared_value_isnt_shown_inside_a_lock_body() {
     );
 }
 
+/// What a failed `assert` shows can't hold a `shared` value in a lock body: neither side of a
+/// comparison, nor what `is` asks about. What comes after `is` is a type, with nothing to show.
+#[test]
+fn an_assert_in_a_lock_shows_no_shared_value() {
+    let asserted = |cond: &str| {
+        problems(&format!(
+            "struct Hall:\n    size: int\n\nstruct Room:\n    seats: shared int\n    size: int\n\n    \
+             def <(self, other: Room) -> bool:\n        return self.size < other.size\n\n\
+             def built(size: int) -> Hall | Room:\n    if size > 1:\n        return Hall(size)\n    \
+             shared seats = 1\n    return Room(seats, size)\n\n\
+             def main():\n    shared seats = 1\n    room = Room(seats, 3)\n    either = built(2)\n    hall: Hall | int = Hall(1)\n    \
+             shared count = 0\n    lock ref count:\n        assert {cond}\n        count += 1\n"
+        ))
+    };
+    let shown = "this `assert` would take the lock of the `shared` value in it while `count` is locked";
+    assert_eq!(asserted("room < room"), [format!("{shown} @ room")]);
+    assert_eq!(asserted("either is Hall"), [format!("{shown} @ either")]);
+    assert_eq!(asserted("either is not Room"), [format!("{shown} @ either")]);
+    assert_eq!(asserted("hall is Hall"), Vec::<String>::new());
+    assert_eq!(asserted("room.size < 4"), Vec::<String>::new());
+}
+
 /// A `shared` value is never compared, nor anything holding one: `==`, `!=` and `in` on one,
 /// a list of them asked for `index`, `count` or `remove(item)`, and a generic's `T: Eq` given
 /// one. What it holds would be read under its lock, and the answer would be old by the time it's

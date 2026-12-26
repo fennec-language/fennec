@@ -249,6 +249,7 @@ fn load_module(module: Module, sources: Sources) -> Result<&'static Program, Ref
     // checker gave are the program's.
     let mut module = module;
     let renamed = fennec_check::renamed_own_types(&module);
+    fennec_check::type_params_apart(&mut module);
     fennec_syntax::rename::rename_types(&mut module, &renamed);
     // Each field's type, by the names the types are checked under, as the checker gave them.
     let typed = typed_fields(&module, &checked.signatures);

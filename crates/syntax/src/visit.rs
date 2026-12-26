@@ -11,16 +11,21 @@ use crate::ast::{
 /// Calls `change` on every expression in `module`, outer ones before the ones inside them.
 pub fn exprs_mut(module: &mut Module, change: &mut dyn FnMut(&mut Expr)) {
     for item in &mut module.items {
-        match item {
-            Item::Function(def) => function(def, change),
-            Item::Struct(def) | Item::Enum(def) | Item::Error(def) => type_def(def, change),
-            Item::Interface(interface) => functions(&mut interface.methods, change),
-            Item::Extend(extension) => functions(&mut extension.methods, change),
-            Item::Test(test) => stmts(&mut test.body, change),
-            Item::Const { value, .. } => expr(value, change),
-            Item::Stmt(stmt) => self::stmt(stmt, change),
-            Item::Import(_) | Item::TypeAlias { .. } => {}
-        }
+        in_item(item, change);
+    }
+}
+
+/// `exprs_mut` for one of a module's items.
+pub(crate) fn in_item(item: &mut Item, change: &mut dyn FnMut(&mut Expr)) {
+    match item {
+        Item::Function(def) => function(def, change),
+        Item::Struct(def) | Item::Enum(def) | Item::Error(def) => type_def(def, change),
+        Item::Interface(interface) => functions(&mut interface.methods, change),
+        Item::Extend(extension) => functions(&mut extension.methods, change),
+        Item::Test(test) => stmts(&mut test.body, change),
+        Item::Const { value, .. } => expr(value, change),
+        Item::Stmt(stmt) => self::stmt(stmt, change),
+        Item::Import(_) | Item::TypeAlias { .. } => {}
     }
 }
 

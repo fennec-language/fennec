@@ -35,7 +35,8 @@ pub enum Binder {
 /// its sight that name too, so every use means what it did. A binder `hide` gives nothing keeps its
 /// name, and so do the uses in its sight. `outside` are the names in sight where `body` starts, each
 /// with the name to write in its uses there, when that's another. A name with `'` in it, which only
-/// the compiler writes, is never given another, and neither is `_`.
+/// the compiler writes, is never given another, unless it's one of the program's used again
+/// (`reused`), and neither is `_`.
 pub fn hide_bound(
     body: &mut [Stmt],
     outside: &[(String, Option<String>)],
@@ -246,9 +247,13 @@ fn use_name(name: &mut String, sight: &[InSight], how: &How<'_>) {
 }
 
 /// A binder: the name it binds is in sight from here, given the hidden name `hide` gives it. A
-/// `_` throws its value away and binds nothing to give another name.
+/// `_` throws its value away and binds nothing to give another name, and neither does what the
+/// checker leaves for its next check, `ref . = place`.
 fn bind(sight: &mut Vec<InSight>, name: &mut String, binder: Binder, how: &How<'_>) {
-    let written = if name.contains(HIDDEN) || name == "_" { None } else { (how.hide)(binder, name) };
+    // One used again and told apart, `unit'1`, is the program's own, so it's hidden as `unit` is.
+    let compilers = name.contains(HIDDEN) && crate::reused::as_written(name) == name;
+    let written =
+        if compilers || name == "_" || name.starts_with('.') { None } else { (how.hide)(binder, name) };
     sight.push(InSight { name: name.clone(), written: written.clone(), params: Vec::new() });
     if let Some(written) = written {
         *name = written;

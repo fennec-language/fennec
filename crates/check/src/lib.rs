@@ -153,8 +153,8 @@ pub fn compiler_written(span: Span) -> bool {
     lend_lowering::not_written_by_hand(span)
 }
 
-/// Whether a statement is there for the check alone, as what a `ref` written in leaves behind is:
-/// nothing runs for it.
+/// Whether a statement is there for the check alone, as what a `ref` written in leaves behind is, or
+/// what says a source's parameter could hold anything its type can: nothing runs for it.
 #[must_use]
 pub fn only_checked(stmt: &fennec_syntax::Stmt) -> bool {
     ref_lowering::stands_in(stmt)
@@ -304,9 +304,8 @@ fn checked_typed_as(module: &Module, scope: checker::Scope, again: bool) -> Resu
     library_parses()?;
     let names = own_type_names(module);
     let mut renamed = module.clone();
-    if !names.is_empty() {
-        fennec_syntax::rename::rename_types(&mut renamed, &names);
-    }
+    type_params_apart(&mut renamed);
+    fennec_syntax::rename::rename_types(&mut renamed, &names);
     hide_interface_params(&mut renamed);
     // What lowering wrote in has names of its own, which nothing has to tell apart again.
     if !again {
@@ -343,26 +342,38 @@ pub fn renamed_own_types(module: &Module) -> BTreeMap<String, String> {
 /// The types a program declares with the same name as a standard library type, each with the
 /// name it's checked under, so the library's code still means its own.
 fn own_type_names(module: &Module) -> BTreeMap<String, String> {
-    let library: HashSet<&str> = fennec_syntax::prelude_modules()
-        .unwrap_or_default()
-        .iter()
-        .flat_map(|module| &module.items)
-        .filter_map(declared_name)
-        .collect();
+    let library = library_type_names();
     module
         .items
         .iter()
         .filter_map(declared_name)
-        // `Table` and `Id` are built in rather than written in the library, but a program can name
-        // its own types that too, and so are the capabilities: an interpreter's `struct Env` is
-        // its own type, not the `Env` `main` can be handed.
-        .filter(|name| {
-            library.contains(name)
-                || fennec_syntax::importable_type(name).is_some()
-                || shared::is_capability_type(&Type::named(name))
-        })
+        .filter(|name| goes_by_a_librarys(&library, name))
         .map(|name| (name.to_owned(), format!("{name}{}", fennec_syntax::rename::RENAMED)))
         .collect()
+}
+
+fn library_type_names() -> HashSet<&'static str> {
+    let library = fennec_syntax::prelude_modules().unwrap_or_default();
+    library.iter().flat_map(|module| &module.items).filter_map(declared_name).collect()
+}
+
+/// Whether a type goes by `name` with no program having to declare it. `Table` and `Id` are built in
+/// rather than written in the library, but a program can name its own types that too, and so are the
+/// capabilities: an interpreter's `struct Env` is its own type, not the `Env` `main` can be handed.
+fn goes_by_a_librarys(library: &HashSet<&str>, name: &str) -> bool {
+    library.contains(name)
+        || fennec_syntax::importable_type(name).is_some()
+        || shared::is_capability_type(&Type::named(name))
+}
+
+/// Tells each type parameter that shares a type's name apart from the type, in place. One called what
+/// the language provides everywhere, as `str`, keeps its name, to be refused by it.
+pub fn type_params_apart(module: &mut Module) {
+    let library = library_type_names();
+    let own: HashSet<String> = module.items.iter().filter_map(declared_name).map(str::to_owned).collect();
+    fennec_syntax::rename::type_params_apart(module, &|name| {
+        !provided_everywhere(name) && (own.contains(name) || goes_by_a_librarys(&library, name))
+    });
 }
 
 fn declared_type(item: &Item) -> Option<&str> {
@@ -389,13 +400,6 @@ fn as_written(
 ) -> Vec<Diagnostic> {
     messages::with_nones_named(&mut problems, module);
     for problem in &mut problems {
-        for (written, checked) in names {
-            problem.message = problem.message.replace(checked, written);
-            problem.help = problem.help.take().map(|help| help.replace(checked, written));
-            for fix in &mut problem.fixes {
-                fix.text = fix.text.replace(checked, written);
-            }
-        }
         problem.message = without_hidden(&problem.message);
         problem.help = problem.help.take().map(|help| without_hidden(&help));
         for fix in problem.fixes.iter_mut().chain(problem.hint.iter_mut().flat_map(|hint| &mut hint.edits)) {
@@ -404,24 +408,40 @@ fn as_written(
         if let Some(hint) = &mut problem.hint {
             hint.says = without_hidden(&hint.says);
         }
+        // Last, as `Deque'0` is a type parameter called after the program's own `Deque'`.
+        for (written, checked) in names {
+            problem.message = problem.message.replace(checked, written);
+            problem.help = problem.help.take().map(|help| help.replace(checked, written));
+            for fix in &mut problem.fixes {
+                fix.text = fix.text.replace(checked, written);
+            }
+        }
     }
     problems
 }
 
 /// Text with each hidden type parameter shown as the interface it stands for, `Shape'1` as
-/// `Shape`, and each name used again (`fennec_syntax::reused`) as it was written.
+/// `Shape`, each name used again (`fennec_syntax::reused`) as it was written, and one that means a
+/// top-level name past a local's (`fennec_syntax::sight::outer`) as that name.
 fn without_hidden(text: &str) -> String {
+    let outer = fennec_syntax::sight::as_outer("");
     let mut shown = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        let after_word = shown.chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_');
-        if c == '\'' && after_word && chars.peek().is_some_and(char::is_ascii_digit) {
-            while chars.peek().is_some_and(char::is_ascii_digit) {
-                chars.next();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if shown.chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            if let Some(after) = rest.strip_prefix(outer.as_str()) {
+                rest = after;
+                continue;
             }
-            continue;
+            if let Some(made) =
+                rest.strip_prefix('\'').filter(|made| made.starts_with(|c: char| c.is_ascii_digit()))
+            {
+                rest = made.trim_start_matches(|c: char| c.is_ascii_digit());
+                continue;
+            }
         }
         shown.push(c);
+        rest = rest.get(c.len_utf8()..).unwrap_or_default();
     }
     shown
 }
@@ -466,6 +486,7 @@ fn hide_interfaces_in_library_pairs(pairs: &mut Module) {
 /// under, in place, for a module about to run.
 fn own_types_apart(module: &mut Module) -> BTreeMap<String, String> {
     let names = own_type_names(module);
+    type_params_apart(module);
     fennec_syntax::rename::rename_types(module, &names);
     hide_interface_params(module);
     fennec_syntax::reused::reused_apart(module);

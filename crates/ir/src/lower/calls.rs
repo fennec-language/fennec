@@ -10,9 +10,7 @@ use fennec_syntax::{Arg, BinOp, Expr, ExprKind, Span};
 use super::places::{Place, Step};
 use super::{Lowered, Lowering};
 use crate::validate::fits;
-use crate::{
-    BlockId, ChangedPlace, Inst, InstKind, LocalId, Operand, PlaceStep, Program, Terminator, type_in,
-};
+use crate::{BlockId, ChangedPlace, InstKind, LocalId, Operand, PlaceStep, Program, Terminator, type_in};
 
 /// The local holding what `?.` calls a method on, which no name in a program can be.
 const OPTIONAL_OBJECT: &str = "?.";
@@ -40,10 +38,6 @@ pub(super) struct WayIn {
 
 /// A `shared` handle whose lock a call takes, and whether it takes it to write.
 type Lock = (Operand, bool);
-
-/// A field changed in place that's read after a call's arguments: the local it's reached from,
-/// and the block, the instruction and the count of changes noted where it would have been read.
-type ReadLater = (LocalId, (BlockId, usize, usize));
 
 /// The sorts taking `reverse=`, by the names their named arguments give them, which
 /// `sorted_either_way` lowers to sorts the backend has.
@@ -165,11 +159,10 @@ impl Lowering<'_> {
         // in it, like `1 if x else 0`, would leave it with two, and the change would copy it.
         let after = match object {
             Some(object) if changes => self.read_after_arguments(object, None),
-            _ => None,
+            _ => false,
         };
-        let before = (self.current, self.next_inst(), self.changed.len());
         if let Some(object) = object
-            && after.is_none()
+            && !after
         {
             if changes {
                 let place = self.place(object, None, write_backs)?;
@@ -225,10 +218,8 @@ impl Lowering<'_> {
             written.push(arg.name.clone());
         }
         let mut read = reads.finish(self, span).into_iter();
-        let mut values: Vec<Operand> = match (object, after) {
-            (Some(object), Some(root)) => {
-                vec![self.read_place_after((object, None), root, before, write_backs)?]
-            }
+        let mut values: Vec<Operand> = match object {
+            Some(object) if after => vec![self.place(object, None, write_backs)?],
             _ => object.iter().filter_map(|_| read.next()).collect(),
         };
         let mut named = Vec::new();
@@ -247,17 +238,29 @@ impl Lowering<'_> {
         Ok(values)
     }
 
-    /// The local a field changed in place is reached from, when reading the field after the
-    /// arguments can't be told apart from reading it first: it's fields of a local all the way,
-    /// none of them a `shared` value's, so reading it can't fail and nothing else holds it. A union
-    /// or a tuple remade as the narrower one a `ref` parameter takes isn't: that's more than a read.
-    fn read_after_arguments(&self, object: &Expr, given_to: Option<&Type>) -> Option<LocalId> {
+    /// Whether a field changed in place is read after the arguments, which can't be told apart from
+    /// reading it first: it's fields of a local all the way, none of them a `shared` value's, so
+    /// reading it can't fail and nothing else holds it. An argument that changes it is refused, and
+    /// one that changes another field of the same local, as `self.names.append(self.next())` may,
+    /// would leave what's read first with a second owner. A union or a tuple remade as the narrower
+    /// one the `ref` parameter it's `given_to` takes isn't: that's more than a read.
+    fn read_after_arguments(&self, object: &Expr, given_to: Option<&Type>) -> bool {
+        self.type_of_fields(object).is_some_and(|ty| {
+            let remade = given_to.is_some_and(|taken| match (&ty, taken) {
+                (Type::Union(_), Type::Union(_)) | (Type::Tuple(_), Type::Tuple(_)) => ty != *taken,
+                _ => false,
+            });
+            !remade && !matches!(ty, Type::Optional(_))
+        })
+    }
+
+    /// The type of a place that's fields of a local all the way, none of them a `shared` value's.
+    fn type_of_fields(&self, object: &Expr) -> Option<Type> {
         let (root, path) = super::lists::field_path_of(object)?;
         if path.is_empty() {
             return None;
         }
-        let local = self.lookup(root)?;
-        let mut ty = self.local_type(local);
+        let mut ty = self.local_type(self.lookup(root)?);
         for field in path {
             if self.context.is_handle(&ty) {
                 return None;
@@ -266,43 +269,7 @@ impl Lowering<'_> {
             let fields = self.struct_fields(owner).ok()?;
             ty = fields.into_iter().find(|(name, _)| name == field)?.1;
         }
-        let remade = given_to.is_some_and(|taken| match (&ty, taken) {
-            (Type::Union(_), Type::Union(_)) | (Type::Tuple(_), Type::Tuple(_)) => ty != *taken,
-            _ => false,
-        });
-        (!remade && !matches!(ty, Type::Optional(_))).then_some(local)
-    }
-
-    /// Reads a field changed in place once the arguments are worked out. If working them out
-    /// changed what it's reached from, it's read where it's written instead, before them, as
-    /// left to right says.
-    fn read_place_after(
-        &mut self,
-        (object, given_to): (&Expr, Option<&Type>),
-        root: LocalId,
-        (block, at, changes): (BlockId, usize, usize),
-        write_backs: &mut Vec<WriteBack>,
-    ) -> Lowered<Operand> {
-        let root_changed = self.changed.get(changes..).is_some_and(|since| since.contains(&root));
-        let first = self.next_inst();
-        let place = self.place(object, given_to, write_backs)?;
-        if root_changed {
-            let current = self.current;
-            let moved: Vec<Inst> = self
-                .blocks
-                .get_mut(current.0)
-                .map(|block| block.insts.drain(first..).collect())
-                .unwrap_or_default();
-            if let Some(earlier) = self.blocks.get_mut(block.0) {
-                let at = at.min(earlier.insts.len());
-                earlier.insts.splice(at..at, moved);
-            }
-            // Read apart from the call, it can't be taken out for it.
-            if let Some(last) = write_backs.last_mut() {
-                last.2 = None;
-            }
-        }
-        Ok(place)
+        Some(ty)
     }
 
     /// The types a call writes in brackets, like `Part` in `named[Part](text)`.
@@ -1195,13 +1162,13 @@ impl Lowering<'_> {
             }
             let held = (&mut reads, &mut *write_backs);
             let (after, locks) = self.read_receiver(object, changed, held)?;
-            later = after.map(|(root, before)| (object, root, before));
+            later = after.then_some(object);
             lock = locks;
         }
         let receiver = (key.as_str(), own, first, reads, changed_local);
         self.direct_args(receiver, &signature.params, args, (&mut values, write_backs), span)?;
-        if let Some((object, root, before)) = later {
-            let value = self.read_place_after((object, None), root, before, write_backs)?;
+        if let Some(object) = later {
+            let value = self.place(object, None, write_backs)?;
             if let Some(slot) = values.first_mut() {
                 *slot = Some(value);
             }
@@ -1214,25 +1181,24 @@ impl Lowering<'_> {
 
     /// What a method is called on, read before its arguments into `reads`, which copies it back
     /// where it was read if an argument changes its local. A field changed in place is read after
-    /// them instead when that's the same, and what it's reached from is given back, with where it
-    /// would have been read. So is the handle a `shared` value's method locks, and whether it writes.
+    /// them instead when that's the same, and whether it is comes first in what's given back. After it
+    /// is the handle a `shared` value's method locks, and whether it writes.
     fn read_receiver(
         &mut self,
         object: &Expr,
         changed: bool,
         (reads, write_backs): (&mut super::order::Reads, &mut Vec<WriteBack>),
-    ) -> Lowered<(Option<ReadLater>, Option<Lock>)> {
+    ) -> Lowered<(bool, Option<Lock>)> {
         let handle = self.object_type(object).is_some_and(|ty| self.context.is_handle(&ty));
         // A field changed in place is read after the arguments when that's the same, as for a
         // builtin's: so nothing worked out for them holds it meanwhile.
-        let after = if changed && !handle { self.read_after_arguments(object, None) } else { None };
-        if let Some(root) = after {
-            return Ok((Some((root, (self.current, self.next_inst(), self.changed.len()))), None));
+        if changed && !handle && self.read_after_arguments(object, None) {
+            return Ok((true, None));
         }
         if changed && !handle {
             let place = self.place(object, None, write_backs)?;
             reads.add_place(place);
-            return Ok((None, None));
+            return Ok((false, None));
         }
         let value = self.expr(object)?;
         let lock = (handle && !self.locked_already(&value)).then(|| (value.clone(), changed));
@@ -1242,7 +1208,7 @@ impl Lowering<'_> {
         } else {
             reads.add(self, value);
         }
-        Ok((None, lock))
+        Ok((false, lock))
     }
 
     /// A plain call's arguments, in the order they're written, each put where its parameter is,
@@ -1266,18 +1232,11 @@ impl Lowering<'_> {
             };
             let param = at.and_then(|at| params.get(at));
             let param = param.ok_or_else(|| format!("an argument to `{key}` matches no parameter"))?;
-            let after = (param.is_mut && !self.context.is_handle(&param.ty))
-                .then(|| self.read_after_arguments(&arg.value, Some(&param.ty)))
-                .flatten();
-            if let Some(root) = after {
-                later.push((
-                    slots.len(),
-                    (&arg.value, Some(&param.ty)),
-                    root,
-                    (self.current, self.next_inst(), self.changed.len()),
-                ));
+            let changed = param.is_mut && !self.context.is_handle(&param.ty);
+            if changed && self.read_after_arguments(&arg.value, Some(&param.ty)) {
+                later.push((slots.len(), &arg.value, &param.ty));
                 reads.add_place(Operand::None);
-            } else if param.is_mut && !self.context.is_handle(&param.ty) {
+            } else if changed {
                 let place = self.place(&arg.value, Some(&param.ty), write_backs)?;
                 reads.add_place(place);
             } else if is_what_changes(&arg.value, changed_local) {
@@ -1300,8 +1259,8 @@ impl Lowering<'_> {
             slots.push(at);
         }
         let mut read = reads.finish(self, span);
-        for (written_at, value, root, before) in later {
-            let place = self.read_place_after(value, root, before, write_backs)?;
+        for (written_at, value, taken) in later {
+            let place = self.place(value, Some(taken), write_backs)?;
             if let Some(slot) = read.get_mut(written_at) {
                 *slot = place;
             }

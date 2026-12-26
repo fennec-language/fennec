@@ -2791,3 +2791,140 @@ fn an_enum_is_taken_whole_in_a_union() -> std::io::Result<()> {
         include_str!("../fixtures/an_enum_taken_whole_in_a_union.out"),
     )
 }
+
+/// A field checked to be one type of its union goes to a function that takes the whole union as
+/// `ref`, which can put another there. It passed the check, then didn't build. What's written in the
+/// same line and changes something else leaves what the check showed as it was.
+#[test]
+fn a_checked_field_is_given_where_another_type_can_be_put_in_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "checked_field_given",
+        r#"struct Round:
+    size = 1
+    names = ["a round's name"]
+
+struct Square:
+    sides = 4
+
+struct Holder:
+    shape: Round | Square = Round()
+    count = 0
+
+    def turn(ref self) -> int:
+        self.shape = Square()
+        return 1
+
+def swap(ref shape: Round | Square) -> int:
+    if shape is Round:
+        shape = Square()
+    else:
+        shape = Round()
+    return 1
+
+def add(ref count: int) -> int:
+    count += 1
+    return count
+
+def main(stdout: Stdout):
+    mut holder = Holder()
+    if holder.shape is Round and add(ref holder.count) > 0:
+        holder.shape.size += add(ref holder.count)
+        holder.shape.names[0] += str(add(ref holder.count))
+    stdout.print(holder)
+    if holder.shape is Round: _ = swap(ref holder.shape)
+    stdout.print(holder)
+    if holder.shape is Square: _ = swap(ref holder.shape)
+    if holder.shape is Round:
+        sizes = [holder.shape.size + add(ref holder.count) for _ in range(3)]
+        stdout.print(sizes, holder.turn(), holder)
+"#,
+        "Holder(shape=Round(size=3, names=[\"a round's name3\"]), count=3)\nHolder(shape=Square(sides=4), count=3)\n[5, 6, 7] 1 Holder(shape=Square(sides=4), count=6)\n",
+    )
+}
+
+/// A type parameter called what a type is: one of the program's, one of its own that the library has
+/// too, and one only the library has.
+const PARAMETERS_CALLED_TYPES: &str = r#"from std import json
+
+struct Item:
+    n: int
+
+struct Deque:
+    size: int
+
+struct Pair[Item]:
+    left: Item
+    right: Item
+
+    def swapped(self) -> Pair[Item]:
+        items: list[Item] = [self.right, self.left]
+        return Pair(items[0], items[1])
+
+    def beside[Deque](self, other: Deque) -> (Item, Deque):
+        return self.left, other
+
+enum Tree[Item]:
+    Leaf(item: Item)
+    Empty
+
+error Bad:
+    Low(n: int)
+
+def lent(n: int) -> with Item fails Bad:
+    if n > 9:
+        fail .Low(n)
+    held = Item(n)
+    lend held
+
+def made(n: int) -> Iterator[Item]:
+    for at in range(n):
+        kept: list[Item] = [Item(at)]
+        yield kept[0]
+
+def through[Item](item: Item) -> (Item, int) fails Bad:
+    with lent(3)? as held:
+        return item, held.n
+
+def over[Item](item: Item) -> list[(Item, int)]:
+    return [(item, row.n) for row in made(3)]
+
+def first[Deque](items: list[Deque]) -> Deque:
+    mut found = list[Deque]()
+    for item in items:
+        found.append(item)
+    return found[0]
+
+def read[Item: Deserializable](text: str) -> Item fails ParseError:
+    return json.loads[Item](text)?
+
+def counted[Path](items: list[Path]) -> dict[str, list[Path]]:
+    return {"all": items}
+
+def main(stdout: Stdout) fails Bad | ParseError:
+    pair = Pair("a", "b").swapped()
+    leaf: Tree[Deque] = .Leaf(Deque(2))
+    stdout.print(pair, pair.beside(4), leaf, Item(n=1))
+    stdout.print(through("x")?, over(True), first(["a"]), first([Deque(1)]), counted(["a"]))
+    text = json.dumps(Pair(left=1, right=2))
+    stdout.print(text, read[Pair[int]](text)?, read[Item]("{\"n\": 4}")?)
+"#;
+
+/// The function's own `Item` hides the program's in it, but not in what's written into it: a `with`
+/// source or a generator that makes an `Item` means the type, and so does what saves and loads one.
+#[test]
+fn a_type_parameter_can_be_called_what_a_type_is() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "parameters_called_types",
+        PARAMETERS_CALLED_TYPES,
+        r#"Pair(left="b", right="a") ("b", 4) Tree.Leaf(item=Deque(size=2)) Item(n=1)
+("x", 3) [(True, 0), (True, 1), (True, 2)] a Deque(size=1) {"all": ["a"]}
+{"left": 1, "right": 2} Pair(left=1, right=2) Item(n=4)
+"#,
+    )
+}

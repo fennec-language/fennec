@@ -1704,3 +1704,40 @@ fn a_mistake_with_a_type_parameter_says_what_to_write() {
         assert_eq!(helps(&format!("{declared}\n{main}")), [help], "{declared}");
     }
 }
+
+/// A type parameter called what a type is hides the type where it's in sight, whether the program
+/// declares the type or the library does, and is named as it's written.
+#[test]
+fn a_type_parameter_called_what_a_type_is_is_only_itself() {
+    let program = |declared: &str, name: &str| {
+        format!(
+            "{declared}def first[{name}](items: list[{name}]) -> {name}:\n    return items[0]\n\nstruct Kept[{name}]:\n    item: {name}\n\n    def got(self) -> {name}:\n        return self.item\n\ndef used() -> str:\n    return Kept(first([\"a\"])).got()\n"
+        )
+    };
+    let empty: [&str; 0] = [];
+    for (declared, name) in [
+        ("", "T"),
+        ("struct Row:\n    n: int\n\n", "Row"),
+        ("enum Row:\n    One\n\n", "Row"),
+        ("interface Row:\n    def n(self) -> int\n\n", "Row"),
+        ("struct Deque:\n    n: int\n\n", "Deque"),
+        ("", "Deque"),
+        ("", "Closed"),
+    ] {
+        let source = program(declared, name);
+        assert_eq!(problems(&source), empty, "{source}");
+        let wrong = |line: &str| problems(&source.replace("return items[0]", line));
+        assert_eq!(
+            wrong("return items"),
+            [format!("`first` returns a {name}, but this is a list[{name}] @ items")]
+        );
+        assert_eq!(wrong("return items[0].n"), [format!("`{name}` has no field `n` @ items[0].n")]);
+        let help =
+            format!("`{name}` could be any type: where only some go, write the one it has to be, as `int`");
+        assert_eq!(helps(&source.replace("return items[0]", "return items[0] + 1")), [help]);
+    }
+    assert_eq!(
+        problems("def first[str](item: str) -> str:\n    return item\n"),
+        ["`str` is a builtin's name, which a type parameter can't take @ str"]
+    );
+}

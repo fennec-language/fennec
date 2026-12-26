@@ -9,7 +9,7 @@ use crate::infer::Hole;
 use crate::messages::{bad_spec, describe, might_be_none, unhandled_result, unknown_name};
 use crate::parallel::Rounds;
 use crate::program::TypeKind;
-use crate::stmt::{not_none, path};
+use crate::stmt::path;
 use crate::types::{Type, a, article};
 
 /// What `module.name` means, when `module` is an imported module.
@@ -87,10 +87,12 @@ impl FnCx<'_> {
                 self.is_condition(&left, lhs, op.symbol());
                 self.track(lhs);
                 let before = self.snapshot();
-                self.narrow(&not_none(lhs, *op == BinOp::And));
-                self.narrow_members(&crate::stmt::members(lhs, *op == BinOp::And));
+                let shown = self.shown_by(lhs, *op == BinOp::And);
+                self.learn(&shown);
+                let mark = self.ended.len();
                 self.condition(rhs, op.symbol());
-                self.restore(&before);
+                self.right_side_ended(span, mark);
+                self.come_back(&before, mark);
                 Type::Bool
             }
             ExprKind::Binary { op: op @ (BinOp::Eq | BinOp::NotEq), lhs, rhs } => {
@@ -1055,14 +1057,17 @@ impl FnCx<'_> {
         self.track(cond);
         let before = self.snapshot();
         let side = |cx: &mut Self, value: &Expr, holds: bool| {
-            cx.narrow(&not_none(cond, holds));
-            cx.narrow_members(&crate::stmt::members(cond, holds));
+            let shown = cx.shown_by(cond, holds);
+            cx.learn(&shown);
             let ty = cx.expr_where(value, expected);
             cx.restore(&before);
             ty
         };
+        let mark = self.ended.len();
         let then_ty = side(self, then, true);
         let otherwise_ty = side(self, otherwise, false);
+        // Only one of them ran, and which can't be told, so what either changed may have.
+        self.come_back(&before, mark);
         if matches!((&then_ty, &otherwise_ty), (Type::LiteralStr, Type::LiteralStr)) {
             return Type::LiteralStr;
         }
@@ -1597,7 +1602,7 @@ impl FnCx<'_> {
         if !optional
             && !self.checker.settled(&ty).maybe_none()
             && let Some(path) = path(object)
-            && let Some((checked, _)) = self.lookup(&format!("{path}.{name}"))
+            && let Some(checked) = self.held_there(&format!("{path}.{name}"))
         {
             return checked;
         }
@@ -1994,13 +1999,13 @@ impl FnCx<'_> {
         span: Span,
         kept: bool,
     ) -> (Type, Type) {
-        let (elem, value, cond) = parts;
         let gone_before = self.gone_through.len();
         self.gone_through.extend(crate::stmt::paired_args(iter));
         let iter_ty = self.expr(iter);
         self.gone_through.truncate(gone_before);
         let item = self.item_type(&iter_ty, iter.span);
         let before = self.snapshot();
+        let mark = self.ended.len();
         // One kept for later runs after this line, so it can't change what's around it.
         self.push(kept);
         if let Some(items) = self.parallel_over(iter) {
@@ -2009,18 +2014,33 @@ impl FnCx<'_> {
         }
         self.value_functions += 1;
         self.bind_looped(names, (iter, &item), false, span);
+        let (start, said) = (self.snapshot(), self.checker.diagnostics.len());
+        let mut given = self.one_round(parts, goes);
+        // What one round changes, the next starts with changed.
+        if self.lost_since(mark) && self.checker.diagnostics.len() == said {
+            self.come_back(&start, mark);
+            given = self.one_round(parts, goes);
+        }
+        self.value_functions -= 1;
+        self.pop();
+        self.come_back(&before, mark);
+        given
+    }
+
+    /// What one round of a comprehension gives: its item, or a dict's key and value.
+    fn one_round(
+        &mut self,
+        (elem, value, cond): (&Expr, Option<&Expr>, Option<&Expr>),
+        goes: (Option<&Type>, Option<&Type>),
+    ) -> (Type, Type) {
         if let Some(cond) = cond {
             self.condition(cond, "if");
             self.track(cond);
-            self.narrow(&not_none(cond, true));
-            self.narrow_members(&crate::stmt::members(cond, true));
+            let shown = self.shown_by(cond, true);
+            self.learn(&shown);
         }
         let elem = self.comprehended(elem, goes.0);
-        let value = value.map_or(Type::Unit, |value| self.comprehended(value, goes.1));
-        self.value_functions -= 1;
-        self.pop();
-        self.restore(&before);
-        (elem, value)
+        (elem, value.map_or(Type::Unit, |value| self.comprehended(value, goes.1)))
     }
 
     /// What a name was declared to hold, if it isn't `None`: `f32` for `found: f32?`.

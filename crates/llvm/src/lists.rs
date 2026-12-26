@@ -1242,6 +1242,12 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("store i64 {never}, ptr {shape_at}{HEADER_ACCESS}"));
         let tag_at = self.offset(&made, FIELDS_OFFSET);
         self.line(&format!("store i64 {number}, ptr {tag_at}"));
+        // Whichever thread is first, or whichever `shared` value's lock it holds, the runtime has to
+        // find the block from every other. It never looks for a native one.
+        if self.module.threads && !self.is_native(id) {
+            self.declare("declare void @fennec_case_kept(ptr) nounwind");
+            self.line(&format!("call void @fennec_case_kept(ptr {made})"));
+        }
         self.line(&format!("store atomic ptr {made}, ptr {global} release, align 8"));
         let made_end = self.current.clone();
         self.line(&format!("br label %{ready}"));

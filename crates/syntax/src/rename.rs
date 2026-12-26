@@ -35,6 +35,16 @@ pub fn shown_key(key: &str) -> String {
 /// What marks a renamed type. It can't be written, so it can't clash with anything.
 pub const RENAMED: &str = "'";
 
+/// What marks a type parameter told apart from the type it's called after. Those the checker makes for
+/// interfaces are numbered from 1.
+pub(crate) const PARAM_APART: &str = "'0";
+
+/// A type parameter as the program writes it: `Row` for the `Row'0` that `type_params_apart` gives it.
+#[must_use]
+pub fn shown_param(name: &str) -> &str {
+    name.strip_suffix(PARAM_APART).unwrap_or(name)
+}
+
 /// Renames the types a program declares in `names`, everywhere the program names them.
 pub fn rename_types(module: &mut Module, names: &BTreeMap<String, String>) {
     if names.is_empty() {
@@ -45,6 +55,52 @@ pub fn rename_types(module: &mut Module, names: &BTreeMap<String, String>) {
         renamer.item(item);
     }
     crate::visit::exprs_mut(module, &mut |expr| renamer.in_expr(expr));
+}
+
+/// Gives each type parameter called what a type is, as `def first[Row](rows: list[Row]) -> Row` in a
+/// program with a `struct Row`, a name nobody can write: the function's `Row` is only its own, and
+/// code written into it later, as a `with` source's or a generator's, means the type. `is_type` says
+/// whether a type goes by a name. It goes before `rename_types`, which knows nothing of parameters.
+pub fn type_params_apart(module: &mut Module, is_type: &dyn Fn(&str) -> bool) {
+    for item in &mut module.items {
+        let (own, generics, methods) = match item {
+            Item::Function(def) => (None, None, std::slice::from_mut(def)),
+            Item::Struct(def) | Item::Enum(def) | Item::Error(def) => {
+                (Some(&def.name), Some(&mut def.generics), &mut def.methods[..])
+            }
+            Item::Extend(extension) => {
+                (Some(&extension.name), Some(&mut extension.generics), &mut extension.methods[..])
+            }
+            Item::Interface(interface) => (None, None, &mut interface.methods[..]),
+            _ => continue,
+        };
+        for method in methods {
+            let names = apart(&mut method.generics, is_type);
+            if !names.is_empty() {
+                let renamer = Renamer { names: &names, self_args: &[] };
+                renamer.function(method);
+                crate::visit::in_function(method, &mut |expr| renamer.in_expr(expr));
+            }
+        }
+        let own = own.cloned();
+        let is_type = |name: &str| own.as_deref() != Some(name) && is_type(name);
+        let names = generics.map(|generics| apart(generics, &is_type)).unwrap_or_default();
+        if !names.is_empty() {
+            let renamer = Renamer { names: &names, self_args: &[] };
+            renamer.item(item);
+            crate::visit::in_item(item, &mut |expr| renamer.in_expr(expr));
+        }
+    }
+}
+
+/// Renames the parameters that go by a type's name, and gives what each was and is called.
+fn apart(generics: &mut [Generic], is_type: &dyn Fn(&str) -> bool) -> BTreeMap<String, String> {
+    let mut names = BTreeMap::new();
+    for generic in generics.iter_mut().filter(|generic| is_type(&generic.name)) {
+        let hidden = format!("{}{PARAM_APART}", generic.name);
+        names.insert(std::mem::replace(&mut generic.name, hidden.clone()), hidden);
+    }
+    names
 }
 
 /// Gives each `_` a name of its own, since it throws away what it's given, whatever type that is.

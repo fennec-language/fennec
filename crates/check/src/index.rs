@@ -239,6 +239,10 @@ impl FnCx<'_> {
         match ty {
             Type::List(_) | Type::Str | Type::Bytes | Type::Unknown => ty,
             Type::Tuple(items) => self.tuple_slice(&items, start, end, span),
+            Type::Result(..) => {
+                self.error(crate::messages::result_used(object, &ty));
+                Type::Unknown
+            }
             other => {
                 let help = match other {
                     Type::Array(..) => "make a list of it first, as `list(items)[1:3]`",

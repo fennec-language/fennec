@@ -116,6 +116,39 @@ fn a_launch_needs_its_question_mark_everywhere() {
     );
 }
 
+/// So does any other source that can fail. With no name, or one nothing read, it was let through:
+/// `main` then passed the failure up with nothing said, and another function stopped the compiler.
+#[test]
+fn a_source_that_can_fail_needs_its_question_mark_everywhere() {
+    let program = |inside: &str, written: &str| {
+        format!(
+            "error Bad:\n    Other\n\ndef opened(limit: int) -> with int fails Bad:\n    if limit > 5:\n        \
+             fail .Other\n    lend limit\n\ndef sure() -> with int:\n    lend 1\n\n{inside}:\n    {written}\n"
+        )
+    };
+    let refused = "this can fail, but nothing handles it @ opened(9)";
+    let help = "pass the failure up with `?`, as `with opened(9)?`, from a function that says `fails Bad`";
+    for inside in
+        ["def main()", "def main() fails Bad", "def tried()", "def tried() fails Bad", "test \"tried\""]
+    {
+        for written in [
+            "with opened(9):\n        pass",
+            "with opened(9) as _:\n        pass",
+            "with opened(9) as held:\n        _ = held + 1",
+            "with sure(), opened(9):\n        pass",
+            "with sure() as one, opened(9) as two:\n        _ = one + two",
+        ] {
+            let unmarked = program(inside, written);
+            assert_eq!(problems(&unmarked), [refused], "{inside} {written}");
+            assert_eq!(crate::helps(&unmarked), [help], "{inside} {written}");
+            if inside != "def tried()" {
+                let marked = program(inside, &written.replace("(9)", "(9)?"));
+                assert_eq!(problems(&marked), Vec::<String>::new(), "{inside} {written}");
+            }
+        }
+    }
+}
+
 /// A task gives back no result, and a launch's `as` names the sending end of its inbox, so where
 /// the task takes no inbox there's nothing to name, and it's refused at the name (#3118). It was
 /// allowed, and a problem was said only where the name was read, by which `answer` was taken for
@@ -605,4 +638,59 @@ fn a_function_inside_another_is_no_source() {
         problems(program),
         ["a function inside another can't be a `with` source, as `held` is @ def held(n: int) -> with int"]
     );
+}
+
+/// A source written in where it's called checks again there, whatever the call is known to give it:
+/// its parameters, what's lent and what the block left there hold anything their types say.
+#[test]
+fn a_source_written_in_knows_only_what_its_types_say() {
+    let top = "struct Round:\n    size = 1\n\nstruct Square:\n    more = 9\n\nstruct Pen:\n    \
+               shape: Round | Square = Round()\n\n";
+    let written_in = |program: &str| -> Vec<String> {
+        let mut module = fennec_syntax::parse(&format!("{top}{program}")).unwrap();
+        let problems = fennec_check::check_and_resolve(&mut module).err().unwrap_or_default();
+        problems.into_iter().map(|problem| problem.message).collect()
+    };
+    let none: [&str; 0] = [];
+    let sizes = |body: &str, block: &str| {
+        format!(
+            "def sizes(ref size: int?, other: int?, stdout: Stdout) -> with int?:\n    {body}\n\n\
+             def main(stdout: Stdout):\n    mut size: int? = 4\n    \
+             with sizes(ref size, 5, stdout) as ref held:\n        {block}\n    stdout.print(size)\n"
+        )
+    };
+    let shown = "stdout.print(held)";
+    for (body, block) in [
+        ("mut kept = other\n    kept = None\n    stdout.print(kept)\n    lend size", shown),
+        ("mut kept = size\n    kept = None\n    stdout.print(kept)\n    lend size", shown),
+        ("lend size", "mut own = held\n        own = None\n        stdout.print(own)"),
+        (
+            "lend size\n    mut kept = size\n    kept = 3\n    stdout.print(kept)",
+            "held = None\n        stdout.print(held)",
+        ),
+        ("mut own: int? = other\n    own = 3\n    lend own", "held = None\n        stdout.print(held)"),
+    ] {
+        assert_eq!(written_in(&sizes(body, block)), none, "{body} / {block}");
+    }
+    // A field that's been checked, a generic source, which takes what's known for its own type, and
+    // a check of a type in the block.
+    let checked = "def shapes(ref shape: Round | Square) -> with Round | Square:\n    mut kept = shape\n    \
+        kept = Square()\n    lend shape\n    shape = kept\n\n\
+        def any_of[T](ref item: T) -> with T:\n    lend item\n\n\
+        def main(stdout: Stdout):\n    mut pen = Pen()\n    if pen.shape is Round:\n        \
+        with shapes(ref pen.shape) as ref held:\n            assert held is Round\n            held = Square()\n    \
+        mut size: int? = 4\n    with any_of(ref size) as ref held: held += 1\n    stdout.print(pen, size)\n";
+    assert_eq!(written_in(checked), none);
+    // Names given in a block end with it.
+    let again = "def lent[T](item: T) -> with T:\n    lend item\n\n\
+        def main(stdout: Stdout):\n    with lent(1) as held:\n        text = held\n        \
+        def twice(x: int) -> int: return x * 2\n        stdout.print(twice(text))\n    \
+        with lent(\"a\") as held:\n        mut text = held\n        text += \"b\"\n        \
+        def twice(x: str) -> str: return x + x\n        stdout.print(twice(text))\n    \
+        text = 5.5\n    stdout.print(text)\n";
+    assert_eq!(written_in(again), none);
+    // What a source checked of its own ends where the block could have changed it.
+    let ended = "def opened(ref pen: Pen) -> with Pen:\n    assert pen.shape is Round\n    lend pen\n    \
+        _ = pen.shape.size\n\ndef main():\n    mut pen = Pen()\n    with opened(ref pen) as ref held: held.shape = Square()\n    _ = pen\n";
+    assert_eq!(written_in(ended), ["a Round | Square has no field `size`"]);
 }

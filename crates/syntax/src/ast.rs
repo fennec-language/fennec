@@ -135,7 +135,7 @@ impl Generic {
     /// Whether the checker made this for a parameter typed by an interface, rather than the
     /// program writing it.
     pub fn is_hidden(&self) -> bool {
-        self.name.contains(crate::visit::HIDDEN)
+        self.name.contains(crate::visit::HIDDEN) && !self.name.ends_with(crate::rename::PARAM_APART)
     }
 }
 

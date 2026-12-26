@@ -1573,3 +1573,107 @@ fn a_field_checked_is_checked_again_once_it_may_have_changed() {
         ]
     );
 }
+
+/// What a check showed of a place ends where a call changes it, wherever that call is written: in
+/// the rest of the condition, a condition inside, a value or a comprehension, not only on a line of
+/// its own. What changes another place ends nothing.
+#[test]
+fn a_change_inside_a_line_ends_what_a_check_showed() {
+    let program = |line: &str| {
+        let line = line.replace('/', "\n            ");
+        with_rooms(&format!(
+            "
+        def refilled(ref room: Room) -> int:
+            room.thing = Pond(2.0)
+            return 1
+
+        def other(ref count: int) -> int:
+            count += 1
+            return count
+
+        def main(stdout: Stdout):
+            mut room = Room(Walker(1))
+            mut count = 0
+            mut seen = 0
+            {line}
+            stdout.print(room, seen, count)
+    "
+        ))
+    };
+    let lines = [
+        "if room.thing is Walker and C > 0:/    seen = room.thing.steps",
+        "if room.thing is Walker and C > 0 and room.thing.steps > 0:/    seen = 1",
+        "if room.thing is not Walker or C < 0:/    seen = 1/else:/    seen = room.thing.steps",
+        "if not (room.thing is Walker and C > 0):/    seen = 1/else:/    seen = room.thing.steps",
+        "if not (room.thing is not Walker or C < 0):/    seen = room.thing.steps",
+        "if room.thing is Walker:/    if C > 0:/        seen = room.thing.steps",
+        "if room.thing is Walker:/    if C < 0:/        seen = 1/    else:/        seen = room.thing.steps",
+        "if room.thing is Walker:/    if C < 0:/        seen = 1/    elif room.thing.steps > 0:/        seen = 2",
+        "if room.thing is Walker:/    if C < 0:/        seen = 1/    seen += room.thing.steps",
+        "if room.thing is not Walker:/    seen = 1/elif C > 0:/    seen = room.thing.steps",
+        "if room.thing is Walker:/    seen = 1 if C > 0 else 2/    seen += room.thing.steps",
+        "if room.thing is Walker:/    seen = 1 if seen > 4 else C/    seen += room.thing.steps",
+        "if room.thing is Walker:/    seen = sum([C for at in range(2)])/    seen += room.thing.steps",
+        "if room.thing is Walker:/    seen = len([at for at in range(2) if C > 0])/    seen += room.thing.steps",
+        "if room.thing is Walker:/    seen = sum([room.thing.steps + C for at in range(2)])",
+        "if room.thing is Walker:/    seen = len([at for at in range(2) if room.thing.steps > 0 and C > 0])",
+        "if room.thing is Walker:/    while room.thing.steps > 0 and C > 5:/        seen += 1",
+        "seen = room.thing.steps if room.thing is Walker and C > 0 else 0",
+        "seen = C + room.thing.steps if room.thing is Walker else 0",
+    ];
+    for line in lines {
+        let found = problems(&program(&line.replace('C', "refilled(ref room)")));
+        assert_eq!(found, ["a Pond | Tower | Walker has no field `steps` @ room.thing.steps"], "{line}");
+        assert_eq!(problems(&program(&line.replace('C', "other(ref count)"))), [""; 0], "{line}");
+    }
+}
+
+/// A place is written once what it's given is worked out, so one written through what a check showed
+/// can't be given what a call that changes it gives.
+#[test]
+fn a_place_given_what_changes_the_way_to_it_is_refused() {
+    let program = |line: &str| {
+        with_rooms(&format!(
+            "
+        def refilled(ref room: Room) -> int:
+            room.thing = Pond(2.0)
+            return 1
+
+        def swapped(ref thing: Walker | Pond) -> int:
+            thing = Pond(2.0)
+            return 1
+
+        def lost(ref maybe: Walker?) -> int:
+            maybe = None
+            return 1
+
+        def main(stdout: Stdout):
+            mut room = Room(Walker(1))
+            mut thing: Walker | Pond = Walker(1)
+            mut maybe: Walker? = Walker(1)
+            mut counts = [1]
+            {line}
+            stdout.print(room, thing, maybe, counts)
+    "
+        ))
+    };
+    let lines = [
+        ("if room.thing is Walker: room.thing.steps = C", "refilled(ref room)", "room.thing"),
+        ("if room.thing is Walker: room.thing.steps += C", "refilled(ref room)", "room.thing"),
+        ("if thing is Walker: thing.steps += C", "swapped(ref thing)", "thing"),
+        ("if maybe is not None: maybe.steps = C", "lost(ref maybe)", "maybe"),
+    ];
+    for (line, change, place) in lines {
+        let said = format!("`{place}` might have changed by the time this is assigned to @ {place}");
+        assert_eq!(problems(&program(&line.replace('C', change))), [said], "{line}");
+        assert_eq!(problems(&program(&line.replace('C', "counts.pop() else 0"))), [""; 0], "{line}");
+    }
+    let another = "if room.thing is Walker: counts[0] = refilled(ref room)";
+    assert_eq!(problems(&program(another)), [""; 0]);
+    assert_eq!(
+        helps(&program("if thing is Walker: thing.steps += swapped(ref thing)")),
+        [
+            "what the note points at might have changed it: work that out on a line of its own first, as `given = ...`, and check `thing` after it"
+        ]
+    );
+}

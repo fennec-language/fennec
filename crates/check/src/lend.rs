@@ -51,8 +51,16 @@ impl FnCx<'_> {
             let message = format!("`{}` lends {}, but this is {}", self.name, a(&lends), a(&ty));
             self.error(Diagnostic::new(message, value.span));
         }
-        if matches!(value.kind, ExprKind::Name(_)) && self.lends_wider(&lends, &ty) {
-            self.checker.widened_lends.insert((value.span.start, value.span.end));
+        if let ExprKind::Name(name) = &value.kind {
+            // What it's declared to hold decides, not what a check or its last value shows it holds
+            // here, as `place` after `if place is None: place = Spot()`: it can take whatever the
+            // caller's block gives it.
+            let declared = self.declared_type(name).unwrap_or(ty);
+            if self.lends_wider(&lends, &declared) {
+                self.checker.widened_lends.insert((value.span.start, value.span.end));
+            }
+            // The caller's block runs before the cleanup, and may change it.
+            self.forget_changing(value);
         }
         self.lent += 1;
         self.lent_here = Lending::Lent;

@@ -195,7 +195,7 @@ impl FnCx<'_> {
                 if member_called(members, name).is_some_and(|member| *member != held))
         });
         if members.contains(&held) && names_another {
-            self.set_type(&path, whole);
+            self.set_type(&path, whole, subject.span);
         }
     }
 
@@ -933,8 +933,8 @@ impl FnCx<'_> {
             );
         }
         self.track(guard);
-        self.narrow(&crate::stmt::not_none(guard, true));
-        self.narrow_members(&crate::stmt::members(guard, true));
+        let shown = self.shown_by(guard, true);
+        self.learn(&shown);
     }
 
     /// The field types of what a `case` names: a case of the enum being matched, an error or

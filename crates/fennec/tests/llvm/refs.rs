@@ -3636,3 +3636,58 @@ fn a_list_is_matched_by_its_items() -> std::io::Result<()> {
         include_str!("../fixtures/lists_matched_by_items.out"),
     )
 }
+
+/// A place a `ref` stands for that's given None is still the optional it was declared where it's read
+/// next, as a name is: `own = part` after `part = None` passed the check, and then didn't build.
+#[test]
+fn a_ref_given_none_is_still_the_optional_it_was() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "ref_given_none",
+        r#"struct Pen:
+    text: str? = None
+
+struct Desk:
+    pens: list[str?]
+    pen = Pen()
+
+def same[T](x: T) -> T: return x
+
+def field(ref desk: Desk, stdout: Stdout):
+    ref part = desk.pen.text
+    if part is None: stdout.print(same(part), [part])
+    part = "a name long enough to be on the heap, surely"
+    part = None
+    own = part
+    stdout.print(own, same(part), [part])
+
+def item(ref desk: Desk, stdout: Stdout):
+    ref first = desk.pens[0]
+    first = None
+    own = first
+    stdout.print(own, same(first), [first])
+    for ref each in desk.pens:
+        each = None
+        own_each = each
+        stdout.print(own_each, same(each), [each])
+
+def locked(stdout: Stdout):
+    shared pen = Pen("another name long enough to be on the heap")
+    lock ref pen:
+        pen.text = None
+        own = pen.text
+        stdout.print(own, same(pen.text), [pen.text])
+
+def main(stdout: Stdout):
+    mut desk = Desk(["a name long enough to be on the heap, surely", "b"])
+    field(ref desk, stdout)
+    item(ref desk, stdout)
+    locked(stdout)
+    stdout.print(desk)
+"#,
+        "None [None]\nNone None [None]\nNone None [None]\nNone None [None]\nNone None [None]\n\
+         None None [None]\nDesk(pens=[None, None], pen=Pen(text=None))\n",
+    )
+}

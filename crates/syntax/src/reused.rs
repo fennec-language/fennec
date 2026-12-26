@@ -4,6 +4,8 @@
 //! checked, so nothing that goes by a name's spelling takes one for the other. A message shows it
 //! as it was written.
 
+use std::collections::BTreeSet;
+
 use crate::ast::{Expr, ExprKind, FStrPart, FnDef, Item, MatchArm, Module, Pattern, Stmt, StmtKind};
 use crate::visit::HIDDEN;
 
@@ -11,6 +13,9 @@ use crate::visit::HIDDEN;
 /// own. What's an error only because the two are one name stays one: a second `mut` or `shared`,
 /// and a `ref` into what it would hide.
 pub fn reused_apart(module: &mut Module) {
+    let top = top_names(module);
+    let new = || Names { top: &top, in_sight: Vec::new(), left: Vec::new(), withs: 0, made: 0 };
+    let function = |def: &mut FnDef| new().function(def);
     for item in &mut module.items {
         match item {
             Item::Function(def) => function(def),
@@ -20,13 +25,13 @@ pub fn reused_apart(module: &mut Module) {
             Item::Extend(extension) => extension.methods.iter_mut().for_each(function),
             Item::Interface(interface) => interface.methods.iter_mut().for_each(function),
             Item::Test(test) => {
-                let mut names = Names::default();
+                let mut names = new();
                 for param in test.capabilities.iter().chain(&test.inputs) {
                     names.keep(&param.name);
                 }
                 names.block(&mut test.body);
             }
-            Item::Const { value, .. } => Names::default().expr(value),
+            Item::Const { value, .. } => new().expr(value),
             Item::TypeAlias { .. } | Item::Import(_) | Item::Stmt(_) => {}
         }
     }
@@ -41,20 +46,38 @@ pub fn as_written(name: &str) -> &str {
     }
 }
 
-fn function(def: &mut FnDef) {
-    Names::default().function(def);
+/// The names the module's functions and constants have, those it imports among them.
+fn top_names(module: &Module) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for item in &module.items {
+        match item {
+            Item::Function(def) => _ = names.insert(def.name.clone()),
+            Item::Const { name, .. } => _ = names.insert(name.clone()),
+            Item::Import(import) => names.extend(import.bound().map(|(_, bound)| bound.to_owned())),
+            _ => {}
+        }
+    }
+    names
 }
 
 /// The names in sight at one place in a function.
-#[derive(Default)]
-struct Names {
+struct Names<'t> {
+    /// The module's own functions and constants. One a `with` block gives to something else is told
+    /// apart too, as the function is what it names again after the block.
+    top: &'t BTreeSet<String>,
     /// Each name as it's written, with the one it goes by, innermost last.
     in_sight: Vec<(String, String)>,
+    /// The names a `with` block has given to something, which are out of sight after it. A source's
+    /// body is written in around the block, with nothing to end those, so the same name after it,
+    /// in another `with` block say, is told apart too.
+    left: Vec<String>,
+    /// How many `with` blocks this is inside.
+    withs: usize,
     /// How many of the function's names have been given another.
     made: usize,
 }
 
-impl Names {
+impl Names<'_> {
     fn goes_by(&self, name: &str) -> Option<&str> {
         self.in_sight.iter().rev().find(|(written, _)| written == name).map(|(_, by)| by.as_str())
     }
@@ -73,8 +96,10 @@ impl Names {
     /// Puts a name in sight that's something new from here on.
     fn new_name(&mut self, name: &mut String) {
         // A name made here before, when it's all told apart again, is in sight as what it goes by.
-        let taken = self.in_sight.iter().any(|(written, by)| written == name || by == name);
-        if !taken || name == "_" || name.starts_with(&format!("_{HIDDEN}")) {
+        let taken =
+            self.is_left(name) || self.in_sight.iter().any(|(written, by)| written == name || by == name);
+        // Nor are `_` and what the checker leaves for its next check, `ref . = place`, names.
+        if !taken || name == "_" || name.starts_with(&format!("_{HIDDEN}")) || name.starts_with('.') {
             return self.keep(name);
         }
         self.made += 1;
@@ -165,11 +190,20 @@ impl Names {
                     for held in held {
                         names.new_name_past(&mut held.name, reaches.as_deref());
                     }
-                    names.block(body);
+                    names.within(|names| {
+                        let outside = names.in_sight.len();
+                        names.withs += usize::from(!*lock);
+                        for stmt in body {
+                            names.stmt(stmt);
+                        }
+                        names.withs -= usize::from(!*lock);
+                        let given = names.in_sight.iter().skip(outside).map(|(_, by)| by.clone());
+                        names.left.extend(given);
+                    });
                 });
             }
             StmtKind::Def(def) => {
-                self.keep(&def.name);
+                self.given_first(&mut def.name);
                 self.function(def);
             }
             StmtKind::OnFailure { name, cleanup, body } => {
@@ -187,11 +221,21 @@ impl Names {
         }
     }
 
+    /// Puts a name in sight that nothing in sight has, unless it's one a `with` block left.
+    fn given_first(&mut self, name: &mut String) {
+        if self.is_left(name) { self.new_name(name) } else { self.keep(name) }
+    }
+
+    /// Whether a name given here would be one with another past its `with` block, or a block before.
+    fn is_left(&self, name: &str) -> bool {
+        self.left.iter().any(|left| left == name) || (self.withs > 0 && self.top.contains(name))
+    }
+
     /// What an assignment is to: a name in sight, or a new one, which stays in sight for the rest
     /// of its block.
     fn given(&mut self, target: &mut Expr) {
         match &mut target.kind {
-            ExprKind::Name(name) if self.goes_by(name).is_none() => self.keep(name),
+            ExprKind::Name(name) if self.goes_by(name).is_none() => self.given_first(name),
             ExprKind::Tuple(targets) => targets.iter_mut().for_each(|target| self.given(target)),
             _ => self.expr(target),
         }

@@ -28,7 +28,7 @@
 //! What a check of `spot`, or a value given to it, shows it holds is known of the place from there
 //! on, as it was of the name. `ref . = held.at` is left where `ref spot = held.at` was, from where
 //! the next check knows `held.at`, wherever it was `spot`, as it did the name (`stmt::path`,
-//! `FnCx::stands_for`). It's for the check alone: nothing runs for it (`stands_in`).
+//! `FnCx::known_from_here`). It's for the check alone: nothing runs for it (`stands_in`).
 
 use std::collections::BTreeMap;
 
@@ -275,6 +275,22 @@ const LIVE: &str = "__live";
 /// The name in what a `ref` written in leaves behind, which no program can write.
 const STANDS: &str = ".";
 
+/// The name in `..: T = place`, which no program can write either: from there, `place` holds
+/// anything a `T` can be, whatever is known of what it was given.
+const FORGETS: &str = "..";
+
+/// `..: T = place`, for the next check alone, as `known_from_here` is. With no type, `place` is as it
+/// was, and what's known of its fields is forgotten.
+pub(crate) fn anything_from_here(place: &Expr, ty: Option<TypeExpr>) -> Stmt {
+    assign(FORGETS, Expr { kind: place.kind.clone(), span: here(place.span) }, true, ty)
+}
+
+/// Whether a statement is what `anything_from_here` writes.
+pub(crate) fn forgets(each: &Stmt) -> bool {
+    matches!(&each.kind, StmtKind::Assign { target, .. }
+        if matches!(&target.kind, ExprKind::Name(name) if name == FORGETS))
+}
+
 /// `ref . = held.at`, left where a name first stood for `place`, so the next check knows the place
 /// from there as it did the name.
 fn known_from_here(place: &Expr, span: Span) -> Stmt {
@@ -287,9 +303,10 @@ pub(crate) fn named_ref(each: &Stmt) -> Option<(&str, &Expr)> {
     each.kind.local_ref().filter(|_| !stands_in(each))
 }
 
-/// Whether a statement is what a `ref` written in left behind, which runs nothing.
+/// Whether a statement is what a `ref` written in left behind, or says to forget what's known of a
+/// place: nothing runs for either.
 pub(crate) fn stands_in(each: &Stmt) -> bool {
-    each.kind.local_ref().is_some_and(|(name, _)| name == STANDS)
+    forgets(each) || each.kind.local_ref().is_some_and(|(name, _)| name == STANDS)
 }
 
 /// `for ref item in items:` written in as a loop by position or `Id`, the indexes `items` is

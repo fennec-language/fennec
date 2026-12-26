@@ -89,8 +89,12 @@ impl Checker {
                 );
                 return Some(Said { problem: None, help, call: None });
             }
-            Type::Param(name) if !asks_for_an_interface(found) && names_kind(&found.message, name) => {
-                return Some(Said { problem: None, help: any_type(name, &found.message, value), call: None });
+            Type::Param(name) if !asks_for_an_interface(found) => {
+                let name = fennec_syntax::rename::shown_param(name);
+                return names_kind(&found.message, name).then(|| {
+                    let help = any_type(name, &found.message, value);
+                    Said { problem: None, help, call: None }
+                });
             }
             Type::Function(key) => {
                 let params = &self.program.functions.get(key)?.def.params;

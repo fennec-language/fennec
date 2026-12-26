@@ -5,7 +5,9 @@
 //! afterwards. Where paths through the code meet again, after an `if` or a loop, a name holds
 //! whatever it held on any path that gets there.
 
-use fennec_syntax::{Diagnostic, Expr, ExprKind, Field, FnDef, Generic, Span, Stmt, StmtKind, TestDef};
+use fennec_syntax::{
+    BinOp, Diagnostic, Expr, ExprKind, Field, FnDef, Generic, Span, Stmt, StmtKind, TestDef, UnaryOp,
+};
 use std::borrow::Cow;
 
 use crate::ParamType;
@@ -15,7 +17,7 @@ use crate::infer::{Hole, unsettled};
 use crate::loops::exprs;
 use crate::messages::{empty_dict_for_a_set, empty_dict_where_a_set_goes, not_mut};
 use crate::parallel::Rounds;
-use crate::stmt::{not_none, path};
+use crate::stmt::{Shown, not_none, path};
 use crate::types::Type;
 use fennec_syntax::read::{blocks_under, line_cases};
 use fennec_syntax::reused::as_written;
@@ -63,6 +65,17 @@ pub(crate) enum Origin {
     Captured,
     /// A `with` block's name for a `shared` handle it locks.
     Locked,
+}
+
+/// A name or followed path that came to hold something else: what it holds since, and what changed
+/// it.
+#[derive(Clone)]
+pub(crate) struct Ended {
+    pub(crate) path: String,
+    ty: Type,
+    at: Span,
+    /// Whether what a check showed of it may no longer hold.
+    unknown: bool,
 }
 
 /// What the checker knows at one point in a function, to come back to after a path through the
@@ -265,6 +278,13 @@ pub(crate) struct FnCx<'c> {
     /// Where each field path checked for `None`, like `holder.cell`, might have changed since, for
     /// saying so when it's read as if it couldn't be `None`.
     pub(crate) changed_at: std::collections::HashMap<String, Span>,
+    /// Each name and followed path that came to hold something else, with what, in the order they
+    /// did: what a call in a condition changes has changed after it too, whatever path is gone back
+    /// to (`come_back`), and a place can't be written through one its value changed.
+    pub(crate) ended: Vec<Ended>,
+    /// The names and paths the right side of an `and` or an `or` changes, by where the whole is: what
+    /// its left side showed of them it no longer shows.
+    ended_by: std::collections::HashMap<Span, Vec<String>>,
     /// The calls to `setdefault` that come first in their statement, by their spans, whose value can
     /// be changed where it is (`put_first`).
     pub(crate) puts_first: std::collections::HashSet<(u32, u32)>,
@@ -348,6 +368,8 @@ impl<'c> FnCx<'c> {
             captured_generators: std::collections::HashMap::new(),
             locked_types: Vec::new(),
             changed_at: std::collections::HashMap::new(),
+            ended: Vec::new(),
+            ended_by: std::collections::HashMap::new(),
             puts_first: std::collections::HashSet::new(),
         }
     }
@@ -1542,11 +1564,17 @@ impl<'c> FnCx<'c> {
         if self.lookup(&constant).is_some() { Cow::Owned(constant) } else { Cow::Borrowed(name) }
     }
 
-    /// Records what a name holds from now on.
-    pub(crate) fn set_type(&mut self, name: &str, ty: Type) {
-        if let Some(binding) = self.binding_mut(name) {
-            binding.ty = ty;
+    /// Records what a name holds from now on, having changed at `at`.
+    pub(crate) fn set_type(&mut self, name: &str, ty: Type, at: Span) {
+        let Some(binding) = self.binding_mut(name) else { return };
+        if binding.ty == ty {
+            return;
         }
+        let was = std::mem::replace(&mut binding.ty, ty.clone());
+        let (was, holds) = (self.checker.settled(&was), self.checker.settled(&ty));
+        let of_a_union = self.union_of(name).is_some() && !matches!(was, Type::Union(_));
+        let unknown = !was.maybe_none() && holds.maybe_none() || of_a_union && was != holds;
+        self.ended.push(Ended { path: name.to_owned(), ty, at, unknown });
     }
 
     /// Every name in sight, for a nested function to read.
@@ -1565,6 +1593,79 @@ impl<'c> FnCx<'c> {
     pub(crate) fn restore(&mut self, snapshot: &Snapshot) {
         self.restore_types(&snapshot.types);
         self.lent_here = snapshot.lent;
+    }
+
+    /// Goes back to `before`, the state part of a line was checked from, and keeps what that part
+    /// changed since `mark`. It may have run or not, so each name holds what it did before or what
+    /// it was given.
+    pub(crate) fn come_back(&mut self, before: &Snapshot, mark: usize) {
+        self.restore(before);
+        let ended = self.ended.get(mark..).unwrap_or_default().to_vec();
+        if ended.is_empty() {
+            return;
+        }
+        for Ended { path, ty, .. } in ended {
+            let declared = self.declared_type(&path);
+            if declared.is_some_and(|declared| self.checker.fits(&declared, &ty))
+                && let Some(binding) = self.binding_mut(&path)
+            {
+                binding.ty = ty;
+            }
+        }
+        let after = self.snapshot();
+        self.merge(&[before.clone(), after]);
+    }
+
+    /// What a condition shows when it's `true`, or when it's `false`: the names it shows aren't
+    /// None and the members of unions it shows names hold. What the left side of an `and` shows,
+    /// the right side may have changed since.
+    pub(crate) fn shown_by(&self, cond: &Expr, when: bool) -> Shown {
+        match &cond.kind {
+            ExprKind::Binary { op: op @ (BinOp::And | BinOp::Or), lhs, rhs } => {
+                if (*op == BinOp::And) != when {
+                    return Shown::default();
+                }
+                let mut shown = self.shown_by(lhs, when);
+                if let Some(ended) = self.ended_by.get(&cond.span) {
+                    shown.forget(ended);
+                }
+                shown.extend(self.shown_by(rhs, when));
+                shown
+            }
+            ExprKind::Unary { op: UnaryOp::Not, expr } => self.shown_by(expr, !when),
+            _ => Shown { not_none: not_none(cond, when), members: crate::stmt::members(cond, when) },
+        }
+    }
+
+    /// Records what a condition showed.
+    pub(crate) fn learn(&mut self, shown: &Shown) {
+        self.narrow(&shown.not_none);
+        self.narrow_members(&shown.members);
+    }
+
+    /// Notes that the right side of the `and` or `or` at `at` changed what's in `ended` since
+    /// `mark`.
+    pub(crate) fn right_side_ended(&mut self, at: Span, mark: usize) {
+        let ended = self.ended_since(mark);
+        if !ended.is_empty() {
+            self.ended_by.insert(at, ended);
+        }
+    }
+
+    /// The names and paths that came to hold something else since `mark`.
+    pub(crate) fn ended_since(&self, mark: usize) -> Vec<String> {
+        self.ended.get(mark..).unwrap_or_default().iter().map(|ended| ended.path.clone()).collect()
+    }
+
+    /// Whether anything a check showed may no longer hold since `mark`.
+    pub(crate) fn lost_since(&self, mark: usize) -> bool {
+        self.ended.get(mark..).unwrap_or_default().iter().any(|ended| ended.unknown)
+    }
+
+    /// What has changed `path` since `mark`, so that it might not hold what a check showed.
+    pub(crate) fn ended_at(&self, path: &str, mark: usize) -> Option<Span> {
+        let since = self.ended.get(mark..)?;
+        since.iter().rev().find(|ended| ended.unknown && ended.path == path).map(|ended| ended.at)
     }
 
     fn restore_types(&mut self, types: &[Type]) {
@@ -1662,23 +1763,26 @@ impl<'c> FnCx<'c> {
         }
     }
 
-    /// What a place a name stood for holds, as far as it's known, when it's followed.
-    pub(crate) fn known_in_place(&mut self, place: &Expr) -> Option<Type> {
+    /// What a place a name stood for holds, as far as it's known, when it's followed (`held_there`).
+    pub(crate) fn known_in_place(&self, place: &Expr) -> Option<Type> {
         // Asked of every field and item read, so a path isn't worked out for one no name stood for.
         let held = matches!(&place.kind, ExprKind::Attr { name, .. } if name == "value");
         if !held && !crate::compiler_written(place.span) {
             return None;
         }
         let path = path(place).filter(|path| crate::stmt::stands_for_name(path))?;
-        let (ty, _) = self.lookup(&path)?;
-        let settled = self.checker.settled(&ty);
-        Some(self.optional_holding_nothing(&path, &settled).unwrap_or(ty))
+        self.held_there(&path)
+    }
+
+    /// What a check, or what a followed path was last given, shows is there. One that holds nothing is
+    /// still the optional it was declared, as a name is where it's read, so nothing's said of it.
+    pub(crate) fn held_there(&self, path: &str) -> Option<Type> {
+        self.lookup(path).map(|(ty, _)| ty).filter(|ty| self.checker.settled(ty) != Type::None)
     }
 
     /// A name declared optional that a check has shown holds nothing is still the optional: given
     /// where a `T??` goes, or to a type parameter worked out from it, or to a new name, it's the
-    /// `T?` it was declared, with the `None` inside, not the word `None` (#2830). So is a place a
-    /// name stood for.
+    /// `T?` it was declared, with the `None` inside, not the word `None` (#2830).
     pub(crate) fn optional_holding_nothing(&mut self, name: &str, known: &Type) -> Option<Type> {
         if *known != Type::None {
             return None;
@@ -1798,7 +1902,7 @@ impl<'c> FnCx<'c> {
                 self.forget_one(&place, false, at);
             }
         }
-        self.set_type(path, ty);
+        self.set_type(path, ty, at);
     }
 
     /// Forgets what was learned under `place`, and of it when `itself`, by every path to it.
@@ -1830,7 +1934,7 @@ impl<'c> FnCx<'c> {
             if one_of || !known.maybe_none() && holds.maybe_none() {
                 self.changed_at.insert(path.clone(), at);
             }
-            self.set_type(&path, ty);
+            self.set_type(&path, ty, at);
         }
     }
 
@@ -1908,7 +2012,7 @@ impl<'c> FnCx<'c> {
         }
     }
 
-    fn forget_changing(&mut self, target: &Expr) {
+    pub(crate) fn forget_changing(&mut self, target: &Expr) {
         let Some(name) = path(target) else { return };
         if let Some(declared) = self.declared_type(&name) {
             self.holds_now(&name, declared, target.span);

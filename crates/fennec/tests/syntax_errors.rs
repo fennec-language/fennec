@@ -196,6 +196,24 @@ fn hidden_text_direction_characters_are_refused_even_in_comments() {
     }
 }
 
+/// A control character in a comment or a string is shown as U+FFFD in an error's excerpt, its
+/// message and its help, so checking a program somebody else wrote can't clear the screen, move
+/// the cursor or change the terminal's colors, and the carets stay under what they point at.
+#[test]
+fn control_characters_dont_reach_the_terminal() {
+    let source = "x = nam # \u{1b}[2J\u{8}\u{7f}\u{9b}31m\r!\n";
+    let shown = fennec_syntax::Diagnostic::new(
+        "`a\u{1b}[31m` isn't a name",
+        fennec_syntax::Span { start: 4, end: 7 },
+    )
+    .with_help("write \"\u{7}b\"")
+    .render("esc.fen", source);
+    assert_eq!(
+        shown,
+        "error: `a\u{fffd}[31m` isn't a name\n --> esc.fen:1:5\n  |\n1 | x = nam # \u{fffd}[2J\u{fffd}\u{fffd}\u{fffd}31m\u{fffd}!\n  |     ^^^\n  |\n  = help: write \"\u{fffd}b\"\n"
+    );
+}
+
 /// The forms before 2026-11-11 that read as something else are refused where they're read, each
 /// with the fix that writes the form of today: `else as why:` is `except why:`, and a `with`
 /// source's `lend x else:` is `lend x except:`.

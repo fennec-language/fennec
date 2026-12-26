@@ -40,6 +40,11 @@ struct File {
     hash: std::sync::OnceLock<fennec_blake3::Hash>,
 }
 
+/// What a line declares, past the `export` it may be marked with.
+fn past_export(line: &str) -> &str {
+    line.strip_prefix("export ").map_or(line, str::trim_start)
+}
+
 /// What starts and ends a text of several lines.
 const TEXT_OF_LINES: &str = "\"\"\"";
 
@@ -308,7 +313,7 @@ impl Sources {
         };
         // What a `def` is called: a word, or an operator, as in `def *(self, other: Turn)`.
         let called = |line: &str| -> Option<String> {
-            let rest = line.strip_prefix("def ")?;
+            let rest = line.strip_prefix("def ")?.trim_start();
             words(rest).or_else(|| rest.split_once('(').map(|(operator, _)| operator.trim().to_owned()))
         };
         // A test's body is named as the test, as `test "its name"`, whatever it's given and wherever
@@ -327,7 +332,7 @@ impl Sources {
             return Some(test);
         }
         // A failure at a `def`'s own line, like a function's whole span, is in that function.
-        let mut function = called(here.trim_start().strip_prefix("export ").unwrap_or(here.trim_start()));
+        let mut function = called(past_export(here.trim_start()));
         if function.is_some() {
             indent = here.len() - here.trim_start().len();
         }
@@ -343,7 +348,7 @@ impl Sources {
                 continue;
             }
             indent = this;
-            let written = written.strip_prefix("export ").unwrap_or(written);
+            let written = past_export(written);
             if function.is_none()
                 && let Some(test) = tested(written)
             {
@@ -355,7 +360,7 @@ impl Sources {
                     let owner = ["struct ", "extend ", "enum ", "error ", "shared struct ", "shared "]
                         .iter()
                         .find_map(|word| written.strip_prefix(word))
-                        .and_then(words);
+                        .and_then(|rest| words(rest.trim_start()));
                     if let Some(owner) = owner {
                         return Some(format!("{owner}.{name}"));
                     }
@@ -701,7 +706,8 @@ mod tests {
         // A `"""` in a comment and in a text of one line starts no text of several.
         let quotes = "# As `\"\"\"` starts.\ndef quote() -> str:\n    return \"\\\"\\\"\\\"\"\n\ndef raw() -> str:\n    \
                       return r\"\\\" + f\"{names[\"a\"]}\" + \"\"\"\n    # \\\"\"\"\n    \"\"\"\n\ndef last() -> int:\n    return 1\n";
-        let mut programs = vec![given.to_owned(), quotes.to_owned()];
+        let spaced = "export  def two() -> int:\n    return 2\n\nexport struct  Pair:\n    first = 1\n\n    def  sum(self) -> int:\n        return self.first\n";
+        let mut programs = vec![given.to_owned(), quotes.to_owned(), spaced.to_owned()];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for folder in ["examples", "selfhost/src", "selfhost/src/parser", "crates/syntax/src/stdlib"] {
             for entry in std::fs::read_dir(root.join(folder)).unwrap() {

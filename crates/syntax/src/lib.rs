@@ -30,7 +30,9 @@ pub use ast::{
     HOLDABLE, Holds, Import, Interface, Item, MatchArm, Module, OPTIONAL, Param, Pattern, REF, Stmt,
     StmtKind, TestDef, TypeDef, TypeExpr, UnaryOp, WithName,
 };
-pub use diagnostic::{Also, Diagnostic, Edit, HELP_MARK, Hint, KIT_MARK, Kind, apply_fixes, without_kits};
+pub use diagnostic::{
+    Also, Diagnostic, Edit, HELP_MARK, Hint, KIT_MARK, Kind, apply_fixes, as_shown, without_kits,
+};
 pub use doc_examples::doc_examples;
 pub use modules::{
     Imported, SHARED_DECLARATION, SHARED_WITHIN, dotted, exported as std_exports, importable_type,
@@ -48,4 +50,4 @@ pub use stdlib::{
     module_providing, module_to_run, prelude, prelude_file_at, prelude_files, prelude_modules,
     prelude_to_run,
 };
-pub use trivia::{Lexed, SourceToken, TokenKind, lex_source};
+pub use trivia::{IntoBraces, Lexed, SourceToken, TokenKind, lex_into_braces, lex_source};

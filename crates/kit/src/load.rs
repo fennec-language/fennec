@@ -472,16 +472,25 @@ fn dependencies(root: &Path, manifest: &Manifest) -> Result<Dependencies, Proble
     Ok(Dependencies { uses, kits, holds })
 }
 
-/// The names a file of a dependency marks `export`. A kit keeps the first word of each such line,
-/// as the standard library's modules are read: only a name it also defines means anything.
-fn exported(text: &str) -> HashSet<String> {
-    const KEYWORDS: [&str; 7] = ["def ", "struct ", "shared ", "enum ", "error ", "interface ", "type "];
-    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    text.lines()
-        .filter_map(|line| line.strip_prefix("export "))
-        .map(|rest| KEYWORDS.iter().find_map(|keyword| rest.strip_prefix(keyword)).unwrap_or(rest))
-        .map(|rest| rest.chars().take_while(|c| word(*c)).collect())
-        .collect()
+/// The names a file of a dependency marks `export`: those of what's declared at its top with the word
+/// just before it. The tree doesn't hold the word, and lines that start with it can be a text's own.
+fn exported(text: &str, base: u32, module: &Module) -> HashSet<String> {
+    let marked = |span: Span| {
+        let start = usize::try_from(span.start.checked_sub(base)?).ok()?;
+        let above = text.get(..start)?.trim_end_matches(' ').strip_suffix("export")?;
+        Some(!above.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+    };
+    let names = module.items.iter().filter_map(|item| {
+        let (name, span) = match item {
+            Item::Function(def) => (&def.name, def.span),
+            Item::Struct(def) | Item::Enum(def) | Item::Error(def) => (&def.name, def.span),
+            Item::Interface(interface) => (&interface.name, interface.span),
+            Item::TypeAlias { name, span, .. } | Item::Const { name, span, .. } => (name, *span),
+            Item::Extend(_) | Item::Import(_) | Item::Test(_) | Item::Stmt(_) => return None,
+        };
+        (marked(span) == Some(true)).then(|| name.clone())
+    });
+    names.collect()
 }
 
 /// A test is reported, kept as passed and run by its name, so two of the program's own tests of
@@ -1032,9 +1041,10 @@ impl<'a> Loader<'a> {
         }
         let mut resolved = None;
         if self.errors.is_empty() {
-            let texts: HashMap<&str, &str> = self.sources.files().collect();
             for file in self.files.iter_mut().filter(|file| !file.prefix.is_empty()) {
-                file.exports = texts.get(file.shown.as_str()).map(|text| exported(text)).unwrap_or_default();
+                let written = self.sources.by_path(&file.shown);
+                file.exports =
+                    written.map(|(text, base)| exported(text, base, &file.module)).unwrap_or_default();
             }
             let before = self.rewritings_before();
             resolved = Some(scope::resolve(&mut self.files, &mut self.errors, before, self.keeping.keep));

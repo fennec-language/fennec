@@ -3,6 +3,9 @@
 //! since one fix can show the next, and then reports whatever it couldn't fix.
 
 use fennec_daemon::{eprint, eprintln, println};
+use fennec_syntax::visit::blocks_mut;
+use fennec_syntax::{Diagnostic, Edit, Expr, ExprKind, Span, Stmt, StmtKind, read};
+use std::collections::HashSet;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -69,7 +72,7 @@ pub(crate) fn fix(path: &str) -> ExitCode {
 
 /// Drops each fix that leaves a file that doesn't parse, as one that takes half of a pair of
 /// brackets does. The program parsed as it was, and is left so.
-fn only_fixes_that_parse(sources: &fennec_syntax::Sources, diagnostics: &mut [fennec_syntax::Diagnostic]) {
+fn only_fixes_that_parse(sources: &fennec_syntax::Sources, diagnostics: &mut [Diagnostic]) {
     let parse =
         |changed: &[(String, String)]| changed.iter().all(|(_, text)| fennec_syntax::parse(text).is_ok());
     if parse(&sources.fixed(diagnostics)) {
@@ -86,11 +89,7 @@ fn only_fixes_that_parse(sources: &fennec_syntax::Sources, diagnostics: &mut [fe
 /// own. A program that checked is never left with an error to mend by hand: taking out an argument
 /// can leave nothing reading the name it was, which is then an error. Halves are tried apart, so
 /// one such fix keeps only itself from being made.
-fn fixes_that_check(
-    path: &str,
-    program: &fennec_kit::Program,
-    lints: &[fennec_syntax::Diagnostic],
-) -> Vec<fennec_syntax::Diagnostic> {
+fn fixes_that_check(path: &str, program: &fennec_kit::Program, lints: &[Diagnostic]) -> Vec<Diagnostic> {
     if lints.is_empty() || still_checks(path, program, lints) {
         return lints.to_vec();
     }
@@ -109,7 +108,7 @@ fn fixes_that_check(
 }
 
 /// Whether a program with the fixes of `lints` made checks, or has only errors with fixes.
-fn still_checks(path: &str, program: &fennec_kit::Program, lints: &[fennec_syntax::Diagnostic]) -> bool {
+fn still_checks(path: &str, program: &fennec_kit::Program, lints: &[Diagnostic]) -> bool {
     let changed = program.own_changes(program.sources.fixed(lints));
     let overlay = changed.into_iter().map(|(file, text)| (file.into(), text)).collect();
     let Ok(fixed) = fennec_kit::load_with(Path::new(path), path, fennec_kit::Entry::Everything, &overlay)
@@ -195,7 +194,7 @@ fn moved_imports(path: &str) -> Result<(), ExitCode> {
     write_all(changed)
 }
 
-/// Rewrites each loop that goes over `copy(xs)` to go over a name made the line before,
+/// Rewrites each loop that goes over a copy of a place, `copy(xs)`, to go over a name made the line before,
 /// `xs_before = xs`, as the loop rule says to. It comes before the checker's own fix for a plain
 /// `copy(...)`, which takes the call off: a loop over `xs` itself couldn't change `xs`, which is
 /// what the copy was there for.
@@ -208,17 +207,12 @@ fn loops_over_copies(path: &str) -> Result<(), ExitCode> {
     let mut changed = Vec::new();
     for file in files {
         let Ok(source) = std::fs::read_to_string(&file) else { continue };
-        let mut lines: Vec<String> = Vec::new();
-        for line in source.split_inclusive('\n') {
-            match loop_over_copy(line, &source) {
-                Some((named, looped)) => {
-                    lines.push(named);
-                    lines.push(looped);
-                }
-                None => lines.push(line.to_owned()),
-            }
-        }
-        let text = lines.concat();
+        let Ok(mut module) = fennec_syntax::parse(&source) else { continue };
+        let mut named = NamedCopies { source: &source, names: HashSet::new(), edits: Vec::new() };
+        blocks_mut(&mut module, &mut |body| named.in_block(body));
+        let mut fix = Diagnostic::new("", Span { start: 0, end: 0 });
+        fix.fixes = named.edits;
+        let Some(text) = fennec_syntax::apply_fixes(&source, 0, &[fix]) else { continue };
         if text != source {
             changed.push((file.to_string_lossy().into_owned(), text));
         }
@@ -226,53 +220,92 @@ fn loops_over_copies(path: &str) -> Result<(), ExitCode> {
     write_all(changed)
 }
 
-/// A line `for ... in ...copy(xs)...:` as the line that names `xs` first and the loop over that
-/// name, or None for any other line, or a `copy` with fields to change, which stays.
-fn loop_over_copy(line: &str, source: &str) -> Option<(String, String)> {
-    let indent = line.get(..line.len() - line.trim_start().len())?;
-    let rest = line.trim_start().strip_prefix("for ")?;
-    let head = rest.find(" in ")? + " in ".len();
-    let opened = rest.get(head..)?.find("copy(")? + head;
-    let inside = opened + "copy(".len();
-    let mut depth = 0_usize;
-    let mut closed = None;
-    for (at, ch) in rest.get(inside..)?.char_indices() {
-        match ch {
-            '(' | '[' | '{' => depth += 1,
-            ')' if depth == 0 => {
-                closed = Some(inside + at);
-                break;
+/// The names given to what a file's loops copy, and the edits that write them.
+struct NamedCopies<'s> {
+    source: &'s str,
+    names: HashSet<String>,
+    edits: Vec<Edit>,
+}
+
+impl NamedCopies<'_> {
+    /// Names what each loop in some statements copies, and those in the blocks inside them.
+    fn in_block(&mut self, stmts: &[Stmt]) {
+        for stmt in stmts {
+            if let StmtKind::For { iter, .. } = &stmt.kind
+                && let Some((copied, of)) = place_copied(iter)
+            {
+                self.name_it(stmt.span, copied, of);
             }
-            ')' | ']' | '}' => depth = depth.saturating_sub(1),
-            ',' | '=' if depth == 0 => return None,
-            _ => {}
+            if let StmtKind::Def(def) = &stmt.kind {
+                self.in_block(&def.body);
+            }
+            for block in read::blocks_under(stmt) {
+                self.in_block(block);
+            }
+            for block in read::stmt_exprs(stmt).into_iter().flat_map(read::all_cases) {
+                self.in_block(block);
+            }
         }
     }
-    let closed = closed?;
-    let copied = rest.get(inside..closed)?.trim();
-    let last = copied.rsplit(['.', '[']).next()?.trim_end_matches(']');
-    let stem: String = last.chars().filter(|ch| ch.is_alphanumeric() || *ch == '_').collect();
-    if stem.is_empty() {
-        return None;
+
+    /// Names what the `copy(...)` at `copied` copies, `of`, on a line above the loop.
+    fn name_it(&mut self, stmt: Span, copied: Span, of: &Expr) -> Option<()> {
+        let source = self.source;
+        let text = |from: u32, to: u32| source.get(usize::try_from(from).ok()?..usize::try_from(to).ok()?);
+        let line = text(0, stmt.start)?.rfind('\n').map_or(0, |newline| newline + 1);
+        let indent = text(0, stmt.start)?.get(line..)?;
+        if !indent.trim().is_empty() {
+            return None;
+        }
+        let stem = name_of_place(of)?;
+        let of = text(of.span.start, of.span.end)?.trim();
+        // A name the file doesn't use already.
+        let word = |ch: char| ch.is_alphanumeric() || ch == '_';
+        let taken = |name: &str| {
+            source.match_indices(name).any(|(at, _)| {
+                let before = source.get(..at).and_then(|text| text.chars().next_back());
+                let after = source.get(at + name.len()..).and_then(|text| text.chars().next());
+                !before.is_some_and(word) && !after.is_some_and(word)
+            })
+        };
+        let mut name = format!("{stem}_before");
+        let mut count = 2;
+        while taken(&name) || !self.names.insert(name.clone()) {
+            name = format!("{stem}_before_{count}");
+            count += 1;
+        }
+        let above = Span { start: stmt.start, end: stmt.start };
+        self.edits.push(Edit { span: above, text: format!("{name} = {of}\n{indent}") });
+        self.edits.push(Edit { span: copied, text: name });
+        Some(())
     }
-    // A name the file doesn't use already.
-    let word = |ch: char| ch.is_alphanumeric() || ch == '_';
-    let taken = |name: &str| {
-        source.match_indices(name).any(|(at, _)| {
-            let before = source.get(..at).and_then(|text| text.chars().next_back());
-            let after = source.get(at + name.len()..).and_then(|text| text.chars().next());
-            !before.is_some_and(word) && !after.is_some_and(word)
-        })
-    };
-    let mut name = format!("{stem}_before");
-    let mut count = 2;
-    while taken(&name) {
-        name = format!("{stem}_before_{count}");
-        count += 1;
+}
+
+/// Where what a loop goes over copies a place, as `copy(xs)`, `copy(xs).items()` and
+/// `enumerate(copy(xs))` do, and the place, or None. What a call gives back is its own already,
+/// and a copy with fields to change stays.
+fn place_copied(over: &Expr) -> Option<(Span, &Expr)> {
+    match &over.kind {
+        ExprKind::Call { callee, args } => match (&callee.kind, args.as_slice()) {
+            (ExprKind::Name(called), [arg]) if called == "copy" && arg.name.is_none() => {
+                name_of_place(&arg.value).map(|_| (over.span, &arg.value))
+            }
+            _ => place_copied(callee).or_else(|| args.iter().find_map(|arg| place_copied(&arg.value))),
+        },
+        ExprKind::Attr { object, .. } => place_copied(object),
+        _ => None,
     }
-    let named = format!("{indent}{name} = {copied}\n");
-    let looped = format!("{indent}for {}{name}{}", rest.get(..opened)?, rest.get(closed + 1..)?);
-    Some((named, looped))
+}
+
+/// The last name a place is written with: `units` for `units`, `world.units` and `units[0]`. None
+/// for what isn't a place.
+fn name_of_place(expr: &Expr) -> Option<&str> {
+    match &expr.kind {
+        ExprKind::Name(name) => Some(name),
+        ExprKind::Attr { object, name, optional: false } => name_of_place(object).and(Some(name)),
+        ExprKind::Index { object, .. } => name_of_place(object),
+        _ => None,
+    }
 }
 
 /// Writes each changed file, saying so, formatted when it was before.

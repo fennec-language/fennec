@@ -196,7 +196,7 @@ const LONGEST_CHANGE: usize = 80;
 /// The first place formatting changes a file, as `--check` shows it under the file's name: the
 /// lines it would take out, marked `-`, then the ones it would put in, marked `+`, each with its
 /// line number, and a last line when there's more. Spaces at the end of a line show as `·`, since
-/// taking them off is a change too.
+/// taking them off is a change too, and a control character as U+FFFD, as in an error.
 fn first_change(source: &str, formatted: &str) -> String {
     let old: Vec<&str> = source.split('\n').collect();
     let new: Vec<&str> = formatted.split('\n').collect();
@@ -209,8 +209,9 @@ fn first_change(source: &str, formatted: &str) -> String {
     for (sign, lines, count) in [('-', old, taken), ('+', new, put)] {
         for (at, whole) in lines.iter().take(count.min(SHOWN_LINES)).enumerate() {
             let line = whole.trim_end_matches(' ');
+            let text = fennec_syntax::as_shown(line);
             let spaces = "·".repeat(whole.len() - line.len());
-            let _ = writeln!(shown, "  {:>width$} {sign} {line}{spaces}", same + at + 1);
+            let _ = writeln!(shown, "  {:>width$} {sign} {text}{spaces}", same + at + 1);
         }
     }
     if taken > SHOWN_LINES || put > SHOWN_LINES || old.get(taken..) != new.get(put..) {
@@ -269,6 +270,14 @@ mod tests {
         let source = "x = 1  \ny = 2\nz = 3\nw = 4+4\n";
         let formatted = "x = 1\ny = 2\nz = 3\nw = 4 + 4\n";
         assert_eq!(first_change(source, formatted), "  1 - x = 1··\n  1 + x = 1\n  and more after this\n");
+    }
+
+    /// A control character, which could clear the screen or change its colors, doesn't get there.
+    #[test]
+    fn control_characters_are_shown_as_unknown() {
+        let source = "x=1 # \u{1b}[2J\n";
+        let formatted = "x = 1  # \u{1b}[2J\n";
+        assert_eq!(first_change(source, formatted), "  1 - x=1 # \u{fffd}[2J\n  1 + x = 1  # \u{fffd}[2J\n");
     }
 
     /// A change of more lines than are shown shows the first of them, and says there's more.

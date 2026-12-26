@@ -312,9 +312,9 @@ impl Session {
     }
 
     /// What to answer a request about a place in `file` from: the quick analysis an edit left,
-    /// when it has the file, typed the first time it's needed, or else the whole program's. After
-    /// an edit, that's the files it touched and what they import, so a definition or a hover
-    /// there doesn't wait for all of a big kit to be checked again.
+    /// when it has the file, or else the whole program's. After an edit, that's the files it touched
+    /// and what they import, so a definition or a hover there doesn't wait for all of a big kit to be
+    /// checked again. Its types are worked out the first time they're needed (`Analysis::types`).
     fn analysis_of(&mut self, file: &Path) -> Option<&Analysis> {
         let program = program_of(file);
         let path = text::shown(file);
@@ -327,9 +327,7 @@ impl Session {
         if !quick {
             return self.analysis(&program);
         }
-        let (_, _, analysis) = self.cached.as_mut()?;
-        analysis.typed();
-        Some(&*analysis)
+        self.cached.as_ref().map(|(_, _, analysis)| analysis)
     }
 
     /// The analysis of a program, made fresh if it isn't.
@@ -380,18 +378,19 @@ impl Session {
         let documents = self.documents.clone();
         let Some((found, analysis)) = self.at_position(params, false, true) else { return Json::Null };
         let Some(module) = &analysis.module else { return Json::Null };
-        let locations: Vec<(String, Json)> =
-            declarations(&found, module, &analysis.sources, analysis.types())
-                .iter()
-                .filter_map(|declaration| {
-                    let (file, text, start, end) = if declaration.library {
-                        library_place(declaration.name_at)?
-                    } else {
-                        analysis.place(declaration.name_at)?
-                    };
-                    Some((file.to_owned(), text::range(text, start, end)))
-                })
-                .collect();
+        // Working the types out checks all that the file's functions reach.
+        let types = if found.by_type() { analysis.types() } else { None };
+        let locations: Vec<(String, Json)> = declarations(&found, module, &analysis.sources, types)
+            .iter()
+            .filter_map(|declaration| {
+                let (file, text, start, end) = if declaration.library {
+                    library_place(declaration.name_at)?
+                } else {
+                    analysis.place(declaration.name_at)?
+                };
+                Some((file.to_owned(), text::range(text, start, end)))
+            })
+            .collect();
         let locations: Vec<Json> = locations
             .into_iter()
             .map(|(file, range)| {
@@ -612,6 +611,9 @@ impl Session {
         };
         let file = canonical(&file);
         let path = text::shown(&file);
+        if let Some((_, _, analysis)) = self.cached.as_mut() {
+            analysis.typed();
+        }
         let Some(analysis) = self.answering(&file, false, false) else { return Json::Null };
         let Some((text, _)) = analysis.sources.by_path(&path) else { return Json::Null };
         let place = |key: &str| params.at(&["range", key]).and_then(|position| text::offset(text, position));

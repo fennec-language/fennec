@@ -37,12 +37,11 @@ const FORMAT: Budget = Budget { name: "format one file", limit: Duration::from_m
 /// the time it takes.
 const LINT: Budget = Budget { name: "lint one file", limit: Duration::from_millis(50), enforced: false };
 const CHECK: Budget = Budget { name: "edit to checked", limit: Duration::from_millis(100), enforced: true };
-/// After an edit is checked, going to a definition in the file: answered from the files the edit
-/// reached, not all of a big kit checked again. It's held to a count of instructions, as an edit
-/// is: its time on CI's machines was within a few milliseconds of its limit, so one reading on a
+/// After an edit is checked, hovering on a name in the file, which says its type: answered from
+/// the files the edit reached, not all of a big kit checked again. It's held to a count of
+/// instructions, as an edit is: its time on CI's machines was within a few milliseconds of its limit, so one reading on a
 /// slow machine failed runs that changed nothing it does.
-const DEFINITION: Budget =
-    Budget { name: "then a definition", limit: Duration::from_millis(100), enforced: true };
+const HOVER: Budget = Budget { name: "then a hover", limit: Duration::from_millis(100), enforced: true };
 const VERDICT: Budget =
     Budget { name: "edit to verdict, one function", limit: Duration::from_secs(1), enforced: true };
 /// How many instructions CI's slower machines run in a second. An old verdict ran 6,658 million of
@@ -51,7 +50,7 @@ const VERDICT: Budget =
 ///
 /// A count far under its time's worth is held to about twice what it was when it was pinned
 /// instead, so a change that doubles one fails then, rather than growing unseen until it's near
-/// the time: the definition after an edit ran 666 million, checking all of the standard library
+/// the time: what's asked after an edit ran 666 million, checking all of the standard library
 /// again, which went unseen until its clock went over 100 ms; it needs 87 million (#2137).
 const INSTRUCTIONS_A_SECOND: u64 = 6_700_000_000;
 
@@ -114,12 +113,13 @@ const RUN: Budget =
 const MOST_RUN_INSTRUCTIONS: u64 = 450_000_000;
 
 /// What an edit may cost the language server: about twice the 66 to 70 million it ran on CI on
-/// 2026-11-18, against 100 ms's 670 million.
+/// 2026-11-18, against 100 ms's 670 million. It ran 101 million on 2026-12-26.
 const MOST_CHECK_INSTRUCTIONS: u64 = 140_000_000;
 
-/// What going to a definition after an edit may cost the language server: about twice the 87 and
-/// 88 million it ran on CI on 2026-11-18, against 100 ms's 670 million.
-const MOST_DEFINITION_INSTRUCTIONS: u64 = 180_000_000;
+/// What hovering on a name after an edit may cost the language server: about a third more than the
+/// 134 million it ran on 2026-12-26, against 100 ms's 670 million. Nearly all of it is working out
+/// the types of what the file reaches.
+const MOST_HOVER_INSTRUCTIONS: u64 = 180_000_000;
 
 /// How many times the work an edit's verdict may be on the big kit, against one a tenth its size.
 /// It shouldn't depend on the size of a project at all. Reading and hashing every file does, by
@@ -291,14 +291,13 @@ fn table(measured: &[Measured], size: &str) -> String {
 
 fn measure(kit: &Kit, runs: usize) -> Result<Vec<Measured>, String> {
     kit.timed(&["fmt"])?;
-    let (check_warm, check_cold, definition) = edit_to_checked(kit, runs)?;
+    let (check_warm, check_cold, hover) = edit_to_checked(kit, runs)?;
     let counted = kit.counted_edit();
     let check =
         Measured { budget: CHECK, warm: check_warm, cold: Some(check_cold), counted, programs: Vec::new() };
-    let counted = kit.counted_definition();
-    let definition =
-        Measured { budget: DEFINITION, warm: definition, cold: None, counted, programs: Vec::new() };
-    let mut measured = vec![check, definition, kit.format(runs)?, kit.lint(runs)?];
+    let counted = kit.counted_hover();
+    let hover = Measured { budget: HOVER, warm: hover, cold: None, counted, programs: Vec::new() };
+    let mut measured = vec![check, hover, kit.format(runs)?, kit.lint(runs)?];
     measured.push(kit.verdict(runs)?);
     let mut run = kit.repeated(RUN, &["run"], runs)?;
     run.counted = kit.counted_run(&["run"], MOST_RUN_INSTRUCTIONS)?;
@@ -642,18 +641,18 @@ impl Kit {
         Some(Counted { instructions: with.saturating_sub(without), most: MOST_CHECK_INSTRUCTIONS })
     }
 
-    /// How many instructions going to a definition after an edit costs a language server of its
+    /// How many instructions hovering on a name after an edit costs a language server of its
     /// own, where they can be counted: a session that asks after its edit, less the same session
     /// that doesn't.
-    fn counted_definition(&self) -> Option<Counted> {
-        let without = self.counted_session("without a definition", 1, false)?;
-        let with = self.counted_session("with a definition", 1, true)?;
-        Some(Counted { instructions: with.saturating_sub(without), most: MOST_DEFINITION_INSTRUCTIONS })
+    fn counted_hover(&self) -> Option<Counted> {
+        let without = self.counted_session("without a hover", 1, false)?;
+        let with = self.counted_session("with a hover", 1, true)?;
+        Some(Counted { instructions: with.saturating_sub(without), most: MOST_HOVER_INSTRUCTIONS })
     }
 
     /// How many instructions a language server of its own runs for a session of `edits` edits to
-    /// the edited file, each followed by going to a definition if `definitions`.
-    fn counted_session(&self, name: &str, edits: usize, definitions: bool) -> Option<u64> {
+    /// the edited file, each followed by hovering on a name if `hovers`.
+    fn counted_session(&self, name: &str, edits: usize, hovers: bool) -> Option<u64> {
         let path = std::fs::canonicalize(self.dir.join(EDITED)).ok()?;
         let uri = fennec_lsp::uri_of(&path);
         let text = std::fs::read_to_string(&path).ok()?;
@@ -661,7 +660,7 @@ impl Kit {
         std::fs::create_dir_all(&folder).ok()?;
         let counter = Counter::find(&folder)?;
         let script = folder.join(name);
-        std::fs::write(&script, session_script(&uri, &text, edits, definitions).ok()?).ok()?;
+        std::fs::write(&script, session_script(&uri, &text, edits, hovers).ok()?).ok()?;
         let program =
             Program { command: self.fennec.clone(), args: vec!["lsp".to_owned()], stdin: Some(script) };
         counter.count_set_up(&program, |command| {
@@ -671,24 +670,29 @@ impl Kit {
     }
 }
 
-/// Asking where `number` in the edited line is declared: the parameter of its function.
-fn definition_request(uri: &str, text: &str, id: usize) -> Json {
+/// Asking what `number` in the edited line is, which takes its type.
+fn hover_request(uri: &str, text: &str, id: usize) -> Json {
     let line =
         text.get(..text.find(EDITED_LINE).unwrap_or(0)).map_or(0, |before| before.matches('\n').count());
-    // At `number`, which the definition is the parameter of.
+    // At `number`.
     let place = Json::object([("line", Json::number(line)), ("character", Json::number(13))]);
     let document = Json::object([("uri", Json::string(uri))]);
     let params = Json::object([("textDocument", document), ("position", place)]);
     Json::object([
         ("id", Json::number(id)),
-        ("method", Json::string("textDocument/definition")),
+        ("method", Json::string("textDocument/hover")),
         ("params", params),
     ])
 }
 
+/// The first number a counted session asks the server to settle by, past those of its hovers.
+const SETTLED: usize = 200;
+
 /// What an editor sends a language server: opening a document, then `edits` edits to it, each
-/// followed by going to a definition in it if `definitions`.
-fn session_script(uri: &str, text: &str, edits: usize, definitions: bool) -> std::io::Result<Vec<u8>> {
+/// followed by hovering on a name in it if `hovers`. The server is asked to settle after each,
+/// so each session does the same work every time: it skips a change that the next one replaces, and
+/// puts off lints while messages wait, so what a session did depended on how soon it read them.
+fn session_script(uri: &str, text: &str, edits: usize, hovers: bool) -> std::io::Result<Vec<u8>> {
     let mut script = Vec::new();
     let document = Json::object([
         ("uri", Json::string(uri)),
@@ -699,16 +703,20 @@ fn session_script(uri: &str, text: &str, edits: usize, definitions: bool) -> std
     let open = Json::object([("textDocument", document)]);
     let message =
         |method: &str, params: Json| Json::object([("method", Json::string(method)), ("params", params)]);
+    let settled =
+        |id: usize| Json::object([("id", Json::number(id)), ("method", Json::string("fennec/settled"))]);
     fennec_lsp::write(&mut script, &message("textDocument/didOpen", open))?;
+    fennec_lsp::write(&mut script, &settled(SETTLED))?;
     for edit in 1..=edits {
         let edited = text.replace(EDITED_LINE, &edited_line(edit));
         let document = Json::object([("uri", Json::string(uri)), ("version", Json::number(edit + 1))]);
         let changes = Json::Array(vec![Json::object([("text", Json::string(edited))])]);
         let params = Json::object([("textDocument", document), ("contentChanges", changes)]);
         fennec_lsp::write(&mut script, &message("textDocument/didChange", params))?;
-        if definitions {
-            fennec_lsp::write(&mut script, &definition_request(uri, text, 100 + edit))?;
+        if hovers {
+            fennec_lsp::write(&mut script, &hover_request(uri, text, 100 + edit))?;
         }
+        fennec_lsp::write(&mut script, &settled(SETTLED + edit))?;
     }
     let shutdown = Json::object([("id", Json::number(1)), ("method", Json::string("shutdown"))]);
     fennec_lsp::write(&mut script, &shutdown)?;
@@ -783,7 +791,7 @@ fn edit_to_checked(kit: &Kit, runs: usize) -> Result<(Duration, Duration, Durati
     ]);
     let cold = editor.settled("textDocument/didOpen", Json::object([("textDocument", document)]))?;
     let mut times = Vec::with_capacity(runs);
-    let mut definitions = Vec::with_capacity(runs);
+    let mut hovers = Vec::with_capacity(runs);
     for run in 1..=runs {
         let edited = text.replace(EDITED_LINE, &edited_line(run));
         let document =
@@ -791,13 +799,13 @@ fn edit_to_checked(kit: &Kit, runs: usize) -> Result<(Duration, Duration, Durati
         let changes = Json::Array(vec![Json::object([("text", Json::string(edited))])]);
         let params = Json::object([("textDocument", document), ("contentChanges", changes)]);
         times.push(editor.settled("textDocument/didChange", params)?);
-        definitions.push(editor.answered(&definition_request(&uri, &text, 100 + run))?);
+        hovers.push(editor.answered(&hover_request(&uri, &text, 100 + run))?);
     }
     editor.send(&Json::object([("id", Json::number(2)), ("method", Json::string("shutdown"))]))?;
     editor.send(&Json::object([("method", Json::string("exit"))]))?;
     drop(editor.input);
     let _ = editor.child.wait();
-    Ok((median(times), cold, median(definitions)))
+    Ok((median(times), cold, median(hovers)))
 }
 
 #[cfg(test)]
@@ -885,20 +893,28 @@ mod tests {
     fn a_session_script_is_framed_messages_ending_in_exit() {
         let script = super::session_script("file:///a.fen", super::EDITED_LINE, 2, false).unwrap();
         let text = String::from_utf8_lossy(&script);
-        assert_eq!(text.matches("Content-Length").count(), 5, "{text}");
+        assert_eq!(text.matches("Content-Length").count(), 8, "{text}");
         assert!(
             text.contains("didOpen") && text.contains("288 + 2") && text.ends_with("{\"method\":\"exit\"}"),
             "{text}"
         );
-        assert!(!text.contains("definition"), "{text}");
+        assert!(!text.contains("hover"), "{text}");
+        let settled: Vec<usize> = text.match_indices("fennec/settled").map(|(at, _)| at).collect();
+        let edited: Vec<usize> = text.match_indices("didChange").map(|(at, _)| at).collect();
+        assert_eq!(settled.len(), 3, "{text}");
+        assert!(
+            settled.iter().zip(&edited).all(|(settle, edit)| settle < edit),
+            "one before each edit: {text}"
+        );
+        assert!(settled.last() > edited.last(), "one after the last: {text}");
     }
 
     #[test]
-    fn a_session_going_to_definitions_asks_after_each_edit() {
+    fn a_session_that_hovers_asks_after_each_edit() {
         let script = super::session_script("file:///a.fen", super::EDITED_LINE, 2, true).unwrap();
         let text = String::from_utf8_lossy(&script);
-        assert_eq!(text.matches("Content-Length").count(), 7, "{text}");
-        let asked: Vec<usize> = text.match_indices("textDocument/definition").map(|(at, _)| at).collect();
+        assert_eq!(text.matches("Content-Length").count(), 10, "{text}");
+        let asked: Vec<usize> = text.match_indices("textDocument/hover").map(|(at, _)| at).collect();
         let edited: Vec<usize> = text.match_indices("didChange").map(|(at, _)| at).collect();
         assert_eq!(asked.len(), 2, "{text}");
         assert!(edited.iter().zip(&asked).all(|(edit, ask)| edit < ask), "each after its edit: {text}");

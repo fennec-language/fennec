@@ -116,10 +116,7 @@ impl Emit<'_, '_, '_> {
         // struct is made with, built just before, then has one owner.
         let handed = match operand {
             Operand::Local(local)
-                if kind.counted()
-                    && !fresh
-                    && self.owns(*local)
-                    && (self.known.moves(*local) || self.made_here_last(*local)) =>
+                if kind.counted() && !fresh && self.owns(*local) && self.hands_over(*local) =>
             {
                 Some(*local)
             }
@@ -136,7 +133,7 @@ impl Emit<'_, '_, '_> {
         // An inline struct in a local read only here moves its blocks over; any other gets
         // another owner for each.
         let moved = !fresh
-            && matches!(operand, Operand::Local(local) if self.owns_inline(*local) && self.known.moves(*local));
+            && matches!(operand, Operand::Local(local) if self.owns_inline(*local) && self.hands_over(*local));
         if moved {
             let zero = self.zero_line(kind, &value);
             self.line(&zero);
@@ -516,11 +513,6 @@ impl Emit<'_, '_, '_> {
     /// Where the fields of what's in `base` start: inline, or in a block.
     pub(crate) fn fields_at(&mut self, base: &str, kind: &Kind) -> String {
         if matches!(kind, Kind::Boxed(_)) { self.offset(base, FIELDS_OFFSET) } else { base.to_owned() }
-    }
-
-    /// Whether the struct being made here is the last thing to read a local it's made with.
-    fn made_here_last(&self, local: LocalId) -> bool {
-        self.known.is_last_made((self.at.0, self.at.1), local)
     }
 
     pub(crate) fn make(&mut self, dest: LocalId, fields: &[Operand]) -> Result<(), String> {

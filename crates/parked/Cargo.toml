@@ -15,10 +15,12 @@ psm.workspace = true
 [features]
 # Tells AddressSanitizer when a task's stack is switched, for the sanitizer runs.
 sanitizer = ["corosensei/sanitizer"]
+# Tells ThreadSanitizer that an ended task's first function has returned, for its runs.
+tsan = []
 
 [lints.rust]
 # Unsafe only to follow the running task's yielder, in one module, `current`, under one
-# `expect`. Every other crate forbids it.
+# `expect`, and in ThreadSanitizer's runs to name a function of its. Every other crate forbids it.
 unsafe_code = "deny"
 non_ascii_idents = "forbid"
 trivial_numeric_casts = "deny"

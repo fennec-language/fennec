@@ -12,7 +12,7 @@
 
 use std::rc::Rc;
 
-use super::heap::{TEXT_HEADER_WORDS, block_text, release, retain, text_from_bytes};
+use super::heap::{TEXT_HEADER_WORDS, block_text, release, retain, text_from_bytes, text_header};
 use super::{State, with};
 use crate::packed::Element;
 
@@ -227,8 +227,7 @@ fn block_of_inline(state: &mut State, words: &[u64; 3]) -> i64 {
     // The header and each word with bytes in it are written here, and only an empty string's one
     // word is left to be zero.
     let mut block = state.heap.fresh_written(TEXT_HEADER_WORDS + room, TEXT_HEADER_WORDS + used);
-    let number = |n: usize| u64::try_from(n).unwrap_or(0);
-    let header = [1, state.tables.str_shape, number(length), number(chars), number(room * 8), 0];
+    let header = text_header((1, state.tables.str_shape), (length, chars), room);
     if let Some(start) = block.get_mut(..TEXT_HEADER_WORDS) {
         start.copy_from_slice(&header);
     }

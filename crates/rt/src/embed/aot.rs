@@ -869,7 +869,7 @@ fn selftest() -> Option<Selftest> {
 /// Makes a block, a string's, that nothing holds.
 #[cfg(feature = "audit")]
 fn leave_a_block(state: &mut State) {
-    let left = vec![1, state.tables.str_shape, 0, 0, 0, 0].into_boxed_slice();
+    let left = Box::new(heap::text_header((1, state.tables.str_shape), (0, 0), 0));
     let _ = state.heap.insert(left);
 }
 

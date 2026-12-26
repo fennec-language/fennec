@@ -5854,6 +5854,45 @@ def main(stdout: Stdout):
         Ok(())
     }
 
+    /// With one thread, a character in a block is looked for in the text's run of ASCII and nowhere
+    /// else, with the run's fields kept whenever the text says where it is. With more, the run is in
+    /// one word, so no thread sees half of what another writes, and text that's all ASCII is asked
+    /// about first.
+    #[test]
+    fn a_character_is_read_by_the_texts_run_of_ascii() -> Result<(), String> {
+        let go = "def go(text: str, at: int) -> str:\n    return text[at]\n\n";
+        let one = format!("{go}def main(stdout: Stdout):\n    stdout.print(go(\"a b\", 1))\n");
+        let several = format!(
+            "from std.concurrent import Crashed\n\n{go}def main(stdout: Stdout) fails Crashed:\n    with launch(() => stdout.print(go(\"a b\", 1)))?:\n        pass\n"
+        );
+        let whole = |source: &str| -> Result<String, String> {
+            let (units, _, _) = emit(&lowered(source)?)?;
+            Ok(units.iter().map(|unit| unit.text.as_str()).collect())
+        };
+        let (alone, shared) = (text_of(&one, "go")?, text_of(&several, "go")?);
+        assert!(alone.contains("@fen_char_kept(") && !alone.contains("index_block_byte"), "{alone}");
+        assert!(shared.contains("@fen_char_kept(") && shared.contains("index_block_byte"), "{shared}");
+        let (alone, shared) = (whole(&one)?, whole(&several)?);
+        for (text, kept, most) in [
+            (&alone, "store i32 %run_field, ptr %run_at", [4_294_967_296_i64, 4_294_967_296, 255]),
+            (&shared, "store atomic i64 %cursor, ptr %cursor_at monotonic", [1 << 30, 1 << 28, 63]),
+        ] {
+            let [chars, wider, length] = most;
+            for line in [
+                kept.to_owned(),
+                format!("%char_fits = icmp ult i64 %char, {chars}\n"),
+                format!("%wider_fits = icmp ult i64 %wider, {wider}\n"),
+                format!("@llvm.umin.i64(i64 %left, i64 {length})"),
+            ] {
+                assert!(text.contains(&line), "no {line}:\n{text}");
+            }
+        }
+        // All of a text that's ASCII is one run, once a character of it is asked for.
+        assert!(alone.contains("%length_field = trunc i64 %whole to i32"), "{alone}");
+        assert!(!alone.contains("%cursor_at") && !shared.contains("%run_field"), "{alone}\n{shared}");
+        Ok(())
+    }
+
     /// `+=` grows the text where it is, in a local and in a field. A plain `+` makes a new one.
     #[test]
     fn a_text_grows_where_it_is_when_its_added_to() -> Result<(), String> {

@@ -1310,6 +1310,27 @@ def main(stdout: Stdout, net: Net) fails NetError:
         Ok(())
     }
 
+    /// A body with an `if`, whose blocks come together again, has no loop of its own: taken as having
+    /// one, a sum of a few numbers was cut into as many pieces as slow work is.
+    #[test]
+    fn only_a_loop_or_a_call_in_a_body_makes_it_heavy() -> Result<(), String> {
+        let bodies = [
+            ("sum(x for x in parallel(xs))", "fennec_parallel_reduce", ""),
+            ("len([x for x in parallel(xs) if x > 1])", "fennec_parallel_keep", ""),
+            ("len([x if x > 1 else 0 for x in parallel(xs)])", "fennec_parallel_map", ""),
+            ("sum(sum([y * x for y in xs]) for x in parallel(xs))", "fennec_parallel_reduce", "_heavy"),
+            ("len([x for x in parallel(xs) if odd(x)])", "fennec_parallel_keep", "_heavy"),
+        ];
+        for (body, call, weight) in bodies {
+            let source = format!(
+                "def odd(x: int) -> bool:\n    return x % 2 == 1\n\ndef main(stdout: Stdout):\n    xs = [1, 2, 3]\n    stdout.print({body})\n"
+            );
+            let text = texts(&source)?;
+            assert!(text.contains(&format!("@{call}{weight}(ptr")), "{body}: {text}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_for_mut_over_parallel_makes_the_list_its_own_and_puts_items_back_in_place() -> Result<(), String> {
         let source = "\
@@ -1341,11 +1362,5 @@ fn heavy_body(function: &Function) -> bool {
         .iter()
         .flat_map(|block| &block.insts)
         .any(|inst| matches!(inst.kind, InstKind::Call { .. } | InstKind::CallClosure { .. }));
-    let back_edges = function
-        .blocks
-        .iter()
-        .enumerate()
-        .flat_map(|(at, block)| block.end.targets().into_iter().filter(move |target| target.0 <= at))
-        .count();
-    calls || back_edges > 1
+    calls || crate::emit::back_edges(function).len() > 1
 }

@@ -306,7 +306,11 @@ fn no_module(name: &str, span: Span) -> Diagnostic {
             "`Table` and `Id` are in `std.collections`, like `from std.collections import Id, Table`",
         );
     }
-    let modules: Vec<String> = MODULES.iter().map(|module| format!("std.{}", module.name)).collect();
+    let modules: Vec<String> = MODULES
+        .iter()
+        .filter(|module| module.name != "intrinsics")
+        .map(|module| format!("std.{}", module.name))
+        .collect();
     let diagnostic = Diagnostic::new(format!("there's no module called `{name}`"), span);
     if let Some(help) = python_module(name) {
         return diagnostic.with_help(help);
@@ -377,7 +381,7 @@ const ELSEWHERE: &[(&[&str], &str)] = &[
         "Fennec reaches the network through what `main` is given, as `net: Net` with its `connect`, `listen` and `udp`, so take out the import",
     ),
     (
-        &["asyncio", "threading", "multiprocessing"],
+        &["asyncio", "threading", "multiprocessing", "tasks", "sync", "task", "thread", "threads"],
         "tasks are built in: `for page in parallel(pages):` runs its rounds at once, and `with launch(...)` runs a task beside its block, so take out the import",
     ),
     (

@@ -2,7 +2,7 @@
 //! caught.
 
 use fennec_syntax::format::{MOST_WIDE, Width};
-use fennec_syntax::{Case, Diagnostic, ExprKind, Kind, Span};
+use fennec_syntax::{BinOp, Case, Diagnostic, ExprKind, Kind, Span};
 
 use crate::types::{Type, a, article};
 
@@ -157,6 +157,9 @@ pub(crate) fn with_nones_named(problems: &mut [Diagnostic], module: &fennec_synt
     }
     // What an operator, an index, a `?` or an `if` takes needs brackets round an `else`.
     let mut in_brackets: Vec<Span> = Vec::new();
+    // `if next == None:`, which shows nothing of `next` after it: each with what it compares.
+    let mut compared: Vec<(String, Span, bool)> = Vec::new();
+    let functions = function_starts(module);
     fennec_syntax::visit::exprs_mut(&mut module.clone(), &mut |expr| {
         match &expr.kind {
             ExprKind::Binary { lhs, rhs, .. } => in_brackets.extend([lhs.span, rhs.span]),
@@ -174,6 +177,12 @@ pub(crate) fn with_nones_named(problems: &mut [Diagnostic], module: &fennec_synt
                 in_brackets.extend(cond.as_ref().map(|cond| cond.span));
             }
             _ => {}
+        }
+        if let ExprKind::Binary { op: op @ (BinOp::Eq | BinOp::NotEq), lhs, rhs } = &expr.kind
+            && matches!(rhs.kind, ExprKind::None)
+            && let Some(path) = fennec_syntax::dotted(lhs)
+        {
+            compared.push((path, expr.span, *op == BinOp::Eq));
         }
         if in_brackets.contains(&expr.span) {
             for problem in found.iter_mut().filter(|problem| problem.span == expr.span) {
@@ -193,6 +202,14 @@ pub(crate) fn with_nones_named(problems: &mut [Diagnostic], module: &fennec_synt
                     format!("{shown} else ...")
                 };
                 match fennec_syntax::dotted(expr) {
+                    Some(path)
+                        if let Some(equals) = compared_above(&path, expr.span, &compared, &functions) =>
+                    {
+                        let (mark, word) = if equals { ("==", "is") } else { ("!=", "is not") };
+                        format!(
+                            "`{path} {mark} None` above only compares: a check that's known after it is written `{path} {word} None`"
+                        )
+                    }
                     Some(path) => format!(
                         "check it first, as `if {path} is not None:`, or give a default, as `{default}`"
                     ),
@@ -203,6 +220,115 @@ pub(crate) fn with_nones_named(problems: &mut [Diagnostic], module: &fennec_synt
             });
         }
     });
+}
+
+/// Whether `path` was compared with None by `==`, or by `!=`, above `at` in the same function.
+fn compared_above(
+    path: &str,
+    at: Span,
+    compared: &[(String, Span, bool)],
+    functions: &[u32],
+) -> Option<bool> {
+    let around = around(functions, at);
+    let above = |span: &Span| around <= span.start && span.end <= at.start;
+    compared.iter().rev().find(|(name, span, _)| name == path && above(span)).map(|(_, _, equals)| *equals)
+}
+
+/// Where each function and test of a module starts, in order.
+fn function_starts(module: &fennec_syntax::Module) -> Vec<u32> {
+    let mut starts = Vec::new();
+    fennec_syntax::visit::functions_mut(&mut module.clone(), &mut |def| starts.push(def.span.start));
+    for item in &module.items {
+        if let fennec_syntax::Item::Test(def) = item {
+            starts.push(def.span.start);
+        }
+    }
+    starts.sort_unstable();
+    starts
+}
+
+/// Where the function that `at` is in starts, of the ones that start at `functions`.
+fn around(functions: &[u32], at: Span) -> u32 {
+    functions.iter().rev().find(|start| **start <= at.start).copied().unwrap_or(0)
+}
+
+/// Leaves one of the mistakes that a single word cures, as a missing `mut` or `ref` does however
+/// many lines change the name, and one of those about a name that's never made.
+pub(crate) fn told_once(problems: &mut Vec<Diagnostic>, module: &fennec_syntax::Module) {
+    // Text and bytes change nowhere, so a `mut` wouldn't help.
+    let fixed: Vec<Span> = problems
+        .iter()
+        .filter(|problem| problem.message.ends_with("` can't be changed in place"))
+        .map(|problem| problem.span)
+        .collect();
+    problems.retain(|problem| !(fixed.contains(&problem.span) && problem.message.ends_with("` isn't mut")));
+    let one_word = |message: &str| {
+        message == UNHANDLED_RESULT
+            || ["` isn't mut", "` isn't `ref`", "` doesn't exist yet"]
+                .iter()
+                .any(|end| message.ends_with(end))
+    };
+    if !problems.iter().any(|problem| one_word(&problem.message)) {
+        return;
+    }
+    let functions = function_starts(module);
+    let mut said: Vec<(u32, Diagnostic)> = Vec::new();
+    problems.retain(|problem| {
+        let function = around(&functions, problem.span);
+        let again = said.iter().any(|(there, one)| {
+            *there == function
+                && one.span != problem.span
+                && (one.message == problem.message && one.help == problem.help && one.hint == problem.hint
+                    || one.message.strip_suffix(" yet").is_some_and(|missing| missing == problem.message))
+        });
+        // One that doesn't say which name holds the failure may be about any.
+        let of_a_name = problem.message != UNHANDLED_RESULT
+            || problem.help.as_ref().is_some_and(|help| help.contains("` holds what `"));
+        if !again && of_a_name && one_word(&problem.message) {
+            said.push((function, problem.clone()));
+        }
+        !again
+    });
+}
+
+/// Gives each name that one module of std exports, and that isn't imported, the import as its fix: in
+/// the line its file has for that module, or on a new one under the file's last import. A file with
+/// no import has no place that's surely right, under what it says of itself at its top.
+pub(crate) fn with_imports_added(problems: &mut [Diagnostic], module: &fennec_syntax::Module) {
+    for problem in problems.iter_mut().filter(|problem| problem.fixes.is_empty()) {
+        let Some((from, name)) = problem.help.as_deref().and_then(one_import) else { continue };
+        let here = crate::place(&module.files, problem.span);
+        let imports = module.items.iter().filter_map(|item| match item {
+            fennec_syntax::Item::Import(import)
+                if import.span.start < import.span.end
+                    && crate::place(&module.files, import.span) == here =>
+            {
+                Some(import)
+            }
+            _ => None,
+        });
+        let imports: Vec<_> = imports.collect();
+        let same = imports.iter().find(|import| {
+            !import.names.is_empty()
+                && matches!(import.module.as_slice(), [std, of] if std == "std" && *of == from)
+        });
+        let (at, text) = match (same, imports.last()) {
+            (Some(import), _) => (import.span.end, format!(", {name}")),
+            (None, Some(last)) => (last.span.end, format!("\nfrom std.{from} import {name}")),
+            (None, None) => continue,
+        };
+        problem.fixes.push(fennec_syntax::Edit { span: Span { start: at, end: at }, text });
+        if let Some(help) = &mut problem.help {
+            help.push_str(": `fennec fix` makes this change");
+        }
+    }
+}
+
+/// The module and the name that a problem's help says to import, where there's one module that has it.
+fn one_import(help: &str) -> Option<(String, String)> {
+    let (from, line) = help.strip_prefix("import it from std.")?.split_once(", like `from std.")?;
+    let name = line.strip_suffix('`')?.strip_prefix(from)?.strip_prefix(" import ")?;
+    Some((from.to_owned(), name.to_owned()))
 }
 
 /// Whether the change a problem gives is `missing_field`'s, an ` else ""` after its value.
@@ -310,6 +436,21 @@ const HANDLE_IT: &str = "pass the failure up with `?` from a function that says 
 /// up (`Checker::pass_failures_up`).
 pub(crate) const UNHANDLED_RESULT: &str = "this is the result of something that can fail";
 pub(crate) const UNHANDLED: &str = "this can fail, but nothing handles it";
+/// What to do about a name that holds what can fail, where that was `made`: a `?` or an `except`
+/// goes there, however far above it is.
+pub(crate) fn where_its_made(
+    problem: &Diagnostic,
+    failing: &[u32],
+    made: &std::collections::BTreeMap<u32, (&str, &fennec_syntax::Expr)>,
+) -> Option<String> {
+    let [end] = failing else { return None };
+    let (name, value) = made.get(end).filter(|_| problem.message == UNHANDLED_RESULT)?;
+    let written = fennec_syntax::short_text(value)?;
+    Some(format!(
+        "`{name}` holds what `{written}` gives, which can fail: write `{written}?` there to pass the failure up, or handle it there with `except why:` and a block that uses `why`"
+    ))
+}
+
 /// Whether a problem tells of a failure nothing handles, in any of its forms.
 pub(crate) fn unhandled_failure(diagnostic: &Diagnostic) -> bool {
     diagnostic.kind() == Some(&Kind::UnhandledFailure)
@@ -325,9 +466,10 @@ pub(crate) fn as_type_name(name: &str) -> String {
 }
 
 /// A type's own name where a value goes, with how to make one: one of its `cases`, if it has any.
-pub(crate) fn type_as_value(name: &str, cases: &[Case], span: Span) -> Diagnostic {
+pub(crate) fn type_as_value(name: &str, cases: &[Case], holds: bool, span: Span) -> Diagnostic {
     let help = match cases {
-        [] => format!("make one with `{name}(...)`"),
+        [] if holds => format!("make one with `{name}(...)`"),
+        [] => format!("make one with `{name}()`"),
         [first, ..] => format!(
             "a value is one of its cases, as `{name}.{}`: to go through several, write them in a list",
             with_its_fields(first, "...")
@@ -347,7 +489,9 @@ pub(crate) fn field_of_a_case(cases: &[Case], field: &str, shown: &str) -> Strin
     let having = cases.iter().find(|case| case.fields.iter().any(|has| has.name == field));
     let example = having.or_else(|| cases.iter().find(|case| !case.fields.is_empty()));
     match example {
-        _ if having.is_none() && field == "name" => format!("write `str({shown})` for the case as text"),
+        _ if having.is_none() && field == "name" => format!(
+            "write `str({shown})` for the case as text, as `Color.Red`: for other words, write a method with a `match`"
+        ),
         Some(case) => {
             let fields: Vec<&str> = case.fields.iter().map(|has| has.name.as_str()).collect();
             format!("get them with `match`, like `case .{}:`", with_its_fields(case, &fields.join(", ")))
@@ -500,6 +644,10 @@ fn maybe_bool(said: Diagnostic, cond: &fennec_syntax::Expr) -> Diagnostic {
 pub(crate) const F_STRINGS: &str = "Fennec formats text with f-strings, as `f\"{count} items\"`";
 
 pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
+    if *ty == Type::Unit {
+        return Diagnostic::new(format!("this calls `{method}` on what gives back nothing"), span)
+            .with_help("call each on a line of its own");
+    }
     let who = describe(ty);
     let diagnostic = Diagnostic::new(format!("{who} has no method `{method}`"), span)
         // As the message says it, a name from another kit dotted.
@@ -513,6 +661,12 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
     match method {
         "len" if matches!(ty, Type::Iterator(..)) => {
             diagnostic.with_help("its items are made as they're asked for: make a list of them first, as `len(list(items))`")
+        }
+        "len" if matches!(ty, Type::Int | Type::Float | Type::Bool | Type::Sized(_)) => {
+            diagnostic.with_help("text, a list and what else holds items have a length: a number's digits are counted as `len(str(count))`")
+        }
+        "abs" if is_text(ty) => {
+            diagnostic.with_help("a number has one: read the text as a number first, as `abs(int.parse(text)?)`")
         }
         "abs" if matches!(ty, Type::Sized(num) if num.is_unsigned()) => {
             diagnostic.with_help(format!("{} is never below zero: use it as it is", a(ty)))
@@ -595,6 +749,10 @@ pub(crate) fn wrong_count(
         (low, high) => format!("{low} to {high} arguments"),
     };
     let at = given.get(high).map_or(span, |(_, at)| *at);
+    if function == "list" && given.is_empty() {
+        return Diagnostic::new("`list()` doesn't say what it holds", at)
+            .with_help("an empty list is `[]`, or `list[int]()` where nothing else says what goes in it");
+    }
     let message = format!("`{function}` takes {takes}, but this gives it {}", given.len());
     Diagnostic::new(message, at).with_help(format!("it's written `{signature}`"))
 }
@@ -905,7 +1063,7 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
             diagnostic.with_help(format!("`({one})` is a tuple of one thing: take out the brackets, as `{one}`"))
         }
         (Type::Generic(wanted, _), Type::Str) if wanted == "Template" => diagnostic.with_help(
-            "write `t` before its quotes, as `t\"select * from notes\"`: a value in its `{}`s stays apart from the text",
+            "write `t` before its quotes, in place of an `f`, as `t\"select * from notes\"`: a value in its `{}`s stays apart from the text",
         ),
         (Type::Generic(wanted, _), Type::Generic(given, _)) if wanted == given => diagnostic.with_help(format!(
             "a generic type's arguments have to be the same on both sides, since a `shared` value or a channel's \

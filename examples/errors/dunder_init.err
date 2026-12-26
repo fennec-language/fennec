@@ -4,4 +4,4 @@ error: Fennec doesn't have `__init__`
 5 |     def __init__(self, x: int, y: int):
   |         ^^^^^^^^
   |
-  = help: a `struct` makes its own constructor from its fields: take out `__init__`, and give a field a default where it's declared, as `count = 0`
+  = help: a `struct` makes its own constructor from its fields: take out `__init__`, give a field a default where it's declared, as `count = 0`, and do more work in a `def` with no `self` that gives one back, as `Store.open(path)`

@@ -233,8 +233,10 @@ impl Program {
 
     /// A type's name where a value goes: see `messages::type_as_value`.
     pub(crate) fn type_as_value(&self, name: &str, span: Span) -> Diagnostic {
-        let cases = self.type_info(name).map(|info| info.def.cases.as_slice()).unwrap_or_default();
-        crate::messages::type_as_value(name, cases, span)
+        let info = self.type_info(name);
+        let cases = info.map(|info| info.def.cases.as_slice()).unwrap_or_default();
+        let holds = info.is_none_or(|info| !info.def.fields.is_empty());
+        crate::messages::type_as_value(name, cases, holds, span)
     }
 
     /// The key `def`, written inside the function `outer` names, was checked by.
@@ -991,7 +993,7 @@ pub(crate) fn is_built_in_type(name: &str) -> bool {
 /// An interface written where a type goes, as in `list[Shape]`.
 fn interface_as_type(name: &str, span: Span) -> Diagnostic {
     Diagnostic::new(format!("`{name}` is an interface, not a type"), span).with_help(format!(
-        "take a type parameter that fits it, like `def f[T: {name}](items: list[T])`, or use an enum for a mix of types"
+        "take a type parameter that fits it, like `def f[T: {name}](items: list[T])`, or name each type it may be with `|`, as `Circle | Square`: that has the methods they all have"
     ))
 }
 
@@ -1069,7 +1071,7 @@ const OTHER_TYPES: &[(&[&str], &str)] = &[
         "say each type it may be, as `int | str`, or take any with a type parameter, as `def shown[T](item: T) -> str:`",
     ),
     (
-        &["Callable", "function", "Function", "Fn", "FnMut", "FnOnce", "Func"],
+        &["Callable", "function", "Function", "Fn", "FnMut", "FnOnce", "Func", "func", "fn"],
         "write what it takes and what it gives back, as `(int) -> str`",
     ),
     (
@@ -1086,6 +1088,10 @@ const OTHER_TYPES: &[(&[&str], &str)] = &[
         "declare your own with `error`, like `error Failed:` with a `why: str` field, or say which one, as `IoError`",
     ),
     (&["datetime", "DateTime", "date", "Date"], "write `Time`, after `from std.time import Time`"),
+    (
+        &["Generator", "AsyncIterator", "AsyncGenerator"],
+        "write `Iterator[int]`, with what it yields in the brackets",
+    ),
     (&["timedelta"], "write `Duration`, after `from std.time import Duration`"),
     (&["Decimal"], "count in the smallest part with an `int`, as `pence: int`"),
     (&["Json", "JSON"], "JSON is read into a type of your own, as `json.loads[Player](text)?`"),
@@ -1117,8 +1123,13 @@ pub(crate) fn not_an_interface(bound: &str, span: Span) -> Diagnostic {
             "say what its values do instead: `T: Number`, with an `interface Number:` that has a `def +(self, other: Self) -> Self`",
         );
     }
-    Diagnostic::new(format!("`{bound}` isn't an interface"), span)
-        .with_help("a type parameter can be bound to an interface, like `T: Ordered` or `T: Shape`")
+    let said = Diagnostic::new(format!("`{bound}` isn't an interface"), span);
+    if matches!(bound, "Number" | "Numeric" | "Num" | "Real" | "Add" | "Mul") {
+        return said.with_help(format!(
+            "write one that says what a number does here, as `interface {bound}:` with a `def +(self, other: Self) -> Self` under it"
+        ));
+    }
+    said.with_help("a type parameter can be bound to an interface, like `T: Ordered` or `T: Shape`")
 }
 
 pub(crate) fn unknown_type(name: &str, span: Span) -> Diagnostic {
@@ -1292,6 +1303,17 @@ fn union_of(written: &TypeExpr, members: Vec<Type>) -> Result<Type, Diagnostic> 
                 };
                 return Err(Diagnostic::new("`None` is never part of a union", at.span)
                     .with_help(format!("write `{without}`: an optional says it can be missing"))
+                    .with_fix(written.span, without));
+            }
+            Type::Param(name)
+                if let [one, other] = written.args.as_slice()
+                    && let Some(held) = [(one, other), (other, one)]
+                        .into_iter()
+                        .find_map(|(held, none)| (none.name == "None").then_some(held)) =>
+            {
+                let without = format!("{}?", written_type(held));
+                return Err(Diagnostic::new("`None` is never part of a union", written.span)
+                    .with_help(format!("write `{name}?`: an optional says it can be missing"))
                     .with_fix(written.span, without));
             }
             Type::Param(name) => {

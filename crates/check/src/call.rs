@@ -149,8 +149,10 @@ impl FnCx<'_> {
         // A function value called right here is followed by the call (see `note_value_call`).
         let outer = self.direct_read;
         self.direct_read = Some((callee.span.start, callee.span.end));
+        let said = self.checker.diagnostics.len();
         let callee_ty = self.expr(callee);
         self.direct_read = outer;
+        self.no_such_function(callee, said);
         let gives = match callee_ty {
             Type::Function(key) => {
                 let name = crate::messages::own_name(&key).to_owned();
@@ -427,6 +429,21 @@ impl FnCx<'_> {
         );
     }
 
+    /// Has a name that nothing gives, called as a function, told of as one. Only what was said since
+    /// there were `said` mistakes is looked at.
+    fn no_such_function(&mut self, callee: &Expr, said: usize) {
+        let ExprKind::Name(name) = &callee.kind else { return };
+        for problem in self.checker.diagnostics.iter_mut().skip(said) {
+            if problem.span == callee.span
+                && problem.help.as_ref().is_some_and(|help| {
+                    help.starts_with("give it a value first") && help.ends_with("check the spelling")
+                })
+            {
+                problem.help = Some(format!("write it, as `def {name}(...):`, or check the spelling"));
+            }
+        }
+    }
+
     /// Checks arguments to something that takes anything, as what was refused does. A type there,
     /// as in Python's `isinstance(shape, Circle)`, says nothing more, and what an arrow function is
     /// given can't be told, which isn't its own mistake.
@@ -442,8 +459,18 @@ impl FnCx<'_> {
                 continue;
             }
             let takes = match &arg.value.kind {
+                // `next(iter(items))`, where `next` was told what to write for both.
+                ExprKind::Call { callee, args }
+                    if matches!(&callee.kind, ExprKind::Name(name) if name == "iter")
+                        && !self.checker.program.functions.contains_key("iter") =>
+                {
+                    self.ignore_args(args);
+                    continue;
+                }
                 ExprKind::Name(name)
-                    if self.lookup(name).is_none() && self.checker.program.is_type_name(name) =>
+                    if self.lookup(name).is_none()
+                        && (self.checker.program.is_type_name(name)
+                            || crate::program::is_built_in_type(name)) =>
                 {
                     continue;
                 }
@@ -1873,8 +1900,9 @@ impl FnCx<'_> {
             }
             None => {
                 let message = format!("`{type_name}` has nothing called `{method}`");
-                let help = self
-                    .type_has(type_name, method)
+                let help = crate::habits::made_by_std(type_name, method)
+                    .map(str::to_owned)
+                    .or_else(|| self.type_has(type_name, method))
                     .unwrap_or_else(|| format!("give `{type_name}` a `def {method}(...)` with no `self`"));
                 self.unusable(Diagnostic::new(message, span).with_help(help), args)
             }

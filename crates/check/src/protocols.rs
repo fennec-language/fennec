@@ -138,8 +138,13 @@ impl Program {
             (Gives::Named(_), None) => false,
         };
         (!taken || !given_back).then(|| {
+            let help = if method.name == "-" && given.is_empty() {
+                format!("write it like `{written}`, and one that turns its sign round as a method with a name, as `def negated(self) -> {type_name}`")
+            } else {
+                format!("write it like `{written}`")
+            };
             Diagnostic::new(format!("`{type_name}`{}{says}", shape_said(&method.name)), method.span)
-                .with_help(format!("write it like `{written}`"))
+                .with_help(help)
         })
     }
 

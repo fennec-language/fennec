@@ -112,7 +112,7 @@ impl FnCx<'_> {
             return Type::Unit;
         }
         self.whole_beside_floats(&written, &mut values);
-        let value = self.join_or_report(&values, span, "the cases of this `match` give");
+        let value = self.join_paths(&written, &values, span, "the cases of this `match` give");
         let statement = self.statement_matches.contains(&(span.start, span.end));
         if refs && statement && !matches!(self.checker.settled(&value), Type::Unit | Type::Unknown) {
             self.error(
@@ -837,7 +837,7 @@ impl FnCx<'_> {
     /// kit a pattern names the fields it reads, and `fennec fix` adds the names.
     fn positional_elsewhere(&mut self, owner: &str, variant: &str, names: &[String], span: Span) {
         let elsewhere = self.checker.program.type_info(owner).is_some_and(|info| info.prelude);
-        if !elsewhere || span.in_prelude() {
+        if !elsewhere || names.is_empty() || span.in_prelude() {
             return;
         }
         let message = format!("`{variant}` {POSITIONAL}");
@@ -972,7 +972,11 @@ impl FnCx<'_> {
             }
             if dotted {
                 let message = format!("none of `{}` has a case called `{name}`", owners.join(" | "));
-                let help = self.cases_help(owners, name);
+                let help = if owners.iter().any(|owner| owner == name) {
+                    format!("`{name}` is one of them, and not a case of one: write `case {name}():`")
+                } else {
+                    self.cases_help(owners, name)
+                };
                 self.error(Diagnostic::new(message, span).with_help(help));
                 return None;
             }
@@ -1079,6 +1083,16 @@ impl FnCx<'_> {
 
     /// A `match` over an enum has to handle every case, or have `case _`.
     fn check_cases(&mut self, subject: &Type, arms: &[MatchArm], span: Span) {
+        // A case written by a name that isn't there isn't told again as one that's left out.
+        let misnamed = |problem: &Diagnostic| {
+            ["` has a case called `", "` has no case called `"]
+                .iter()
+                .any(|said| problem.message.contains(said))
+                && arms.iter().any(|arm| arm.header().start == problem.span.start)
+        };
+        if self.checker.diagnostics.iter().any(misnamed) {
+            return;
+        }
         let subject = &self.checker.settled(subject);
         if let Type::Result(value, error) = subject {
             return self.check_result_cases(value, error, arms, span);
@@ -1190,7 +1204,7 @@ impl FnCx<'_> {
         }
         if self.is_except_subject(span) {
             return Some(Diagnostic::new(format!("this `except` doesn't handle {missing}"), span).with_help(
-                "handle every case it can fail with: write `except why:` with a `case` arm for each, or a `case _:` that uses `why`",
+                "handle every case it can fail with: write `except why:` with a `case` arm for each, or a `case _:` that uses `why`, as `case _: fail why` to pass the rest up",
             ));
         }
         Some(Diagnostic::new(format!("this `match` doesn't handle {missing}"), span).with_help(help))

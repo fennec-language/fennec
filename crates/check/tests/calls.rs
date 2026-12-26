@@ -1301,7 +1301,7 @@ fn everyday_python_is_told_what_to_write_here() {
         ),
         (
             "stdout.print(dict(ada=36))",
-            "write it out, as `{\"ada\": 36}`, or make one from pairs, as `{key: value for key, value in pairs}`",
+            "write it out, as `{\"ada\": 36}`, or make one from pairs, as `{key: value for key, value in pairs}`: an empty one is `dict[str, int]()`",
         ),
         ("stdout.print(clamp(3, 0, 2))", "write `min(max(x, low), high)`"),
         (
@@ -1405,6 +1405,87 @@ fn an_arrow_function_that_doesnt_fit_where_it_goes_is_told_why() {
             "`items` should be an Iterator, but this is a list[int] @ [1, 2]",
         ]
     );
+}
+
+/// A way to compare two items, `or` for what to use instead, and a type given to a function Fennec
+/// doesn't have: each is told once, with what Fennec writes.
+#[test]
+fn what_another_language_calls_with_is_told_once() {
+    let cases = [
+        (
+            "mut counts = [3, 1]\ncounts.sort((a, b) => a - b)\nstdout.print(counts)",
+            "`sort` takes no arguments, but this gives it 1 @ (a, b) => a - b",
+            "write what to order by as `key=`, as `units.sort(key=(unit) => unit.hp)`, with `reverse=True` for the largest first",
+        ),
+        (
+            "count = int.parse('5') or 0\nstdout.print(count)",
+            "this can fail, but nothing handles it @ int.parse(\"5\")",
+            "`int.parse` can fail with `InvalidValue`: pass it up with `?` from a function that says `fails InvalidValue`, handle it with `except why:` and a block that uses `why`, or give a value in its place with `except`",
+        ),
+        (
+            "stdout.print(isinstance(5, int))",
+            "`isinstance` doesn't exist @ isinstance",
+            "write `value is Circle`, which also narrows `value` to a `Circle` inside the `if`",
+        ),
+        (
+            "stdout.print(len(512))",
+            "an int has no method `len` @ len(512)",
+            "text, a list and what else holds items have a length: a number's digits are counted as `len(str(count))`",
+        ),
+        (
+            "stdout.print(abs('5'))",
+            "a str has no method `abs` @ abs(\"5\")",
+            "a number has one: read the text as a number first, as `abs(int.parse(text)?)`",
+        ),
+    ];
+    for (body, problem, help) in cases {
+        assert_eq!(in_main(body), [problem], "{body}");
+        let body = body.replace('\'', "\"").replace('\n', "\n    ");
+        assert_eq!(helps(&format!("def main(stdout: Stdout):\n    {body}\n")), [help], "{body}");
+    }
+}
+
+/// What a queue is asked of in Python, and a field of a failure that's one of several.
+#[test]
+fn a_queue_and_a_failure_of_several_say_how_theyre_read() {
+    let program = |body: &str| {
+        format!(
+            "from std.collections import Deque, PriorityQueue\n\n\
+             error Bad:\n    at: int\n    why: str\n\nerror Worse:\n    why: str\n\n\
+             def risky(n: int) -> int fails Bad | Worse:\n    if n == 0: fail Bad(1, \"a\")\n    fail Worse(\"b\")\n\n\
+             def main(stdout: Stdout):\n    mut queue = PriorityQueue[str, int]()\n    mut line = Deque[int]()\n    \
+             queue.push(\"a\", 1)\n    line.append(1)\n    {body}\n    stdout.print(queue.pop(), line.pop())\n"
+        )
+    };
+    let cases = [
+        ("stdout.print(queue.empty(), line.is_empty())", "write `len(x) == 0`"),
+        ("queue.put(\"b\", 2)", "use `push`, as `queue.push(place, cost)`"),
+        ("stdout.print(queue.get())", "use `pop()`"),
+        ("stdout.print(line.front())", "use `first()`"),
+        (
+            "_ = risky(1) except why:\n        stdout.print(why.at)\n        return",
+            "it's `Bad` or `Worse`: tell them apart with a `case` for each under the `except`, as `case Bad(at, why):`",
+        ),
+        (
+            "_ = risky(1) except why:\n        stdout.print(why.code)\n        return",
+            "it's `Bad` or `Worse`, and none has a `.code`: `str(...)` gives any of them as text",
+        ),
+    ];
+    for (body, help) in cases {
+        let mut told = helps(&program(body));
+        told.dedup();
+        assert_eq!(told, [help], "{body}");
+    }
+    let types = [
+        (
+            "def read() -> Generator[int]:\n    yield 1\n",
+            "write `Iterator[int]`, with what it yields in the brackets",
+        ),
+        ("def run(step: func): pass\n", "write what it takes and what it gives back, as `(int) -> str`"),
+    ];
+    for (text, help) in types {
+        assert_eq!(helps(text), [help], "{text}");
+    }
 }
 
 /// A function with a value nothing is known of may be checked twice, and what each round says of

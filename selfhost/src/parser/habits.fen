@@ -48,7 +48,7 @@ extend Parser:
         ) else in_case(near, expected) else names(near, expected) else values(
             near,
             expected,
-        ) else mark(near, expected)
+        ) else defined(near, expected) else mark(near, expected)
         if found is not None: return Diagnostic(message=found[0], span=self.span(), help=found[1])
         if not near.goes_on or expected != "the end of the line": return None
         # `mut` and a type may come between: `let mut count`, `final int count`.
@@ -149,9 +149,14 @@ def at_line_start(near: Near, expected: str) -> (str, str)?:
     if here == "//" or here == "/": return "a comment starts with `#`", "write `# what it says`"
     if here == "+" and near.next == "+": return no("++"), "write `count += 1`"
     if here == "else" and near.next == "if": return no("else if"), "write `elif`"
-    if here == "else" or here == "elif":
+    if here == "else":
         return (
-            f"this `{here}` has no `if` above it",
+            "this `else` has no `if` above it",
+            "put it right after the `if`'s lines, as far in as the `if` is; a loop has none, so a name set before its `break` says which way it ended",
+        )
+    if here == "elif":
+        return (
+            "this `elif` has no `if` above it",
             "put it right after the `if`'s lines, as far in as the `if` is",
         )
     if here == "import" or here == "from":
@@ -215,6 +220,8 @@ def in_type(near: Near, expected: str) -> (str, str)?:
     if here == "->" and (is_type(before) or after_one and expected != "the end of the line"):
         return "what a function takes has brackets around it in a type", "write `(int) -> str`"
     if not after_one: return None
+    if here == "or" and near.line == "def":
+        return "a type that's one of several has `|` between them", "write `int | str`"
     if here == "<" or (here == "(" and before in ["list", "set", "dict", "tuple"]):
         return (
             "what a type holds goes in `[` and `]`",
@@ -399,6 +406,12 @@ def values(near: Near, expected: str) -> (str, str)?:
             "a line that ends with a mark doesn't go on to the next",
             f"put it all in brackets, which can span lines, as `total = (first {before}` with `second)` on the next line",
         )
+    compares = here in ["<", ">", "<=", ">=", "==", "!="]
+    if compares and before in ["and", "or"] and expected == "a value":
+        return (
+            "a comparison has a value on each side",
+            "name it again, as `count > 3 and count < 10`, or ask both at once, as `3 < count < 10`",
+        )
     if here == "else" and expected in ["`]`", "`}`", "`)`"]:
         return (
             "the `if` after a `for` picks which items to keep, with no `else`",
@@ -441,6 +454,32 @@ def names(near: Near, expected: str) -> (str, str)?:
         )
     return None
 
+## What another language defines after `def`, or leaves out there.
+def defined(near: Near, expected: str) -> (str, str)?:
+    if expected != "a function name" or near.before != "def": return None
+    here = near.here
+    if here == "(":
+        return (
+            "a function has a name",
+            "write it after `def`, as `def area(self) -> float:`, or an arrow for one with no name, as `x => x + 1`",
+        )
+    message = f"a type doesn't define `{here}`"
+    if here == "!=":
+        return message, "`!=` comes from `def ==(self, other: T) -> bool`: write that one alone"
+    if here in [">", "<=", ">="]:
+        return (
+            message,
+            "`<=`, `>` and `>=` come from `def <(self, other: T) -> bool`: write that one alone",
+        )
+    if here in ["+=", "-=", "*=", "/=", "//=", "%=", "**="]:
+        return (
+            message,
+            "`x += y` comes from `def +(self, other: T) -> T`, which gives back a new value, and the others do as it does",
+        )
+    if here in ["not", "and", "or", "is", "~", "@"]:
+        return message, "give the method a name, as `def joined(self, other: T) -> T`"
+    return None
+
 ## A mark other languages have, where the parser stopped inside it.
 def mark(near: Near, expected: str) -> (str, str)?:
     line_ends = expected == "the end of the line"
@@ -481,6 +520,8 @@ def mark(near: Near, expected: str) -> (str, str)?:
     if before == "==" and here == "=": return "Fennec writes `==`, not `===`", "take out one `=`"
     if before == "!=" and here == "=": return "Fennec writes `!=`, not `!==`", "take out one `=`"
     if before == "<" and here == ">": return "Fennec writes `!=`, not `<>`", "write `left != right`"
+    if before == "." and here == "." and near.next == "." and near.line == "case":
+        return no("..."), "write `*rest` for the others, or `*_`, as `case [first, *rest]:`"
     if before == "." and here == "." and near.next == ".":
         return no("..."), "write `pass` where there's nothing to do yet"
     if before == "." and here == ".":
@@ -495,11 +536,26 @@ def mark(near: Near, expected: str) -> (str, str)?:
     if before == "?" and near.goes_on and (line_ends or expected == "`)`"):
         return "Fennec doesn't have `? :`", "write `left if ready else right`"
     if here == "{" and expected == "`:`": return braces()
+    if (
+        here == "as"
+        and line_ends
+        and before == ")"
+        and near.next != ""
+        and "A" <= near.next[0] <= "Z"
+    ):
+        return (
+            "a value isn't made another type with `as`",
+            "say what to read where it's read, as `json.loads[Player](text)?`, and ask which type a value is with `is`, as `if unit is Archer:`",
+        )
     if here == "as" and line_ends:
         return (
             "a value isn't made another type with `as`",
             "write the type as a call, as `float(count)`",
         )
+    if here == "then" and expected == "`:`": return no("then"), "write `:`, as `if count == 3:`"
+    blocks = near.line in ["if", "elif", "while", "for"]
+    if expected == "`:`" and before == ")" and near.goes_on and blocks:
+        return "what a line does goes after a `:`", "write `:` after the `)`, as `if count == 3:`"
     if (here == "throws" or here == "raises") and expected == "`:`":
         return no(here), "write `fails`, as `def load(path: str) -> str fails IoError:`"
     if (here == "else" or here == "elif") and (line_ends or before == "return"):
@@ -507,7 +563,12 @@ def mark(near: Near, expected: str) -> (str, str)?:
             "an `if`'s `else` goes on a line of its own",
             "put `else:` under the `if`, as far in as the `if` is",
         )
-    if here == "=" and expected == "`:`" and near.line in ["if", "elif", "while", "match"]:
+    if here == "=" and expected == "`:`" and near.line == "while":
+        return (
+            "`=` gives a name its value, and `==` compares",
+            "write `==` to compare, or give a name its value inside the loop: `while True:`, then `line = ...`, and `break` where there's no more",
+        )
+    if here == "=" and expected == "`:`" and near.line in ["if", "elif", "match"]:
         return "`=` gives a name its value, and `==` compares", "write `==`, as `if count == 3:`"
     if here == "=" and near.line == "assert":
         return "`=` gives a name its value, and `==` compares", "write `==`, as `assert count == 3`"
@@ -592,6 +653,8 @@ def word(near: Near, after: str) -> (str, str)?:
         )
     help = match near.before:
         case "new": f"a type's name makes one: write `{named}(...)`"
+        case "await" if near.next == ".":
+            "take it out: a call waits where it's written, and `launch` runs work beside it"
         case "await":
             f"a call waits where it's written, and `launch` runs work beside it: write `{named}(...)`"
         case "async":
@@ -604,6 +667,7 @@ def word(near: Near, after: str) -> (str, str)?:
         case "unless": "write `if not ...:`"
         case "until": "write `while not ...:`"
         case "foreach": f"write `for {named} in ...:`"
+        case "repeat": "write `for _ in range(3):`"
         case "print" | "println" | "echo" | "puts":
             "write `stdout.print(...)`, with `stdout: Stdout` among the parameters"
         case "delete":
@@ -613,6 +677,12 @@ def word(near: Near, after: str) -> (str, str)?:
 
 ## A word other languages have between two values.
 def between(near: Near) -> (str, str)?:
+    units = ["ms", "milliseconds", "s", "second", "seconds", "minute", "minutes", "hour", "hours"]
+    if near.before == "" and near.here in units:
+        return (
+            "a length of time has its unit right after the number",
+            "write `200ms`, `5s`, `10min` or `2h`",
+        )
     help = match near.here:
         case "instanceof": "a type is tested with `is`, as `shape is Circle`"
         case "xor": "write `^` between numbers, and `!=` between bools"

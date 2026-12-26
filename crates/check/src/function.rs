@@ -244,6 +244,9 @@ pub(crate) struct FnCx<'c> {
     /// A function parameter read anywhere else counts as called right there (see
     /// `note_function_read`).
     pub(crate) direct_read: Option<(u32, u32)>,
+    /// How many names with a written type that was refused what's being checked goes in: it would
+    /// have said whether its items go together.
+    pub(crate) types_refused: u32,
     /// The function a table's `modify` is given, by span: it's called there by its name, on the
     /// item where it is, so it can take a `ref`.
     pub(crate) changer: Option<(u32, u32)>,
@@ -359,6 +362,7 @@ impl<'c> FnCx<'c> {
             task_arrow: None,
             calling: Vec::new(),
             direct_read: None,
+            types_refused: 0,
             changer: None,
             value_functions: 0,
             loops: 0,
@@ -780,6 +784,7 @@ impl<'c> FnCx<'c> {
             None => {}
             Some(written) => {
                 let resolved = self.resolve(written);
+                self.default_keeps_its_name(default, &resolved);
                 let at = (param.name.as_str(), name_end);
                 if let Some(problem) =
                     crate::program::default_problem(&self.checker.program, at, (written, &resolved), default)
@@ -787,6 +792,14 @@ impl<'c> FnCx<'c> {
                     self.error(problem);
                 }
             }
+        }
+    }
+
+    /// Lets a default that says its own type, as `Level.Low`, be written with its enum's name: a
+    /// type written before it is what's taken out, and `= .Low` alone would say none.
+    fn default_keeps_its_name(&mut self, default: &Expr, ty: &Type) {
+        if crate::program::literal_type(default, &self.checker.program).as_ref() == Some(ty) {
+            self.cases_may_be_named(default);
         }
     }
 
@@ -830,10 +843,22 @@ impl<'c> FnCx<'c> {
                 "`main` can't be given `{}`: a program is started with its capabilities, and nothing else",
                 param.name
             );
-            let help = format!(
-                "`main` can take {}, in any order",
-                crate::values::listed(crate::values::capabilities())
-            );
+            let named = written.ty.as_ref().map_or("", |ty| ty.name.as_str());
+            // One that's an interface is a type parameter by now, held to it.
+            let held_to = def.generics.iter().find(|generic| generic.name == named);
+            let named =
+                held_to.and_then(|generic| generic.bounds.first()).map_or(named, |bound| bound.name.as_str());
+            let named = fennec_syntax::rename::shown_type_name(named);
+            let help = if crate::values::is_capability(named) {
+                format!(
+                    "the `{named}` here is this program's own, and hides the one `main` is given: give it another name"
+                )
+            } else {
+                format!(
+                    "`main` can take {}, in any order",
+                    crate::values::listed(crate::values::capabilities())
+                )
+            };
             self.error(Diagnostic::new(message, written.span).with_help(help));
         }
     }
@@ -924,6 +949,7 @@ impl<'c> FnCx<'c> {
         let Some(default) = &field.default else { return };
         // A field with no type written takes it from its default, so only a written one is
         // expected of the default.
+        self.default_keeps_its_name(default, &expected);
         let actual = if field.ty.is_some() { self.expr_as(default, &expected) } else { self.expr(default) };
         // One given to a field with its type written is said not to fit it.
         let failing = if field.ty.is_some() { &expected } else { &actual };

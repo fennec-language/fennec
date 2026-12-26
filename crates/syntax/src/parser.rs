@@ -211,7 +211,9 @@ fn is_python_dunder(name: &str) -> bool {
 
 /// What a Python special name is written as in Fennec. There's no fix: `_init_`, the name with
 /// one underscore, would be wrong.
-fn python_dunder(name: &str, span: Span) -> Diagnostic {
+///
+/// `of_a_value` is whether it's read from one, as in `type(unit).__name__`.
+fn python_dunder(name: &str, of_a_value: bool, span: Span) -> Diagnostic {
     let word = name.trim_matches('_');
     // The operator each stands for, and what it gives back.
     let operator = match word {
@@ -232,11 +234,24 @@ fn python_dunder(name: &str, span: Span) -> Diagnostic {
         _ => None,
     };
     let help = match (word, operator) {
-        ("init", _) => "a `struct` makes its own constructor from its fields: take out `__init__`, and give a field a default where it's declared, as `count = 0`".to_owned(),
+        ("init", _) => "a `struct` makes its own constructor from its fields: take out `__init__`, give a field a default where it's declared, as `count = 0`, and do more work in a `def` with no `self` that gives one back, as `Store.open(path)`".to_owned(),
         ("str" | "repr", _) => "write `def str(self, ref out: StrWriter)`, which `str(x)`, f-strings and `print` call, and add its text with `out.write(...)`".to_owned(),
         ("len", _) => "write `def len(self) -> int`, which `len(x)` calls".to_owned(),
         ("contains", _) => "write `def in(self, item: T) -> bool`, which `item in x` calls".to_owned(),
         ("getitem", _) => "write `def [](self, at: int) -> T`, which `x[at]` calls".to_owned(),
+        ("iter" | "next", _) => "write `def iter(self) -> Iterator[T]` that gives each item with `yield`, which `for item in x` calls".to_owned(),
+        ("setitem", _) => "write `def []=(ref self, at: int, value: T)`, which `x[at] = value` calls".to_owned(),
+        ("post_init" | "new", _) => "a `struct` is made from its fields alone: check them or work one out in a `def` with no `self` that gives one back, as `Store.open(path)`".to_owned(),
+        ("ne", _) => "`!=` comes from `def ==(self, other: T) -> bool`: write that one alone".to_owned(),
+        ("gt" | "le" | "ge", _) => "`<=`, `>` and `>=` come from `def <(self, other: T) -> bool`: write that one alone".to_owned(),
+        ("iadd" | "isub" | "imul", _) => "`x += y` comes from `def +(self, other: T) -> T`, which gives back a new value, and the others do as it does".to_owned(),
+        ("hash", _) => "a `dict` and a `set` find a value by its fields: take out `__hash__`".to_owned(),
+        ("bool", _) => "an `if` takes a bool alone: ask with a method that has a name, as `if cart.is_empty():`".to_owned(),
+        ("neg", _) => "write a method with a name, as `def negated(self) -> T`".to_owned(),
+        ("call", _) => "a value can't be called: give the method a name, as `rule.check(x)`".to_owned(),
+        ("name" | "class", _) if of_a_value => {
+            "a value doesn't tell its type's name: write a `match` with a `case` for each type, or give each a method that says it".to_owned()
+        }
         ("name" | "main", _) => "Fennec runs `main` by itself: take out the `if __name__ == \"__main__\":` and the call under it".to_owned(),
         ("del" | "enter" | "exit", _) => "nothing runs when a value goes away: open what needs cleaning up with `with`, from a `def` that gives `-> with T` and `lend`s it".to_owned(),
         (_, Some((operator, gives))) => {
@@ -250,9 +265,14 @@ fn python_dunder(name: &str, span: Span) -> Diagnostic {
 /// The first name among `tokens` with two underscores in a row, refused, with what's inside an
 /// f-string's braces looked through too.
 fn no_double_underscores(tokens: &[Token]) -> Result<(), Diagnostic> {
+    let mut before = None;
     for token in tokens {
+        let of_a_value = before == Some(&Tok::P(Punct::Dot));
+        before = Some(&token.tok);
         match &token.tok {
-            Tok::Name(name) if is_python_dunder(name) => return Err(python_dunder(name, token.span)),
+            Tok::Name(name) if is_python_dunder(name) => {
+                return Err(python_dunder(name, of_a_value, token.span));
+            }
             Tok::Name(name) if name.contains("__") => {
                 let mut one = name.clone();
                 while one.contains("__") {
@@ -667,7 +687,10 @@ impl Parser {
             self.eat_pub(true);
             self.eat_kw(Kw::Export);
             if !self.at_kw(Kw::Def) {
-                return Err(Diagnostic::new("an annotation goes above a field or a `def`", first.span));
+                return Err(Diagnostic::new("an annotation goes above a field or a `def`", first.span)
+                    .with_help(
+                        "take it off: a type has nothing above it, and `json.dumps(unit)` saves one as it is",
+                    ));
             }
             return Ok(Item::Function(FnDef { annotations, ..self.def()? }));
         }
@@ -1200,6 +1223,9 @@ impl Parser {
         }
         if !self.eat_p(Punct::Colon) {
             let help = match self.peek() {
+                Tok::Kw(Kw::In) if self.line_word() == "test" => format!(
+                    "a test's `for` gives it values of a type, picked at random, as `for {name}: int`: for some of your own, write a `for` loop in it"
+                ),
                 Tok::Name(meant) if name == "shared" => shared_in_type(meant),
                 Tok::Name(meant) if names_a_type(&name) != names_a_type(meant) => {
                     two_word_field(&name, meant)

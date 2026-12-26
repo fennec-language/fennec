@@ -61,6 +61,8 @@ impl Parser {
             .or_else(|| in_case(&near, expected))
             .or_else(|| names(&near, expected))
             .or_else(|| values(&near, expected))
+            .or_else(|| defined(&near, expected))
+            .or_else(|| ampersand_or_bar(&near, expected))
             .or_else(|| mark(&near, expected))
         {
             return Some(Diagnostic::new(message, self.span()).with_help(help));
@@ -106,7 +108,7 @@ impl Parser {
     }
 
     /// The word the line being read starts with, or nothing.
-    fn line_word(&self) -> &str {
+    pub(super) fn line_word(&self) -> &str {
         let before = self.tokens.get(..self.pos).unwrap_or_default();
         let start = before.iter().rposition(|token| ends_line(&token.tok)).map_or(0, |at| at + 1);
         let word = |at: usize| self.tokens.get(at).map_or("", |token| written(&token.tok));
@@ -162,8 +164,12 @@ fn at_line_start(near: &Near<'_>, expected: &str) -> Habit {
         ("//" | "/", _) => ("a comment starts with `#`".to_owned(), "write `# what it says`"),
         ("+", "+") => (no("++"), "write `count += 1`"),
         ("else", "if") => (no("else if"), "write `elif`"),
-        ("else" | "elif", _) => (
-            format!("this `{}` has no `if` above it", near.here),
+        ("else", _) => (
+            "this `else` has no `if` above it".to_owned(),
+            "put it right after the `if`'s lines, as far in as the `if` is; a loop has none, so a name set before its `break` says which way it ended",
+        ),
+        ("elif", _) => (
+            "this `elif` has no `if` above it".to_owned(),
             "put it right after the `if`'s lines, as far in as the `if` is",
         ),
         ("import" | "from", _) => (
@@ -223,6 +229,9 @@ fn in_type(near: &Near<'_>, expected: &str) -> Habit {
         ),
         ("fn" | "Fn" | "func" | "function" | "def", "(") if after_one => {
             ("a function's type has no name", "write what it takes and what it gives back, as `(int) -> str`")
+        }
+        (_, "or") if after_one && near.line == "def" => {
+            ("a type that's one of several has `|` between them", "write `int | str`")
         }
         (_, "<") | ("list" | "set" | "dict" | "tuple", "(") if after_one => {
             ("what a type holds goes in `[` and `]`", "write it as `list[int]`, or `dict[str, int]`")
@@ -404,6 +413,11 @@ fn values(near: &Near<'_>, expected: &str) -> Habit {
                 "put it all in brackets, which can span lines, as `total = (first {mark}` with `second)` on the next line"
             ),
         ),
+        (_, "and" | "or", "<" | ">" | "<=" | ">=" | "==" | "!=") if expected == "a value" => (
+            "a comparison has a value on each side",
+            "name it again, as `count > 3 and count < 10`, or ask both at once, as `3 < count < 10`"
+                .to_owned(),
+        ),
         (_, _, "else") if matches!(expected, "`]`" | "`}`" | "`)`") => (
             "the `if` after a `for` picks which items to keep, with no `else`",
             "to choose what each becomes, write it in front, as `[x if x > 0 else 0 for x in items]`"
@@ -450,24 +464,64 @@ fn names(near: &Near<'_>, expected: &str) -> Habit {
     Some((message, help.to_owned()))
 }
 
+/// What another language defines after `def`, or leaves out there.
+fn defined(near: &Near<'_>, expected: &str) -> Habit {
+    if expected != "a function name" || near.before != "def" {
+        return None;
+    }
+    let here = near.here;
+    let (message, help) = match here {
+        "(" => (
+            "a function has a name".to_owned(),
+            "write it after `def`, as `def area(self) -> float:`, or an arrow for one with no name, as `x => x + 1`",
+        ),
+        "!=" => (
+            format!("a type doesn't define `{here}`"),
+            "`!=` comes from `def ==(self, other: T) -> bool`: write that one alone",
+        ),
+        ">" | "<=" | ">=" => (
+            format!("a type doesn't define `{here}`"),
+            "`<=`, `>` and `>=` come from `def <(self, other: T) -> bool`: write that one alone",
+        ),
+        "+=" | "-=" | "*=" | "/=" | "//=" | "%=" | "**=" => (
+            format!("a type doesn't define `{here}`"),
+            "`x += y` comes from `def +(self, other: T) -> T`, which gives back a new value, and the others do as it does",
+        ),
+        "not" | "and" | "or" | "is" | "~" | "@" => (
+            format!("a type doesn't define `{here}`"),
+            "give the method a name, as `def joined(self, other: T) -> T`",
+        ),
+        _ => return None,
+    };
+    Some((message, help.to_owned()))
+}
+
+/// `&` and `|`, which other languages write more with than Fennec does.
+fn ampersand_or_bar(near: &Near<'_>, expected: &str) -> Habit {
+    let (message, help) = match (near.earlier, near.before, near.here) {
+        (_, "&", "&") => ("Fennec writes `and`, not `&&`".to_owned(), "write `ready and open`"),
+        (_, "|", "|") => ("Fennec writes `or`, not `||`".to_owned(), "write `ready or open`"),
+        (":", kind, "&") if is_word(kind) => (
+            "a parameter's type can't join two with `&`".to_owned(),
+            "a type parameter can: write `def shown[T: Named & Priced](item: T) -> str:`",
+        ),
+        (_, _, "&") => (
+            "Fennec has no `&` before a value or in a type".to_owned(),
+            "take out the `&`: a value is given as it is, and one that's changed goes as `ref`, as `def add(ref scores: list[int])` called as `add(ref scores)`",
+        ),
+        (_, _, "|") if expected == "a value" => (
+            "an arrow function has no `|`s around its parameters".to_owned(),
+            "write `x => x + 1`, or `(x, y) => x + y`",
+        ),
+        _ => return None,
+    };
+    Some((message, help.to_owned()))
+}
+
 /// A mark other languages have, where the parser stopped inside it.
 fn mark(near: &Near<'_>, expected: &str) -> Habit {
     let line_ends = expected == "the end of the line";
     let (message, help) = match (near.earlier, near.before, near.here, near.next) {
-        (_, "&", "&", _) => ("Fennec writes `and`, not `&&`".to_owned(), "write `ready and open`"),
-        (_, "|", "|", _) => ("Fennec writes `or`, not `||`".to_owned(), "write `ready or open`"),
-        (":", kind, "&", _) if is_word(kind) => (
-            "a parameter's type can't join two with `&`".to_owned(),
-            "a type parameter can: write `def shown[T: Named & Priced](item: T) -> str:`",
-        ),
-        (_, _, "&", _) => (
-            "Fennec has no `&` before a value or in a type".to_owned(),
-            "take out the `&`: a value is given as it is, and one that's changed goes as `ref`, as `def add(ref scores: list[int])` called as `add(ref scores)`",
-        ),
-        (_, _, "|", _) if expected == "a value" => (
-            "an arrow function has no `|`s around its parameters".to_owned(),
-            "write `x => x + 1`, or `(x, y) => x + y`",
-        ),
         (_, "lend", "ref", _) => (
             "`lend` takes no `ref`".to_owned(),
             "take it off: a block that changes what it's lent says so, as `with changing(...) as ref draft:`",
@@ -487,6 +541,9 @@ fn mark(near: &Near<'_>, expected: &str) -> Habit {
         (_, "==", "=", _) => ("Fennec writes `==`, not `===`".to_owned(), "take out one `=`"),
         (_, "!=", "=", _) => ("Fennec writes `!=`, not `!==`".to_owned(), "take out one `=`"),
         (_, "<", ">", _) => ("Fennec writes `!=`, not `<>`".to_owned(), "write `left != right`"),
+        (_, ".", ".", ".") if near.line == "case" => {
+            (no("..."), "write `*rest` for the others, or `*_`, as `case [first, *rest]:`")
+        }
         (_, ".", ".", ".") => (no("..."), "write `pass` where there's nothing to do yet"),
         (_, ".", ".", _) => (
             no(".."),
@@ -503,14 +560,28 @@ fn mark(near: &Near<'_>, expected: &str) -> Habit {
             "put `else:` under the `if`, as far in as the `if` is",
         ),
         (_, _, "{", _) if expected == "`:`" => braces(),
-        (_, _, "=", _) if expected == "`:`" && matches!(near.line, "if" | "elif" | "while" | "match") => {
+        (_, _, "=", _) if expected == "`:`" && near.line == "while" => (
+            EQUALS.to_owned(),
+            "write `==` to compare, or give a name its value inside the loop: `while True:`, then `line = ...`, and `break` where there's no more",
+        ),
+        (_, _, "=", _) if expected == "`:`" && matches!(near.line, "if" | "elif" | "match") => {
             (EQUALS.to_owned(), "write `==`, as `if count == 3:`")
         }
         (_, _, "=", _) if near.line == "assert" => (EQUALS.to_owned(), "write `==`, as `assert count == 3`"),
+        (_, ")", "as", kind) if line_ends && kind.starts_with(|first: char| first.is_ascii_uppercase()) => (
+            "a value isn't made another type with `as`".to_owned(),
+            "say what to read where it's read, as `json.loads[Player](text)?`, and ask which type a value is with `is`, as `if unit is Archer:`",
+        ),
         (_, _, "as", _) if line_ends => (
             "a value isn't made another type with `as`".to_owned(),
             "write the type as a call, as `float(count)`",
         ),
+        (_, _, "then", _) if expected == "`:`" => (no("then"), "write `:`, as `if count == 3:`"),
+        (_, ")", _, _)
+            if expected == "`:`" && near.goes_on && matches!(near.line, "if" | "elif" | "while" | "for") =>
+        {
+            ("what a line does goes after a `:`".to_owned(), "write `:` after the `)`, as `if count == 3:`")
+        }
         (_, _, "throws" | "raises", _) if expected == "`:`" => {
             (no(near.here), "write `fails`, as `def load(path: str) -> str fails IoError:`")
         }
@@ -575,6 +646,9 @@ fn word(near: &Near<'_>, named: &str) -> Habit {
     let named = if named.is_empty() { "x" } else { named };
     let help = match near.before {
         "new" => format!("a type's name makes one: write `{named}(...)`"),
+        "await" if near.next == "." => {
+            "take it out: a call waits where it's written, and `launch` runs work beside it".to_owned()
+        }
         "await" => {
             format!("a call waits where it's written, and `launch` runs work beside it: write `{named}(...)`")
         }
@@ -594,6 +668,7 @@ fn word(near: &Near<'_>, named: &str) -> Habit {
         "unless" => "write `if not ...:`".to_owned(),
         "until" => "write `while not ...:`".to_owned(),
         "foreach" => format!("write `for {named} in ...:`"),
+        "repeat" => "write `for _ in range(3):`".to_owned(),
         "print" | "println" | "echo" | "puts" => {
             "write `stdout.print(...)`, with `stdout: Stdout` among the parameters".to_owned()
         }
@@ -610,6 +685,14 @@ fn between(near: &Near<'_>) -> Habit {
         "xor" => "write `^` between numbers, and `!=` between bools",
         "mod" => "write `%`",
         "div" => "write `//`",
+        "ms" | "milliseconds" | "s" | "second" | "seconds" | "minute" | "minutes" | "hour" | "hours"
+            if near.before.is_empty() =>
+        {
+            return Some((
+                "a length of time has its unit right after the number".to_owned(),
+                "write `200ms`, `5s`, `10min` or `2h`".to_owned(),
+            ));
+        }
         _ => return None,
     };
     Some((no(near.here), help.to_owned()))

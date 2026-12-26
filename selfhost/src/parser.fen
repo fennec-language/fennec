@@ -19,10 +19,12 @@ def parse(source: str) -> Module fails Diagnostic:
 ## writes in have them, as `conn__lend1` or `SAVED__NAMES_0_`, so one written by hand would meet
 ## one of them, its own or another kit's.
 def no_double_underscores(tokens: list[Token]) fails Diagnostic:
-    for token in tokens:
+    for at, token in enumerate(tokens):
         match token.tok:
             case .Name(name):
-                if is_python_dunder(name): fail python_dunder(name, token.span)
+                if is_python_dunder(name):
+                    of_a_value = at > 0 and tokens[at - 1].tok == .Punct(".")
+                    fail python_dunder(name, of_a_value, token.span)
                 if "__" in name:
                     mut one = name
                     while "__" in one:
@@ -74,11 +76,13 @@ def is_python_dunder(name: str) -> bool:
 
 ## What a Python special name is written as in Fennec. There's no fix: `_init_`, the name with
 ## one underscore, would be wrong.
-def python_dunder(name: str, span: Span) -> Diagnostic:
+##
+## `of_a_value` is whether it's read from one, as in `type(unit).__name__`.
+def python_dunder(name: str, of_a_value: bool, span: Span) -> Diagnostic:
     word = name[2:len(name) - 2]
     mut help = "Python's special names are written as what they stand for in Fennec, as `def str(self, ref out: StrWriter)` or `def +(self, other: T) -> T`"
     if word == "init":
-        help = "a `struct` makes its own constructor from its fields: take out `__init__`, and give a field a default where it's declared, as `count = 0`"
+        help = "a `struct` makes its own constructor from its fields: take out `__init__`, give a field a default where it's declared, as `count = 0`, and do more work in a `def` with no `self` that gives one back, as `Store.open(path)`"
     elif word == "str" or word == "repr":
         help = "write `def str(self, ref out: StrWriter)`, which `str(x)`, f-strings and `print` call, and add its text with `out.write(...)`"
     elif word == "len":
@@ -87,6 +91,28 @@ def python_dunder(name: str, span: Span) -> Diagnostic:
         help = "write `def in(self, item: T) -> bool`, which `item in x` calls"
     elif word == "getitem":
         help = "write `def [](self, at: int) -> T`, which `x[at]` calls"
+    elif word == "iter" or word == "next":
+        help = "write `def iter(self) -> Iterator[T]` that gives each item with `yield`, which `for item in x` calls"
+    elif word == "setitem":
+        help = "write `def []=(ref self, at: int, value: T)`, which `x[at] = value` calls"
+    elif word == "post_init" or word == "new":
+        help = "a `struct` is made from its fields alone: check them or work one out in a `def` with no `self` that gives one back, as `Store.open(path)`"
+    elif word == "ne":
+        help = "`!=` comes from `def ==(self, other: T) -> bool`: write that one alone"
+    elif word in ["gt", "le", "ge"]:
+        help = "`<=`, `>` and `>=` come from `def <(self, other: T) -> bool`: write that one alone"
+    elif word in ["iadd", "isub", "imul"]:
+        help = "`x += y` comes from `def +(self, other: T) -> T`, which gives back a new value, and the others do as it does"
+    elif word == "hash":
+        help = "a `dict` and a `set` find a value by its fields: take out `__hash__`"
+    elif word == "bool":
+        help = "an `if` takes a bool alone: ask with a method that has a name, as `if cart.is_empty():`"
+    elif word == "neg":
+        help = "write a method with a name, as `def negated(self) -> T`"
+    elif word == "call":
+        help = "a value can't be called: give the method a name, as `rule.check(x)`"
+    elif of_a_value and word in ["name", "class"]:
+        help = "a value doesn't tell its type's name: write a `match` with a `case` for each type, or give each a method that says it"
     elif word == "name" or word == "main":
         help = """Fennec runs `main` by itself: take out the `if __name__ == "__main__":` and the call under it"""
     elif word == "del" or word == "enter" or word == "exit":
@@ -357,6 +383,7 @@ struct Parser:
                 fail Diagnostic(
                     message="an annotation goes above a field or a `def`",
                     span=annotations[0].span,
+                    help="take it off: a type has nothing above it, and `json.dumps(unit)` saves one as it is",
                 )
             return .Function(copy(self.function()?, annotations=annotations))
         # Inside a kit everything is visible: `export` matters only between kits.
@@ -831,6 +858,8 @@ struct Parser:
         if not self.eat_punct(":"):
             mut help = f"write it with its type, like `{name}: int`, or give it a default, like `{name}=8`"
             match self.peek():
+                case .Keyword("in") if self.line_word() == "test":
+                    help = f"a test's `for` gives it values of a type, picked at random, as `for {name}: int`: for some of your own, write a `for` loop in it"
                 case .Name(meant) if name == "shared":
                     help = f"`shared` goes with the type: write `{meant}: shared` and then the type"
                 case .Name(meant) if names_a_type(name) != names_a_type(meant):

@@ -23,6 +23,14 @@ impl FnCx<'_> {
         self.expr(expr)
     }
 
+    /// The type of what's given to a name whose written type was refused, which is told of there.
+    pub(crate) fn expr_untyped(&mut self, expr: &Expr) -> Type {
+        self.types_refused += 1;
+        let ty = self.expr(expr);
+        self.types_refused -= 1;
+        ty
+    }
+
     /// An expression's type, where a value of type `expected` goes if that's known, as in the sides of
     /// `a if c else b`, a default after `else`, what a function yields and an arrow gives back. A
     /// case may be written with its enum's name here too.

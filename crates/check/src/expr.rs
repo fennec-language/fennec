@@ -530,6 +530,28 @@ impl FnCx<'_> {
         self.join_or_report(types, span, what)
     }
 
+    /// What the paths of a `match` or an `if` all give, each with the values `written` last on it:
+    /// where some can fail and some can't, each that can is told where it's written.
+    pub(crate) fn join_paths(
+        &mut self,
+        written: &[Vec<&Expr>],
+        types: &[Type],
+        span: Span,
+        what: &str,
+    ) -> Type {
+        let fails = |ty: &Type| matches!(ty, Type::Result(..));
+        let types: Vec<Type> = types.iter().map(|ty| self.checker.settled(ty)).collect();
+        if self.checker.join_all(&types).is_some() || !types.iter().any(fails) {
+            return self.join_or_report(&types, span, what);
+        }
+        for (values, ty) in written.iter().zip(&types).filter(|(_, ty)| fails(ty)) {
+            for value in values {
+                self.error(crate::messages::unhandled(value, Some(ty)));
+            }
+        }
+        Type::Unknown
+    }
+
     /// What values from several places all fit, or `Unknown` after reporting that they
     /// don't: "this list mixes an int and a str".
     pub(crate) fn join_or_report(&mut self, types: &[Type], span: Span, what: &str) -> Type {
@@ -538,6 +560,9 @@ impl FnCx<'_> {
         }
         if types.iter().any(|ty| matches!(self.checker.settled(ty), Type::Result(..))) {
             self.error(unhandled_result(span));
+            return Type::Unknown;
+        }
+        if self.types_refused > 0 {
             return Type::Unknown;
         }
         let mut kinds: Vec<String> = Vec::new();
@@ -747,7 +772,7 @@ impl FnCx<'_> {
             }
             "type" => "write `value is int` to test what a value is",
             "dict" => {
-                "write it out, as `{\"ada\": 36}`, or make one from pairs, as `{key: value for key, value in pairs}`"
+                "write it out, as `{\"ada\": 36}`, or make one from pairs, as `{key: value for key, value in pairs}`: an empty one is `dict[str, int]()`"
             }
             "tuple" => {
                 "a tuple is written with how many it holds, as `(first, second)`: a `list` holds any number"
@@ -1220,6 +1245,8 @@ impl FnCx<'_> {
                 Type::list(item)
             }
             (Type::Unknown, _) | (_, Type::Unknown) => Type::Unknown,
+            // What `T: Nope` could do was for the bound to say, and it was refused.
+            (Type::Param(name), _) | (_, Type::Param(name)) if self.bound_was_refused(name) => Type::Unknown,
             (Type::Int, Type::Float) | (Type::Float, Type::Int) => {
                 let int_side = if left == Type::Int { spans.0 } else { spans.1 };
                 let message = format!("can't mix int and float in `{}`", op.symbol());
@@ -1240,6 +1267,14 @@ impl FnCx<'_> {
                 Type::Unknown
             }
         }
+    }
+
+    /// Whether a type parameter is bound to what isn't an interface, which is told of there.
+    fn bound_was_refused(&self, name: &str) -> bool {
+        self.generics
+            .iter()
+            .filter(|generic| generic.name == name)
+            .any(|generic| generic.bounds.iter().any(|bound| !self.checker.program.is_interface(&bound.name)))
     }
 
     /// Reports `first<int>(items)`, which reads as `first < int and int > (items)`: types go in square
@@ -1531,10 +1566,18 @@ impl FnCx<'_> {
             ExprKind::Name(_) | ExprKind::Str(_) | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::List(_)
         );
         let ty = self.checker.settled(ty);
-        if !plain || !ty.is_known() || self.checker.fits(&Type::Bool, &ty) || matches!(ty, Type::Result(..)) {
+        if !plain || !ty.is_known() || self.checker.fits(&Type::Bool, &ty) {
             return false;
         }
         let given = self.expr(default);
+        // `int.parse(text) or 0`: what can fail is told how a value goes in its place.
+        if matches!(ty, Type::Result(..)) {
+            let default = given.is_known() && !self.checker.fits(&Type::Bool, &given);
+            if default {
+                self.is_condition(&ty, value, "or");
+            }
+            return default;
+        }
         let missing = ty.maybe_none();
         let holds = if let Type::Optional(inner) = &ty { inner } else { &ty };
         if !given.is_known() || !self.checker.fits(holds, &given) || !missing && !self.counted(&ty) {
@@ -1614,6 +1657,9 @@ impl FnCx<'_> {
             (UnaryOp::Neg, _) => {
                 let help = match &ty {
                     Type::Bool => "a bool is turned around with `not`, as `not done`".to_owned(),
+                    Type::Named(name) if name == "Duration" => {
+                        "take it from no time at all, as `0s - wait`".to_owned()
+                    }
                     Type::Named(name) => format!(
                         "only a number is negated: a type says its own in a method, as `def negated(self) -> {name}:`"
                     ),
@@ -1868,8 +1914,36 @@ impl FnCx<'_> {
         }
     }
 
+    /// A field asked of a failure that's one of several `errors`, which a `case` tells apart first.
+    fn no_field_of_several(&self, errors: &[String], name: &str, span: Span) -> Diagnostic {
+        let fields = |error: &str| -> Vec<&str> {
+            let info = self.checker.program.type_info(error);
+            info.map_or_else(Vec::new, |info| {
+                info.def.fields.iter().map(|field| field.name.as_str()).collect()
+            })
+        };
+        let shown: Vec<String> = errors.iter().map(|error| format!("`{error}`")).collect();
+        let which = shown
+            .split_last()
+            .map_or_else(String::new, |(last, before)| format!("it's {} or {last}", before.join(", ")));
+        let help = match errors.iter().find(|error| fields(error).contains(&name)) {
+            Some(error) => format!(
+                "{which}: tell them apart with a `case` for each under the `except`, as `case {error}({}):`",
+                fields(error).join(", ")
+            ),
+            None => format!("{which}, and none has a `.{name}`: `str(...)` gives any of them as text"),
+        };
+        Diagnostic::new(format!("a failure of several errors has no field `{name}`"), span).with_help(help)
+    }
+
     /// Refuses a field `ty` doesn't have, of `object`, where that's not a name a check follows.
     fn no_field(&mut self, ty: &Type, (name, object): (&str, Option<&Expr>), span: Span) -> Type {
+        if let Type::Errors(errors) = ty
+            && errors.len() > 1
+        {
+            self.error(self.no_field_of_several(errors, name, span));
+            return Type::Unknown;
+        }
         // A union some of whose members have it, as one known to hold one member was, until a
         // `ref` call that could change its member: it's read once it's known to be one again.
         let having: Vec<String> = match ty {
@@ -2594,6 +2668,7 @@ const ARITHMETIC: [BinOp; 7] =
 /// How to fix an operator used on values it doesn't work on.
 fn operator_help(op: BinOp, left: &Type, right: &Type) -> &'static str {
     match (left, right) {
+        (Type::Unit, _) | (_, Type::Unit) => "what gives back nothing is called on a line of its own",
         // Python's `"%d items" % count`.
         (Type::Str | Type::LiteralStr, _) if op == BinOp::Mod => crate::messages::F_STRINGS,
         (Type::List(_), Type::Str | Type::LiteralStr) if op == BinOp::Add => {

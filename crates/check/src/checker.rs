@@ -128,8 +128,8 @@ fn inside_an_arrow(def: &FnDef, span: Span) -> bool {
 }
 
 /// Where the failure a name holds is made, for each of `ends` that ends a name given its value
-/// once: `?` goes there, and once, and not after each use of the name.
-fn made_where(def: &FnDef, ends: &[u32]) -> BTreeMap<u32, u32> {
+/// once, with the name: `?` goes after that value, and once, and not after each use of the name.
+fn made_where<'d>(def: &'d FnDef, ends: &[u32]) -> BTreeMap<u32, (&'d str, &'d Expr)> {
     let mut names = Vec::new();
     fennec_syntax::read::in_function(def, &mut |expr| {
         if let ExprKind::Name(name) = &expr.kind
@@ -143,22 +143,22 @@ fn made_where(def: &FnDef, ends: &[u32]) -> BTreeMap<u32, u32> {
         let mut given = Vec::new();
         given_in(&def.body, name, &mut given);
         if let [once] = given.as_slice() {
-            found.insert(end, *once);
+            found.insert(end, (name, *once));
         }
     }
     found
 }
 
-/// The end of each value a body gives `name`, its blocks included.
-fn given_in(body: &[Stmt], name: &str, found: &mut Vec<u32>) {
+/// Each value a body gives `name`, its blocks included.
+fn given_in<'d>(body: &'d [Stmt], name: &str, found: &mut Vec<&'d Expr>) {
     let is_it = |target: &Expr| matches!(&target.kind, ExprKind::Name(named) if named == name);
     for stmt in body {
         match &stmt.kind {
-            StmtKind::Assign { target, value, .. } if is_it(target) => found.push(value.span.end),
+            StmtKind::Assign { target, value, .. } if is_it(target) => found.push(value),
             StmtKind::With { value, names, lock: false, .. }
                 if names.iter().any(|with| with.name == name) =>
             {
-                found.push(value.span.end);
+                found.push(value);
             }
             _ => {}
         }
@@ -1956,6 +1956,12 @@ impl Checker {
             let Some((key, failing, errors)) = self.failure_at(span) else { continue };
             let Some(entry) = self.program.functions.get(&key) else { continue };
             let def = &entry.def;
+            let made = made_where(def, &failing);
+            if let Some(help) = crate::messages::where_its_made(diagnostic, &failing, &made)
+                && let Some(diagnostic) = self.diagnostics.get_mut(at)
+            {
+                diagnostic.help = Some(help);
+            }
             let unwritten = def.ret.is_none()
                 && !matches!(self.states.get(&key), Some(State::Done(signature)) if signature.returns == Type::Unit);
             if entry.prelude
@@ -1978,7 +1984,6 @@ impl Checker {
             }
             let needs_fails = def.fails.is_none() && def.name != "main";
             let unused = self.unused_failures.contains(&(span.start, span.end));
-            let made = made_where(def, &failing);
             if let Some(diagnostic) = self.diagnostics.get_mut(at) {
                 // A statement whose value nothing uses keeps it unused, as `_ = risky(3)?`.
                 if unused {
@@ -1986,7 +1991,7 @@ impl Checker {
                     diagnostic.fixes.push(fennec_syntax::Edit { span: start, text: "_ = ".to_owned() });
                 }
                 for end in failing {
-                    let end = made.get(&end).copied().unwrap_or(end);
+                    let end = made.get(&end).map_or(end, |(_, value)| value.span.end);
                     let end = Span { start: end, end };
                     diagnostic.fixes.push(fennec_syntax::Edit { span: end, text: "?".to_owned() });
                 }
@@ -2732,7 +2737,7 @@ fn missing_return_type(
                 Type::Unit => Some(format!(" fails {failure}")),
                 held => held.source().map(|held| format!(" -> {held} fails {failure}")),
             });
-            (format!("gives back {}", a(value)), written)
+            (format!("gives back {}", a(held)), written)
         }
         value => (format!("gives back {}", a(value)), value.source().map(|value| format!(" -> {value}"))),
     };

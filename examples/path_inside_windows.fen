@@ -19,7 +19,9 @@ test "a name Windows would cut short is refused":
         assert within_www(asked) == f"`{asked}` can't be a path inside `www`"
 
 test "a device's name is refused, in any case and before any extension":
-    for asked in ["CON", "nul.txt", "a/Aux", "com1", "LPT9.log", "CON .txt", "prn.tar.gz", "COM²", "conin$"]:
+    for asked in [
+        "CON", "nul.txt", "a/Aux", "com1", "LPT9.log", "CON .txt", "prn.tar.gz", "COM²", "conin$",
+    ]:
         assert within_www(asked) == f"`{asked}` can't be a path inside `www`"
 
 test "names that only look like a device are fine":

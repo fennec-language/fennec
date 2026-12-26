@@ -37,10 +37,13 @@ pub(crate) struct Analysis {
     safe: HashSet<usize>,
     /// Float locals that can't be zero.
     nonzero: HashSet<usize>,
+    /// String locals that only ever hold one character (see `find_characters`).
+    characters: HashSet<usize>,
     /// Locals holding a loop's count, with the limit they stay below and that they aren't negative.
     below: HashMap<usize, LocalId>,
-    /// Locals holding the length of a list that keeps its length, and which list.
-    length_of: HashMap<usize, usize>,
+    /// Locals holding no more than the length of a list that keeps its length, as `len(xs)` is
+    /// and `min(len(xs), len(ys))`, and which lists.
+    within: HashMap<usize, Vec<usize>>,
     /// How many instructions read and write each local.
     reads: Vec<u32>,
     writes: Vec<u32>,
@@ -199,8 +202,9 @@ impl Analysis {
         let Analysis {
             safe,
             nonzero,
+            characters,
             below,
-            length_of,
+            within,
             reads,
             writes,
             given_back,
@@ -256,8 +260,9 @@ impl Analysis {
         } = self;
         hash_set(safe, state);
         hash_set(nonzero, state);
+        hash_set(characters, state);
         hash_map(below, state);
-        hash_map(length_of, state);
+        hash_map(within, state);
         reads.hash(state);
         writes.hash(state);
         hash_set(given_back, state);
@@ -570,8 +575,8 @@ fn note(
                     known.nonzero.insert(dest.0);
                 }
                 if facts.holds_one_value(*dest) {
-                    if let Some(list) = known.length_of.get(&from.0).copied() {
-                        known.length_of.insert(dest.0, list);
+                    if let Some(lists) = known.within.get(&from.0).cloned() {
+                        known.within.insert(dest.0, lists);
                     }
                     if let Some(count) =
                         function.counts.iter().find(|count| count.count == *from && !count.down)
@@ -620,7 +625,21 @@ fn note(
             "list.len" => {
                 facts.note_write(*dest, (0, MOST_ITEMS));
                 if let (Some(Operand::Local(list)), true) = (args.first(), facts.holds_one_value(*dest)) {
-                    known.length_of.insert(dest.0, list.0);
+                    known.within.insert(dest.0, vec![list.0]);
+                }
+            }
+            "min" if args.iter().all(|arg| function.type_of(arg) == Some(Type::Int)) => {
+                let [a, b] = args.as_slice() else { return };
+                let (x, y) = (range_of(facts, multi, a, block), range_of(facts, multi, b, block));
+                facts.note_write(*dest, (x.0.min(y.0), x.1.min(y.1)));
+                let within = |arg: &Operand| match arg {
+                    Operand::Local(from) => known.within.get(&from.0).cloned().unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                let mut lists = within(a);
+                lists.extend(within(b));
+                if facts.holds_one_value(*dest) && !lists.is_empty() {
+                    known.within.insert(dest.0, lists);
                 }
             }
             _ => {}
@@ -883,9 +902,12 @@ fn analyze(
     // A length only says something about a list that keeps it.
     let writes = known.writes.clone();
     let params = function.params;
-    known.length_of.retain(|_, list| {
-        let written = writes.get(*list).copied().unwrap_or(2);
-        !grown.contains(list) && written == u32::from(*list >= params)
+    known.within.retain(|_, lists| {
+        lists.retain(|list| {
+            let written = writes.get(*list).copied().unwrap_or(2);
+            !grown.contains(list) && written == u32::from(*list >= params)
+        });
+        !lists.is_empty()
     });
     known.steady_lengths = steady_lengths(function, &grown, &known);
     find_guarded_reads(function, (&facts, &multi), &mut known);
@@ -898,6 +920,7 @@ fn analyze(
     find_counts_inside(function, &mut known);
     find_adjacent_reads(function, &mut known);
     find_alone_in_loops(function, &mut known);
+    find_characters(function, &mut known);
     known
 }
 
@@ -1223,16 +1246,13 @@ fn guarded_after(
 /// its function, so working it out stays small, however many comparisons the function makes.
 const MOST_GUARDS: usize = 64;
 
-/// Steps made safe by a comparison on the way to them: `x + 1` where `x < y` holds can't pass the
-/// highest int, whatever `y` is, and `x - 1` where `x > y` holds can't pass the lowest. What
-/// holds is worked out forward over the blocks: a branch on a compare says it on the way it
-/// goes, a bool says what the compare it copies said, and writing a local forgets what was
-/// known about it. Where ways in meet, only what holds on all of them is kept.
-/// Reads a guard proves in range: after `while at + K <= n:`, where `n` is a list's length and
-/// `at` is never negative, the block the guard leads to reads `items[at + j]` for any `j` from 0
-/// to `K - 1` in range, and `at + j` can't overflow, until something there changes `at`, `n` or
-/// the list. That's how a loop taking a list `K` items a turn reads them, as `math.fixed_sum`
-/// does, and with no check between them, LLVM can read and add them as vectors.
+/// Reads a guard proves in range: after `while at + K <= n:`, where `n` is a list's length, or the
+/// shorter of two lists', and `at` is never negative, the block the guard leads to reads
+/// `items[at + j]` for any `j` from 0 to `K - 1` in range, and `at + j` can't overflow, until
+/// something there changes `at`, `n` or the list. After `if at < n:`, `items[at]` is in range the
+/// same way. That's how a loop taking a list `K` items a turn reads them, then the few left one by
+/// one, as `math.fixed_sum` does, and with no check between them, LLVM can read and add them as
+/// vectors.
 fn find_guarded_reads(
     function: &Function,
     (facts, multi): (&Facts, &HashMap<usize, Range>),
@@ -1262,30 +1282,55 @@ fn find_guarded_reads(
         if ways_in.get(&then.0) != Some(&1) || !once(flag.0) {
             continue;
         }
-        // `flag = t <= n`, `t = at + K`, with `n` a list's length.
+        // `flag = t <= n`, `t = at + K`, with `n` a list's length or less, or `flag = at < n`.
         let Some(InstKind::Binary {
-            op: BinOp::LtEq,
-            lhs: Operand::Local(sum),
+            op: op @ (BinOp::LtEq | BinOp::Lt),
+            lhs: Operand::Local(tested),
             rhs: Operand::Local(length),
             ..
         }) = made.get(&flag.0)
         else {
             continue;
         };
-        let Some(&list) = known.length_of.get(&length.0) else { continue };
-        if !once(sum.0) {
-            continue;
-        }
-        let Some(InstKind::Binary {
-            op: BinOp::Add, lhs: Operand::Local(at), rhs: Operand::Int(step), ..
-        }) = made.get(&sum.0)
-        else {
-            continue;
+        let Some(lists) = known.within.get(&length.0).cloned() else { continue };
+        let (at, step) = if *op == BinOp::Lt {
+            (tested, &1)
+        } else {
+            match made.get(&tested.0) {
+                Some(InstKind::Binary {
+                    op: BinOp::Add,
+                    lhs: Operand::Local(at),
+                    rhs: Operand::Int(step),
+                    ..
+                }) if once(tested.0) => (at, step),
+                _ => continue,
+            }
         };
         if *step <= 0
             || (range_of(facts, multi, &Operand::Local(*at), then.0).0 < 0
                 && !never_negative(function, *at, &known.given_mut))
         {
+            continue;
+        }
+        let changes = |inst: &InstKind| {
+            let mut changes = matches!(inst, InstKind::Call { .. });
+            visit(
+                inst,
+                |_| {},
+                |local| changes |= local == *at || local == *length || lists.contains(&local.0),
+            );
+            changes
+        };
+        // What was tested still holds as the branch is taken: it's worked out in this block, with
+        // nothing after that changes it.
+        let first = if *op == BinOp::Lt { flag } else { tested };
+        let makes = |inst: &Inst| {
+            let mut makes = false;
+            visit(&inst.kind, |_| {}, |local| makes |= local == *first);
+            makes
+        };
+        let Some(tested_at) = block.insts.iter().position(makes) else { continue };
+        if block.insts.iter().skip(tested_at + 1).any(|inst| changes(&inst.kind)) {
             continue;
         }
         let Some(body) = function.blocks.get(then.0) else { continue };
@@ -1304,14 +1349,12 @@ fn find_guarded_reads(
                 }
                 InstKind::GetIndex {
                     object: Operand::Local(read), index: Operand::Local(position), ..
-                } if read.0 == list && near.contains(&position.0) => {
+                } if lists.contains(&read.0) && near.contains(&position.0) => {
                     known.guarded_reads.insert((then.0, index));
                 }
                 _ => {}
             }
-            let mut changes = false;
-            visit(&inst.kind, |_| {}, |local| changes |= local == *at || local == *length || local.0 == list);
-            if changes || matches!(inst.kind, InstKind::Call { .. }) {
+            if changes(&inst.kind) {
                 break;
             }
         }
@@ -1695,6 +1738,11 @@ fn never_negative(function: &Function, local: LocalId, given_mut: &HashSet<usize
     writes > 0
 }
 
+/// Steps made safe by a comparison on the way to them: `x + 1` where `x < y` holds can't pass the
+/// highest int, whatever `y` is, and `x - 1` where `x > y` holds can't pass the lowest. What
+/// holds is worked out forward over the blocks: a branch on a compare says it on the way it
+/// goes, a bool says what the compare it copies said, and writing a local forgets what was
+/// known about it. Where ways in meet, only what holds on all of them is kept.
 fn find_guarded_steps(
     function: &Function,
     (facts, multi): (&Facts, &HashMap<usize, Range>),
@@ -2426,6 +2474,76 @@ fn reads_without_owning(inst: &InstKind, local: LocalId, changes: &dyn Fn(&str) 
     }
 }
 
+/// The locals a function changes in place: a field or an item of theirs, or by what they're given to.
+/// One read out of something may be taken out of it for that, and put back once it's changed.
+fn changed_once_read_out(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>) -> HashSet<usize> {
+    let mut changed = HashSet::new();
+    for inst in function.blocks.iter().flat_map(|block| &block.insts) {
+        match &inst.kind {
+            InstKind::SetField { object, .. } | InstKind::SetIndex { object, .. } => {
+                changed.insert(object.0);
+            }
+            InstKind::Builtin { args, changes: true, .. } => {
+                changed.extend(args.first().and_then(local_of));
+            }
+            InstKind::Binary { dest, lhs, .. } if *lhs == Operand::Local(*dest) => {
+                changed.insert(dest.0);
+            }
+            InstKind::Call { function, args, .. } => {
+                changed.extend(changes(function).iter().filter_map(|at| args.get(*at).and_then(local_of)));
+            }
+            _ => {}
+        }
+    }
+    changed
+}
+
+/// Whether an instruction reads something to change out of what one of these locals holds, or out of
+/// what they were read from. It may be taken out rather than copied, so it isn't there until it's
+/// put back, and what it holds changes where it is: `one.inner = one.inner` on a dict's item reads the
+/// second `one.inner`, takes the item out, and writes the field.
+fn takes_out_of(inst: &InstKind, lenders: &[LocalId], changed: &HashSet<usize>, roots: &Roots) -> bool {
+    let (dest, source) = match inst {
+        InstKind::GetField { dest, object: Operand::Local(source), .. }
+        | InstKind::GetIndex { dest, object: Operand::Local(source), .. }
+        | InstKind::GetCaseField { dest, value: Operand::Local(source), .. }
+        | InstKind::GetTupleItem { dest, value: Operand::Local(source), .. }
+        | InstKind::GetSome { dest, value: Operand::Local(source) }
+        | InstKind::GetMember { dest, value: Operand::Local(source), .. }
+        | InstKind::Copy { dest, value: Operand::Local(source) } => (dest, source),
+        InstKind::Builtin { dest: Some(dest), args, .. } => match args.first() {
+            Some(Operand::Local(source)) => (dest, source),
+            _ => return false,
+        },
+        _ => return false,
+    };
+    changed.contains(&dest.0) && {
+        let read_from = root_of(roots, source.0);
+        lenders.iter().any(|lender| root_of(roots, lender.0) == read_from)
+    }
+}
+
+/// Whether an instruction puts what `local` holds somewhere else, giving it another owner there: a
+/// local that only borrows it can go on borrowing, as a parameter's value kept by its function is
+/// owned from then on. A loop that keeps one item of many then owns that one, and not each it looks
+/// at.
+fn gets_an_owner(inst: &InstKind, local: LocalId) -> bool {
+    let held = Operand::Local(local);
+    match inst {
+        InstKind::Copy { value, .. } | InstKind::MakeSome { value, .. } => *value == held,
+        InstKind::MakeOk { value, .. } => value.as_ref() == Some(&held),
+        InstKind::Make { fields: items, .. }
+        | InstKind::MakeCase { fields: items, .. }
+        | InstKind::MakeTuple { items, .. }
+        | InstKind::MakeList { items, .. } => items.contains(&held),
+        InstKind::SetField { object, value, .. } => *object != local && *value == held,
+        InstKind::Builtin { name, args, .. } => {
+            name == "list.append" && args.first() != Some(&held) && args.get(1) == Some(&held)
+        }
+        _ => false,
+    }
+}
+
 /// A read that may borrow: where it's made, what it's read from, everything that has to stay as
 /// it is while it's live, and the local at the root of those if it isn't a parameter.
 struct Candidate {
@@ -2433,6 +2551,11 @@ struct Candidate {
     source: LocalId,
     lenders: Vec<LocalId>,
     root: Option<LocalId>,
+    /// Whether it borrows only if `source` turns out to as well.
+    follows: bool,
+    /// Whether it's the list a loop goes through, copied from a name: never a borrow itself, but what
+    /// its items borrow from, as long as nothing changes the name while the loop goes on.
+    gone_through: bool,
 }
 
 /// Finds more reads of a field or item that need no owner of their own: read any number of
@@ -2442,6 +2565,10 @@ struct Candidate {
 /// from one of those.
 fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known: &mut Analysis) {
     let is_param = |local: LocalId| local.0 < function.params;
+    let named_owner = |known: &Analysis, local: LocalId| {
+        function.locals.get(local.0).is_some_and(|local| local.name.is_some())
+            && owns_where_it_is(known, local)
+    };
     let roots = roots(function, known);
     let locals = (0..function.locals.len()).map(LocalId);
     let aliases: Vec<(LocalId, LocalId)> =
@@ -2457,9 +2584,26 @@ fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, 
                 && let Some(copied) = candidates.get(&from.0)
             {
                 let lenders = std::iter::once(*from).chain(copied.lenders.iter().copied()).collect();
-                let root = copied.root;
-                candidates.insert(dest.0, Candidate { defined: (at, index), source: *from, lenders, root });
+                let (root, gone_through) = (copied.root, copied.gone_through);
+                let (defined, source) = ((at, index), *from);
+                let held = Candidate { defined, source, lenders, root, follows: true, gone_through };
+                candidates.insert(dest.0, held);
                 copies.insert(dest.0);
+                continue;
+            }
+            // The list a loop goes through is a copy of the name it's written as, with none of its own.
+            if let InstKind::Copy { dest, value: Operand::Local(from) } = &inst.kind
+                && known.writes.get(dest.0) == Some(&1)
+                && function
+                    .locals
+                    .get(dest.0)
+                    .is_some_and(|local| local.name.is_none() && matches!(local.ty, Type::List(_)))
+                && (is_param(*from) || named_owner(known, *from))
+            {
+                let root = (!is_param(*from)).then_some(*dest);
+                let (defined, source, lenders) = ((at, index), *from, vec![*from]);
+                let held = Candidate { defined, source, lenders, root, follows: false, gone_through: true };
+                candidates.insert(dest.0, held);
                 continue;
             }
             let (dest, source) = match &inst.kind {
@@ -2485,6 +2629,7 @@ fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, 
             let mut lenders = vec![source];
             let mut lasting = true;
             let mut root = None;
+            let mut follows = false;
             while let Some(&last) = lenders.last() {
                 if is_param(last) {
                     break;
@@ -2494,14 +2639,19 @@ fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, 
                     // A variable that nothing takes out to change: it lasts while it's still to
                     // be read, which is checked below. Not a temporary, which some lists' loops
                     // read through without owning what's in them.
-                    _ if function.locals.get(last.0).is_some_and(|local| local.name.is_some())
-                        && owns_where_it_is(known, last) =>
-                    {
+                    _ if named_owner(known, last) => {
                         root = Some(last);
                         break;
                     }
+                    // A temporary holding the list a loop goes through, a name's or one read out of
+                    // a field, which lasts as that does.
                     _ => {
-                        lasting = false;
+                        let through = candidates.get(&last.0);
+                        lasting = through.is_some();
+                        if let Some(through) = through {
+                            (root, follows) = (through.root, true);
+                            lenders.extend(&through.lenders);
+                        }
                         break;
                     }
                 }
@@ -2511,20 +2661,26 @@ fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, 
                 aliases.iter().filter(|(_, of)| lenders.contains(of)).map(|(local, _)| *local).collect();
             lenders.extend(aliased);
             if lasting {
-                candidates.insert(dest.0, Candidate { defined: (at, index), source, lenders, root });
+                let defined = (at, index);
+                let held = Candidate { defined, source, lenders, root, follows, gone_through: false };
+                candidates.insert(dest.0, held);
             }
         }
     }
     if candidates.is_empty() {
         return;
     }
+    let changed_out = changed_once_read_out(function, changes);
     let live_out = live_after_blocks(function);
     for (at, block) in function.blocks.iter().enumerate() {
         let mut live = live_out.get(at).cloned().unwrap_or_default();
         match &block.end {
-            // Given back, it needs an owner.
+            // Given back, it gets an owner on the way out, while a parameter is still there to
+            // hold it. A local it was read out of may have been let go by then.
             Terminator::Return(Some(Operand::Local(local))) => {
-                candidates.remove(&local.0);
+                if candidates.get(&local.0).is_some_and(|held| held.root.is_some()) {
+                    candidates.remove(&local.0);
+                }
                 live.insert(local.0);
             }
             Terminator::Branch { cond: Operand::Local(local), .. }
@@ -2544,26 +2700,31 @@ fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, 
             let lost: Vec<usize> = in_use
                 .iter()
                 .filter(|dest| {
-                    let Some(Candidate { defined, lenders, root, .. }) = candidates.get(dest) else {
+                    let Some(Candidate { defined, lenders, root, gone_through, .. }) = candidates.get(dest)
+                    else {
                         return false;
                     };
                     // Borrowed from a local, which has to be read again after anywhere this is in
                     // use: until then it's neither given away nor let go.
-                    if root.is_some_and(|root| !live.contains(&root.0)) {
+                    if root.is_some_and(|root| root.0 != **dest && !live.contains(&root.0)) {
                         return true;
                     }
                     // Copied to a local borrowing it in turn, like the list a loop goes over.
                     let copied = matches!(&inst.kind, InstKind::Copy { dest: to, value: Operand::Local(from) }
                         if from.0 == **dest && copies.contains(&to.0));
                     if reads.contains(dest)
+                        && !gone_through
                         && !copied
                         && !reads_without_owning(&inst.kind, LocalId(**dest), changes)
+                        && !gets_an_owner(&inst.kind, LocalId(**dest))
                     {
                         return true;
                     }
                     // Nor changed by what reads it last, like a call given both it and the place it
                     // was read from to change.
-                    *defined != (at, index) && may_change(&inst.kind, lenders, changes, &roots)
+                    *defined != (at, index)
+                        && (may_change(&inst.kind, lenders, changes, &roots)
+                            || takes_out_of(&inst.kind, lenders, &changed_out, &roots))
                 })
                 .copied()
                 .collect();
@@ -2580,11 +2741,12 @@ fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, 
             live.extend(reads);
         }
     }
-    // A copy borrows from what it copied, so that has to be borrowed too.
+    // A copy borrows from what it copied, so that has to be borrowed too, and so does an item from
+    // the list a loop goes through.
     loop {
         let gone: Vec<usize> = candidates
             .iter()
-            .filter(|(dest, held)| copies.contains(dest) && !candidates.contains_key(&held.source.0))
+            .filter(|(_, held)| held.follows && !candidates.contains_key(&held.source.0))
             .map(|(dest, _)| *dest)
             .collect();
         if gone.is_empty() {
@@ -2595,7 +2757,10 @@ fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, 
         }
     }
     #[expect(clippy::iter_over_hash_type, reason = "what's found goes into a set and a map")]
-    for (dest, Candidate { source, .. }) in candidates {
+    for (dest, Candidate { source, gone_through, .. }) in candidates {
+        if gone_through {
+            continue;
+        }
         known.borrowed.insert(dest);
         known.borrowed_from.insert(dest, source);
     }
@@ -2643,6 +2808,9 @@ fn roots(function: &Function, known: &Analysis) -> Roots {
             InstKind::GetField { dest, object: Operand::Local(source), .. }
             | InstKind::GetIndex { dest, object: Operand::Local(source), .. }
             | InstKind::GetCaseField { dest, value: Operand::Local(source), .. }
+            | InstKind::GetTupleItem { dest, value: Operand::Local(source), .. }
+            | InstKind::GetSome { dest, value: Operand::Local(source) }
+            | InstKind::GetMember { dest, value: Operand::Local(source), .. }
             | InstKind::Copy { dest, value: Operand::Local(source) } => (dest.0, source.0),
             _ => continue,
         };
@@ -4415,7 +4583,7 @@ fn find_aliases(function: &Function, changes: Changes<'_>, known: &mut Analysis)
                 && known.reads.get(copy.0) == Some(&reads)
                 && !loop_touches(&body, *list, &at_count)
             {
-                match written_into(&body, known, *list) {
+                match written_into(&body, known, *list, &at_count) {
                     WrittenInto::Nothing => {}
                     WrittenInto::Itself(home) => {
                         known.read_from_home.insert(list.0, home);
@@ -4486,7 +4654,7 @@ fn copies_gone_through<'f>(function: &'f Function, known: &Analysis) -> Vec<Gone
 enum WrittenInto {
     /// Nothing, or only other fields.
     Nothing,
-    /// Items of the list itself, where it is: a field path from this local.
+    /// Items of the list itself, each at the loop's count, where it is: a field path from this local.
     Itself((LocalId, Vec<String>)),
     /// Something reached another way, as a list's item is.
     Unknown,
@@ -4494,8 +4662,16 @@ enum WrittenInto {
 
 /// What a loop's body writes inside what a borrowed list is borrowed from. An item put back in a
 /// list something else holds too makes the list alone first: the place then holds another list
-/// than the one the loop had read out of it, whose other owner may change it or let it go.
-fn written_into(body: &[&InstKind], known: &Analysis, list: LocalId) -> WrittenInto {
+/// than the one the loop had read out of it, whose other owner may change it or let it go. Only the
+/// item the loop is on, by its count, is one put back: another written would be read as it is by then,
+/// as `for unit in world.units[1:]: world.units[-1] = unit` read its last, where the loop goes through
+/// the list as it was.
+fn written_into(
+    body: &[&InstKind],
+    known: &Analysis,
+    list: LocalId,
+    at_count: &dyn Fn(&Operand) -> bool,
+) -> WrittenInto {
     let (mut lenders, mut held) = (Vec::new(), list);
     // The way to the list, while it's by fields alone.
     let mut along = Some(Vec::new());
@@ -4517,7 +4693,7 @@ fn written_into(body: &[&InstKind], known: &Analysis, list: LocalId) -> WrittenI
     let mut found = WrittenInto::Nothing;
     for inst in body {
         let (object, path, item) = match inst {
-            InstKind::SetIndex { object, path, .. } => (object, path, true),
+            InstKind::SetIndex { object, path, index, .. } => (object, path, at_count(index)),
             InstKind::SetField { object, path, .. } => (object, path, false),
             _ => continue,
         };
@@ -5009,8 +5185,9 @@ impl Analysis {
         Analysis {
             safe: HashSet::new(),
             nonzero: HashSet::new(),
+            characters: HashSet::new(),
             below: HashMap::new(),
-            length_of: HashMap::new(),
+            within: HashMap::new(),
             reads: vec![0; count],
             writes: vec![0; count],
             given_back: HashSet::new(),
@@ -5078,6 +5255,15 @@ impl Analysis {
         }
     }
 
+    /// Whether an operand is a string of exactly one character.
+    pub(crate) fn is_character(&self, operand: &Operand) -> bool {
+        match operand {
+            Operand::Local(local) => self.characters.contains(&local.0),
+            Operand::Str(text) => text.chars().count() == 1,
+            _ => false,
+        }
+    }
+
     /// Whether the read of an item at this block and place in it can't be out of range, by what
     /// the guard before it says.
     pub(crate) fn guarded_read(&self, at: (usize, usize)) -> bool {
@@ -5105,8 +5291,8 @@ impl Analysis {
         }
         let Operand::Local(index) = index else { return false };
         let Some(limit) = self.below.get(&index.0) else { return false };
-        let Some(&measured) = self.length_of.get(&limit.0) else { return false };
-        measured == list.0 || self.aliases.get(&measured) == Some(&list)
+        let Some(lists) = self.within.get(&limit.0) else { return false };
+        lists.iter().any(|measured| *measured == list.0 || self.aliases.get(measured) == Some(&list))
     }
 
     /// Whether a local holds the one value it was given wherever it's read: written at most once (or
@@ -5450,6 +5636,45 @@ fn walk_leaves_alone(function: &Function, made: LocalId, map: LocalId, read_at: 
 /// comes before the asking counts too.
 fn to_read_comes_back(to_read: &HashSet<usize>, before: &HashMap<usize, Vec<usize>>, start: usize) -> bool {
     before.get(&start).is_some_and(|froms| froms.iter().any(|from| to_read.contains(from)))
+}
+
+/// String locals that only ever hold one character: each value they're given is a character read
+/// out of a string, by a loop over it or by `text[i]`, a literal of one, or a copy of another such
+/// local. One a caller, a call or a generator's going on gives a value to isn't one, as what it
+/// holds isn't seen here.
+fn find_characters(function: &Function, known: &mut Analysis) {
+    let insts = || function.blocks.iter().flat_map(|block| &block.insts).map(|inst| &inst.kind);
+    let is_text = |operand: &Operand| match operand {
+        Operand::Local(local) => function.locals.get(local.0).is_some_and(|local| local.ty == Type::Str),
+        Operand::Str(_) => true,
+        _ => false,
+    };
+    let mut found: HashSet<usize> = (function.params..function.locals.len())
+        .filter(|local| {
+            is_text(&Operand::Local(LocalId(*local)))
+                && known.writes.get(*local).is_some_and(|writes| *writes > 0)
+                && !known.given_mut.contains(local)
+                && !known.changed.contains(local)
+        })
+        .collect();
+    // Taking out what's given anything else leaves its copies given something else too.
+    loop {
+        known.characters.clone_from(&found);
+        for inst in insts() {
+            let gives_one = match inst {
+                InstKind::Copy { value, .. } => known.is_character(value),
+                InstKind::GetIndex { object, .. } => is_text(object),
+                InstKind::Builtin { name, .. } => name == "str.char_at_byte",
+                _ => false,
+            };
+            if !gives_one {
+                visit(inst, |_| {}, |written| _ = found.remove(&written.0));
+            }
+        }
+        if found.len() == known.characters.len() {
+            return;
+        }
+    }
 }
 
 /// `enumerate(list)` where all that's done with what it gives is counting it and reading pairs
@@ -6623,6 +6848,66 @@ mod tests {
         Ok(known.taken_over_loop(LocalId(at.ok_or("no `unit`")?)))
     }
 
+    /// What the analysis says of the local called `name` in a function called `go`.
+    fn said_of(body: &str, name: &str, said: fn(&Analysis, LocalId) -> bool) -> Result<bool, String> {
+        let source = format!("{TYPES}{body}");
+        let module = fennec_syntax::parse(&source).map_err(|err| format!("{err:?}"))?;
+        let checked = fennec_check::check(&module).map_err(|err| format!("{err:?}\n{source}"))?;
+        let program = fennec_ir::lower(&module, &checked);
+        let function = program.functions.iter().find(|function| function.name == "go").ok_or("no `go`")?;
+        let known = analyze(function, &|_| Vec::new(), &|_, _| false, &[], &|_| false);
+        let at = function.locals.iter().position(|local| local.name.as_deref() == Some(name));
+        Ok(said(&known, LocalId(at.ok_or_else(|| format!("no `{name}`"))?)))
+    }
+
+    /// A loop only borrows each item it looks at, whatever it does with the one it was after, while
+    /// what it goes through outlasts the item. Given back out of a list that goes as the function ends,
+    /// or read out of something that's changed while the item's in use, it needs an owner.
+    #[test]
+    fn a_loop_borrows_the_items_it_looks_at() -> Result<(), String> {
+        let borrowed = |body: &str| said_of(body, "unit", Analysis::is_borrowed);
+        for body in [
+            "def go(units: list[Unit]) -> Unit?:\n    for unit in units:\n        if unit.hp > 3: return unit\n    return None\n",
+            "def go(world: World) -> Unit?:\n    for unit in world.units:\n        if unit.hp > 3: return unit\n    return None\n",
+            "def go(units: list[Unit]) -> list[Unit]:\n    mut kept = list[Unit]()\n    for unit in units:\n        if unit.hp > 3: kept.append(unit)\n    return kept\n",
+            "def go(world: World) -> Unit:\n    mut best = world.units[0]\n    for unit in world.units:\n        if unit.hp > best.hp: best = unit\n    return best\n",
+        ] {
+            assert!(borrowed(body)?, "not borrowed: {body}");
+        }
+        for body in [
+            "def go(count: int) -> Unit?:\n    units = [Unit(tags=[at], hp=at) for at in range(count)]\n    for unit in units:\n        if unit.hp > 3: return unit\n    return None\n",
+            "def go(ref world: World) -> int:\n    unit = world.units[0]\n    world.units[0].tags = [1, 2]\n    return len(unit.tags) + unit.hp\n",
+        ] {
+            assert!(!borrowed(body)?, "borrowed: {body}");
+        }
+        Ok(())
+    }
+
+    /// A name holds one letter when each value it's given is a letter read out of a text, one written
+    /// out or another such name, and not when it's given anything else anywhere.
+    #[test]
+    fn a_name_given_only_letters_holds_one() -> Result<(), String> {
+        let holds_one =
+            |body: &str| said_of(body, "one", |known, at| known.is_character(&Operand::Local(at)));
+        for body in [
+            "def go(text: str) -> int:\n    mut count = 0\n    for one in text:\n        if one > \"a\": count += 1\n    return count\n",
+            "def go(text: str) -> bool:\n    one = text[2]\n    return one > \"a\"\n",
+            "def go(text: str) -> bool:\n    mut one = \"é\"\n    for letter in text: one = letter\n    return one > \"a\"\n",
+        ] {
+            assert!(holds_one(body)?, "not one letter: {body}");
+        }
+        for body in [
+            "def go(one: str) -> bool:\n    return one > \"a\"\n",
+            "def go(text: str) -> bool:\n    one = text[2:3]\n    return one > \"a\"\n",
+            "def go(text: str) -> bool:\n    mut one = \"\"\n    for letter in text: one = letter\n    return one > \"a\"\n",
+            "def go(text: str) -> bool:\n    mut one = \"a\"\n    for letter in text: one += letter\n    return one > \"a\"\n",
+            "def go(words: list[str]) -> bool:\n    one = words[2]\n    return one > \"a\"\n",
+        ] {
+            assert!(!holds_one(body)?, "one letter: {body}");
+        }
+        Ok(())
+    }
+
     /// Whether the local called `name` in a function called `go` is made alone on the way into a
     /// loop, with `imports` before the types.
     fn alone_in_a_loop(imports: &str, body: &str, name: &str) -> Result<bool, String> {
@@ -7393,8 +7678,9 @@ def tree_of() -> Tree:
 fennec_syntax::codec_fields!(Analysis {
     safe,
     nonzero,
+    characters,
     below,
-    length_of,
+    within,
     reads,
     writes,
     given_back,

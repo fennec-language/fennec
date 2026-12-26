@@ -2500,3 +2500,62 @@ def main(stdout: Stdout):
     );
     Ok(())
 }
+
+/// A format makes what its parts do one at a time: the number's text, then `ljust`, `rjust` or
+/// `center` of it, for every kind of number and text, short enough for a header or not, in an
+/// f-string of its own and on the end of a text; and each lets go of what it made.
+#[test]
+fn a_format_is_its_number_filled_out() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"def differs(made: list[str], shown: str) -> int:
+    fills = [shown.ljust(12), shown.rjust(12), shown.center(12, fill="*"), shown.rjust(30), shown.ljust(26, fill="é")]
+    if made == fills: return 0
+    return 1
+
+def main(stdout: Stdout):
+    mut wrong = 0
+    for n in [0, 7, -42, 1234, -987_654, 9_223_372_036_854_775_807]:
+        wrong += differs([f"{n:<12}", f"{n:12}", f"{n:*^12}", f"{n:>30}", f"{n:é<26}"], str(n))
+        wrong += differs([f"{n:<12,}", f"{n:12,d}", f"{n:*^12,}", f"{n:>30,}", f"{n:é<26,}"], f"{n:,}")
+        x = float(n) / 8.0
+        wrong += differs([f"{x:<12}", f"{x:12}", f"{x:*^12}", f"{x:>30}", f"{x:é<26}"], str(x))
+        wrong += differs([f"{x:<12.2f}", f"{x:12.2f}", f"{x:*^12.2f}", f"{x:>30.2f}", f"{x:é<26.2}"], f"{x:.2f}")
+        half = f32(x)
+        wrong += differs([f"{half:<12}", f"{half:12}", f"{half:*^12}", f"{half:>30}", f"{half:é<26}"], str(half))
+    for name in ["", "fox", "日本", "exactly twenty-three b.", "a name longer than any header holds"]:
+        wrong += differs([f"{name:<12}", f"{name:>12}", f"{name:*^12}", f"{name:>30}", f"{name:é<26}"], name)
+        mut line = "a line of its own, long enough for a block: "
+        line += f"[{name:>12}|{7:03}|{1.5:.3f}]"
+        if line != "a line of its own, long enough for a block: [" + name.rjust(12) + "|007|1.500]": wrong += 1
+    stdout.print(wrong)
+    big = 1e308
+    nan = big * 10.0 - big * 10.0
+    top = u64(9_223_372_036_854_775_807) + 1
+    stdout.print(f"{-7:05} {-0.001:.2f} {2.5:.0f} {0.125:.2f} {1234567.891:,.2f} {-1234:,} {7:.2f} {nan:6.1f} {-big * 10.0:.1f}")
+    stdout.print(f"{top:,} {top:>25} {f32(0.1):.3f} {f32(1234.5):,} {True:>6} {-1234567.5:,} {0.1:.20f}")
+"#;
+    assert_eq!(
+        printed_by("formats_filled_out", source)?,
+        "0\n-0007 -0.00 2 0.12 1,234,567.89 -1,234 7.00    nan -inf\n\
+         9,223,372,036,854,775,808       9223372036854775808 0.100 1,234.5   True -1,234,567.5 0.10000000000000000555\n"
+    );
+    Ok(())
+}
+
+/// A text gone through a letter at a time prints what the interpreter does: letters of one byte to
+/// four, and a zero one, compared each way with each other and with one written out, read as numbers,
+/// put on the end of another text and left out of one. So does a text split by one letter, wherever
+/// in it and however often that is, and people sorted by names that start alike.
+#[test]
+fn a_text_is_gone_through_a_letter_at_a_time() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "one_letter_at_a_time",
+        include_str!("../fixtures/one_letter_at_a_time.fen"),
+        include_str!("../fixtures/one_letter_at_a_time.out"),
+    )
+}

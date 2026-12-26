@@ -1288,3 +1288,35 @@ fn an_item_is_written_as_what_a_types_own_set_takes() -> std::io::Result<()> {
         include_str!("../fixtures/an_item_written_as_its_own_type.out"),
     )
 }
+
+/// A loop over `zip` of two lists reads both where they are, with no list of pairs made, and a
+/// `sum` of floats over one adds as it does over a list. Every kind of item, either list the
+/// shorter, each way out of the loop, and a list changed while a loop goes through it as it was.
+/// What a sum goes over is worked out before its `start`, as it's written first.
+#[test]
+fn two_lists_are_gone_through_side_by_side() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "two_lists_side_by_side",
+        include_str!("../fixtures/two_lists_side_by_side.fen"),
+        include_str!("../fixtures/two_lists_side_by_side.out"),
+    )
+}
+
+/// A loop that looks through structs and keeps the one it was after, in a name, a list, an optional
+/// or a case, or gives it back, only borrows the others, and what it kept stays as it was: when the
+/// list changes under it, when the list goes as the function ends, and when a field is written from
+/// itself, where the item is taken out to change it. That last came out as an empty list.
+#[test]
+fn an_item_kept_by_a_loop_stays_as_it_was() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "an_item_kept_by_a_loop",
+        include_str!("../fixtures/an_item_kept_by_a_loop.fen"),
+        include_str!("../fixtures/an_item_kept_by_a_loop.out"),
+    )
+}

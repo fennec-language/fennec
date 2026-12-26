@@ -169,6 +169,7 @@ pub(super) fn header_is(state: &State, words: &[u64; 3], wanted: u64) -> bool {
 }
 
 /// The texts of a list of headers' items, laid out three words each.
+#[cfg(test)]
 pub(super) fn texts(state: &State, words: &[u64]) -> Vec<String> {
     words.as_chunks::<3>().0.iter().map(|header| text_of(state, header)).collect()
 }
@@ -235,6 +236,11 @@ fn block_of_inline(state: &mut State, words: &[u64; 3]) -> i64 {
 pub(super) fn inline_words(words: &[u64; 3]) -> Option<[u64; 3]> {
     let [first, second, last] = *words;
     (tag(words) & INLINE != 0).then_some([first, second, last & (u64::MAX >> 8)])
+}
+
+/// An inline header of `length` bytes, 23 or fewer, held in words with zeros after them.
+fn tag_with([first, second, last]: [u64; 3], length: usize) -> [u64; 3] {
+    [first, second, last | u64::from(INLINE | u8::try_from(length).unwrap_or(0)) << 56]
 }
 
 /// A header's bytes where they are: in its own words when it's inline, and in its block otherwise.
@@ -591,7 +597,9 @@ pub extern "C" fn f32_header(x: f64) -> Text {
     header_of(&crate::format::float32(x))
 }
 
+pub mod formats;
 mod ranges;
+pub use formats::{fixed_header, grouped_float_header, grouped_header, padded};
 pub use ranges::{equals_range, find_range, split_range, starts_with_range};
 
 #[cfg(test)]

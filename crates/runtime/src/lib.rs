@@ -65,6 +65,10 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_u64_header",
     "fennec_f32_header",
     "fennec_float_header",
+    "fennec_fixed_header",
+    "fennec_grouped_header",
+    "fennec_grouped_float_header",
+    "fennec_text_padded",
     "fennec_code_header",
     // A block of bytes for native code to fill, as `bytes()` is, given by the heap: it can't fail.
     "fennec_bytes_new",
@@ -518,8 +522,6 @@ export! {
     fennec_regex_split(a0: i64, a1: i64, a2: i64, a3: i64, a4: i64) -> i64 => regex::split(a0, a1, a2, a3, a4);
     fennec_list_with_room(a0: i64, a1: i64) -> i64 => lists::with_room(a0, a1);
     fennec_list_joined(a0: i64, a1: i64) -> i64 => lists::joined(a0, a1);
-    fennec_float_spec_text(a0: f64, a1: i64, a2: i64, a3: i64) -> i64 => strings::float_spec_text(a0, a1, a2, a3);
-    fennec_int_spec_text(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => strings::int_spec_text(a0, a1, a2, a3);
     fennec_str_strip(a0: i64, a1: i64) -> i64 => strings::strip(a0, a1);
     fennec_str_strip_chars(a0: i64, a1: i64, a2: i64) -> i64 => strings::strip_chars(a0, a1, a2);
     fennec_str_join(a0: i64, a1: i64) -> i64 => strings::join(a0, a1);
@@ -615,6 +617,10 @@ export! {
     fennec_int_header(a0: i64) -> text::Text => text::int_header(a0);
     fennec_code_header(a0: i64) -> text::Text => text::code_header(a0);
     fennec_float_header(a0: f64) -> text::Text => text::float_header(a0);
+    fennec_fixed_header(a0: f64, a1: i64, a2: i8) -> text::Text => text::fixed_header(a0, a1, a2);
+    fennec_grouped_header(a0: i64) -> text::Text => text::grouped_header(a0);
+    fennec_grouped_float_header(a0: f64) -> text::Text => text::grouped_float_header(a0);
+    fennec_text_padded(a0: u64, a1: u64, a2: u64, a3: i64, a4: i64, a5: i64) -> text::Text => text::padded(a0, a1, a2, a3, a4, a5);
     fennec_u64_header(a0: i64) -> text::Text => text::u64_header(a0);
     fennec_f32_header(a0: f64) -> text::Text => text::f32_header(a0);
     fennec_dict_hash_seed() -> u64 => dicts::hash_seed();

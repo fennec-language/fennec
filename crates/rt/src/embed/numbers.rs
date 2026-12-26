@@ -17,9 +17,15 @@ const SHORT: usize = 40;
 /// with no `String` made: for ASCII, `trim`'s whitespace is tab to carriage return and space.
 /// Anything else goes through `trim` itself.
 fn parsed<T: std::str::FromStr>(state: &State, text: i64) -> Option<T> {
+    let (words, length) = words_of(state, text)?;
+    parsed_words(words, length)
+}
+
+/// The words a string's bytes are in, and how many bytes there are.
+fn words_of(state: &State, text: i64) -> Option<(&[u64], usize)> {
     let block = state.heap.block(text.cast_unsigned())?;
     let length = block.get(2).and_then(|length| usize::try_from(*length).ok()).unwrap_or(0);
-    parsed_words(block.get(super::heap::TEXT_HEADER_WORDS..).unwrap_or_default(), length)
+    Some((block.get(super::heap::TEXT_HEADER_WORDS..).unwrap_or_default(), length))
 }
 
 /// [`parsed`] for a text given as the words its bytes are in, packed eight to a word, and how
@@ -43,6 +49,52 @@ fn parsed_words<T: std::str::FromStr>(words: &[u64], length: usize) -> Option<T>
     String::from_utf8(bytes).ok()?.trim().parse().ok()
 }
 
+/// The powers of ten a float holds exactly.
+const POWERS: [f64; 23] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18,
+    1e19, 1e20, 1e21, 1e22,
+];
+
+/// The float a plain decimal says, as `-12.75`: digits with at most one point among them, and no
+/// whitespace, exponent or `+`. Its digits as an int and the power of ten under them are both exact
+/// in a float when there are few enough, so dividing one by the other rounds once, to the float
+/// nearest the text, which is the one `str::parse` gives. Anything else is `None`, and read by that.
+fn plain_decimal(words: &[u64], length: usize) -> Option<f64> {
+    if length > 24 {
+        return None;
+    }
+    let bytes = words.iter().flat_map(|word| word.to_le_bytes()).take(length);
+    let (mut digits, mut count, mut after_point, mut point, mut negative) =
+        (0_u64, 0_usize, 0_usize, false, false);
+    for (at, byte) in bytes.enumerate() {
+        match byte {
+            b'0'..=b'9' => {
+                digits = digits * 10 + u64::from(byte - b'0');
+                count += 1;
+                after_point += usize::from(point);
+            }
+            b'.' if !point => point = true,
+            b'-' if at == 0 => negative = true,
+            _ => return None,
+        }
+        // Eighteen digits fit in a word, and one more wouldn't be exact anyway.
+        if count > 18 {
+            return None;
+        }
+    }
+    if count == 0 || digits > 1 << f64::MANTISSA_DIGITS {
+        return None;
+    }
+    #[expect(clippy::cast_precision_loss, reason = "a float holds every int up to 2 to the 53 exactly")]
+    let size = digits as f64 / POWERS.get(after_point)?;
+    Some(if negative { -size } else { size })
+}
+
+/// A float from the words its text is in, and how many bytes there are.
+fn float_from(words: &[u64], length: usize) -> Option<f64> {
+    plain_decimal(words, length).or_else(|| parsed_words(words, length))
+}
+
 /// `int(text)`, with the whitespace around the number ignored: whether it was one, with the
 /// number written to `bits`. A value of two words isn't given back whole, since platforms differ
 /// on how one comes back.
@@ -58,7 +110,7 @@ pub extern "C" fn parse_int(text: i64, bits: &mut i64) -> i64 {
 
 /// `float(text)`, as [`parse_int`] reads an int, with the float's bits written to `bits`.
 pub extern "C" fn parse_float(text: i64, bits: &mut i64) -> i64 {
-    with(|state| match parsed::<f64>(state, text) {
+    with(|state| match words_of(state, text).and_then(|(words, length)| float_from(words, length)) {
         Some(number) => {
             *bits = number.to_bits().cast_signed();
             1
@@ -102,7 +154,7 @@ pub extern "C" fn parse_float_header(t0: u64, t1: u64, t2: u64, bits: &mut i64) 
     with(|state| {
         let header = [t0, t1, t2];
         let (words, length) = super::text::bytes_of(state, &header);
-        match parsed_words::<f64>(words, length) {
+        match float_from(words, length) {
             Some(number) => {
                 *bits = number.to_bits().cast_signed();
                 1
@@ -148,7 +200,7 @@ pub(crate) fn with_commas(n: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::parsed_words;
+    use super::{float_from, parsed_words, plain_decimal};
 
     /// Text as a header's words hold it: its bytes, eight to a word.
     fn words(text: &str) -> (Vec<u64>, usize) {
@@ -182,5 +234,61 @@ mod tests {
         assert_eq!(f32_of("1e39"), Some(f32::INFINITY));
         assert_eq!(f32_of("fox"), None);
         assert_eq!(f32_of(""), None);
+    }
+
+    /// A plain decimal is read as `str::parse` reads it, to the last bit, by digits alone while there
+    /// are few enough, and as anything else is when there aren't: random ones of up to 21 digits, with
+    /// the point anywhere, and each kind of text that isn't one.
+    #[test]
+    fn a_plain_decimal_is_the_float_parse_gives() {
+        let mut state = 7_u64;
+        let mut next = |below: u64| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % below
+        };
+        let mut texts: Vec<String> = [
+            "",
+            "-",
+            ".",
+            "-.",
+            "5.",
+            ".5",
+            "-0",
+            "-0.0",
+            "1.2.3",
+            "+4",
+            "1e5",
+            " 1.5",
+            "1-2",
+            "--1",
+            "nan",
+            "9007199254740992",
+            "9007199254740993",
+            "9007199254740992.5",
+            "0.000000000000000001",
+            "1,5",
+            "é",
+        ]
+        .map(str::to_owned)
+        .into();
+        for _ in 0..20_000 {
+            let digits: String =
+                (0..=next(21)).map(|_| char::from(b'0' + u8::try_from(next(10)).unwrap_or(0))).collect();
+            let at = usize::try_from(next(22)).unwrap_or(0).min(digits.len());
+            let (whole, part) = digits.split_at(at);
+            let sign = if next(2) == 0 { "" } else { "-" };
+            texts.push(format!("{sign}{whole}{}{part}", if next(5) == 0 { "" } else { "." }));
+        }
+        let mut quick = 0;
+        for text in &texts {
+            let (words, length) = words(text);
+            let wanted = text.trim().parse::<f64>().ok().map(f64::to_bits);
+            assert_eq!(float_from(&words, length).map(f64::to_bits), wanted, "{text:?}");
+            if let Some(read) = plain_decimal(&words, length) {
+                assert_eq!(Some(read.to_bits()), wanted, "{text:?} by its digits");
+                quick += 1;
+            }
+        }
+        assert!(quick > texts.len() / 2, "only {quick} of {} were read by their digits", texts.len());
     }
 }

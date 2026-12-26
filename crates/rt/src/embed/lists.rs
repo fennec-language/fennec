@@ -738,15 +738,10 @@ fn sorted_places(state: &State, keys: &[u64], kind: i64) -> Vec<usize> {
             let words = usize::try_from(length).unwrap_or(0).div_ceil(8);
             (block.get(TEXT_HEADER_WORDS..TEXT_HEADER_WORDS + words).unwrap_or_default(), length)
         };
-        let order: Vec<(&[u64], u64, usize)> = keys
-            .iter()
-            .enumerate()
-            .map(|(place, key)| {
-                let (words, length) = text(key);
-                (words, length, place)
-            })
-            .collect();
-        return text_places(order);
+        return text_places(keys.iter().enumerate().map(|(place, key)| {
+            let (words, length) = text(key);
+            (words, length, place)
+        }));
     }
     numbers::places_in_order(keys.iter().map(|key| sort_word(*key, kind)))
 }
@@ -802,13 +797,22 @@ fn sorted_ints(state: &mut State, list: u64, kind: i64) -> Option<i64> {
 /// The places of texts, each its words, which are zero after its end, its length and its
 /// place, in sorted order. Words read big end first order the same as the bytes in them, and
 /// the shorter of two that match so far has zeros left, so its length settles it; the place
-/// breaks ties, which keeps the sort stable.
-fn text_places(mut order: Vec<(&[u64], u64, usize)>) -> Vec<usize> {
+/// breaks ties, which keeps the sort stable. Each first word is kept beside the rest, already
+/// turned round, as it settles most comparisons.
+fn text_places<'a>(texts: impl Iterator<Item = (&'a [u64], u64, usize)>) -> Vec<usize> {
+    let mut order: Vec<(u64, &[u64], u64, usize)> = texts
+        .map(|(words, length, place)| {
+            let (first, rest) = words.split_first().map_or((0, words), |(first, rest)| (*first, rest));
+            (first.swap_bytes(), rest, length, place)
+        })
+        .collect();
     order.sort_unstable_by(|a, b| {
-        let bytes = a.0.iter().map(|word| word.swap_bytes()).cmp(b.0.iter().map(|word| word.swap_bytes()));
-        bytes.then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2))
+        a.0.cmp(&b.0).then_with(|| {
+            let [mine, theirs] = [a, b].map(|text| text.1.iter().map(|word| word.swap_bytes()));
+            mine.cmp(theirs).then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3))
+        })
     });
-    order.into_iter().map(|(_, _, place)| place).collect()
+    order.into_iter().map(|(.., place)| place).collect()
 }
 
 /// A new list owned once of a list of numbers' or strings' items in order.
@@ -868,7 +872,7 @@ fn text_order(state: &State, headers: &[u64]) -> Vec<usize> {
             let used = usize::try_from(length).unwrap_or(0).div_ceil(8);
             (words.get(..used).unwrap_or_default(), length, place)
         });
-    text_places(texts.collect())
+    text_places(texts)
 }
 
 /// A new list owned once holding these words, one an item, of a kind of item by its number.
@@ -1000,9 +1004,7 @@ pub extern "C" fn sorted_by(list: i64, keys: i64, kind: i64) -> i64 {
         let keys = u64::try_from(keys).ok().and_then(|keys| state.heap.block(keys)).unwrap_or_default();
         // Strings' keys held as headers, three words each, ordered by their text.
         if element_in(state, keys) == Some(&Element::Text) {
-            let texts = super::text::texts(state, items(keys, 3));
-            let mut places: Vec<usize> = (0..texts.len()).collect();
-            places.sort_by(|a, b| texts.get(*a).cmp(&texts.get(*b)));
+            let places = text_order(state, items(keys, 3));
             return in_places(state, list, &places).unwrap_or(0);
         }
         let keys = items(keys, 1).to_vec();
@@ -1032,10 +1034,7 @@ pub extern "C" fn sort_by(list: i64, keys: i64, kind: i64) {
         let list = u64::try_from(list).unwrap_or(0);
         let keys = u64::try_from(keys).ok().and_then(|keys| state.heap.block(keys)).unwrap_or_default();
         let places = if element_in(state, keys) == Some(&Element::Text) {
-            let texts = super::text::texts(state, items(keys, 3));
-            let mut places: Vec<usize> = (0..texts.len()).collect();
-            places.sort_by(|a, b| texts.get(*a).cmp(&texts.get(*b)));
-            places
+            text_order(state, items(keys, 3))
         } else {
             sorted_places(state, items(keys, 1), kind)
         };
@@ -1090,6 +1089,11 @@ pub extern "C" fn reverse(list: i64) {
             return;
         };
         let Some(items) = words.get_mut(..count * stride) else { return };
+        // Items of one word, as most are, many at a time.
+        if stride == 1 {
+            items.reverse();
+            return;
+        }
         // The first half's items swap with the second half's, from the outside in.
         let (front, back) = items.split_at_mut(count / 2 * stride);
         let back = back.get_mut(count % 2 * stride..).unwrap_or_default();

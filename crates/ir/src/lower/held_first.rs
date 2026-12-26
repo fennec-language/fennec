@@ -1,11 +1,12 @@
 //! What a `sum` goes over, worked out ahead of its `start`, which is written after it. The loop a
 //! `sum` becomes begins with its total, so a `start` that calls something would run first.
 
-use fennec_syntax::read::children;
+use fennec_syntax::read::{children, in_expr};
 use fennec_syntax::{Arg, Expr, ExprKind};
 
+use super::order::Reads;
 use super::{Lowered, Lowering};
-use crate::InstKind;
+use crate::{InstKind, LocalId, Operand};
 
 /// The builtins that give the items of what they're given, which a loop goes through with no list
 /// made.
@@ -15,11 +16,52 @@ const GOING_OVER: [&str; 5] = ["range", "enumerate", "zip", "reversed", "paralle
 const VIEWS: [&str; 3] = ["keys", "values", "items"];
 
 impl Lowering<'_> {
-    /// What to go over in place of `iter`, worked out already, when `start` can tell which of the
-    /// two is worked out first. None when it can't, as beside a number written out.
-    pub(super) fn held_before(&mut self, iter: &Expr, start: &Expr) -> Lowered<Option<Expr>> {
-        let unseen = start.is_steady() && (!reads_a_name(start) || self.changes_nothing(iter));
-        if unseen { Ok(None) } else { self.held_first(iter).map(Some) }
+    /// What to go over in place of `iter`, worked out already, and the start after it, when `start`
+    /// can tell which of the two is worked out first. None when it can't, as beside a number written
+    /// out.
+    ///
+    /// `reads` is what the loop works out for each item, with the loop's own names in `names`: what
+    /// else it reads is as it was before `start`, by a name of the innermost scope for each `start`
+    /// changes.
+    pub(super) fn held_before(
+        &mut self,
+        iter: &Expr,
+        start: &Expr,
+        (reads, names): (&[&Expr], &[String]),
+    ) -> Lowered<Option<(Expr, Expr)>> {
+        if start.is_steady() {
+            let unseen = !reads_a_name(start) || self.changes_nothing(iter);
+            return if unseen { Ok(None) } else { Ok(Some((self.held_first(iter)?, start.clone()))) };
+        }
+        let iter = self.held_first(iter)?;
+        let mut found = Vec::new();
+        for part in reads {
+            in_expr(part, &mut |inner| {
+                if let ExprKind::Name(name) = &inner.kind
+                    && !names.contains(name)
+                {
+                    found.push(name);
+                }
+            });
+        }
+        found.sort_unstable();
+        found.dedup();
+        let locals: Vec<(&String, LocalId)> =
+            found.into_iter().filter_map(|name| Some((name, self.lookup(name)?))).collect();
+        let mut before = Reads::default();
+        for (_, local) in &locals {
+            before.add(self, Operand::Local(*local));
+        }
+        let start = self.held_as_name(start)?;
+        for ((name, local), was) in locals.into_iter().zip(before.finish(self, start.span)) {
+            if let Operand::Local(was) = was
+                && was != local
+                && let Some(scope) = self.scopes.last_mut()
+            {
+                scope.insert(name.clone(), was);
+            }
+        }
+        Ok(Some((iter, start)))
     }
 
     /// Whether working this out changes nothing a name holds: no call in it but one of
@@ -76,16 +118,19 @@ impl Lowering<'_> {
             {
                 ExprKind::Try { value: Box::new(self.held_first(made)?), context: context.clone() }
             }
-            _ => {
-                let ty = self.type_at(value.span).ok_or("what a `sum` goes over has no type")?;
-                let made = self.expr(value)?;
-                let name = format!("\0held{}", value.span.start);
-                let dest = self.declare(&name, ty);
-                self.emit(InstKind::Copy { dest, value: made }, value.span);
-                ExprKind::Name(name)
-            }
+            _ => return self.held_as_name(value),
         };
         Ok(Expr { kind, span: value.span })
+    }
+
+    /// A name of its own holding a value, worked out here.
+    fn held_as_name(&mut self, value: &Expr) -> Lowered<Expr> {
+        let ty = self.type_at(value.span).ok_or("what a `sum` takes has no type")?;
+        let made = self.expr(value)?;
+        let name = format!("\0held{}", value.span.start);
+        let dest = self.declare(&name, ty);
+        self.emit(InstKind::Copy { dest, value: made }, value.span);
+        Ok(Expr { kind: ExprKind::Name(name), span: value.span })
     }
 }
 

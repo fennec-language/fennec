@@ -1,6 +1,8 @@
 //! What uses a generator written right inside it, as a loop with nothing collected: `sum`,
 //! `any` and `all`. Over a stage, the loop fuses like any other.
 
+use std::collections::HashMap;
+
 use fennec_check::Type;
 use fennec_syntax::{Arg, BinOp, CompKind, Expr, ExprKind, Span, Stmt, StmtKind};
 
@@ -117,21 +119,11 @@ impl Lowering<'_> {
         let summed = name == "sum"
             && matches!(args, [_] | [_, Arg { is_mut: false, .. }])
             && args.get(1).is_none_or(|start| start.name.as_deref().is_none_or(|named| named == "start"));
-        let held = match args.get(1).filter(|_| summed) {
-            Some(start) => self.held_before(parts.iter, &start.value)?,
-            None => None,
-        };
-        let parts = Written { iter: held.as_ref().unwrap_or(parts.iter), ..parts };
-        // Over `parallel(xs)`, when the backend runs it on threads.
         if summed {
-            let start = super::parallel::Gives::Sum(args.get(1).map(|start| &start.value));
-            let made = super::collections::Parts { elem: parts.elem, value: None, cond: parts.cond };
-            if let Some(outlined) = self.parallel_value(expr, (made, parts.names, parts.iter), start) {
-                return outlined.map(Some);
-            }
-        }
-        if summed {
-            return self.summing(expr, &parts, args.get(1));
+            self.scopes.push(HashMap::new());
+            let added = self.adding_up(expr, &parts, args.get(1).map(|start| &start.value));
+            self.scopes.pop();
+            return added;
         }
         match (name.as_str(), args) {
             ("any" | "all", [_]) => self.deciding(name == "any", &parts, expr.span).map(Some),
@@ -241,7 +233,38 @@ impl Lowering<'_> {
         any.then_some(rewritten)
     }
 
-    fn summing(&mut self, expr: &Expr, parts: &Written<'_>, start: Option<&Arg>) -> Lowered<Option<Operand>> {
+    /// `sum` of what `parts` goes over, from `start`, in a scope of its own.
+    fn adding_up(
+        &mut self,
+        expr: &Expr,
+        parts: &Written<'_>,
+        start: Option<&Expr>,
+    ) -> Lowered<Option<Operand>> {
+        let reads: Vec<&Expr> = [Some(parts.elem), parts.cond].into_iter().flatten().collect();
+        let held = match start {
+            Some(start) => self.held_before(parts.iter, start, (&reads, parts.names))?,
+            None => None,
+        };
+        let (iter, start) = match &held {
+            Some((iter, start)) => (iter, Some(start)),
+            None => (parts.iter, start),
+        };
+        let parts = Written { iter, ..*parts };
+        // Over `parallel(xs)`, when the backend runs it on threads.
+        let made = super::collections::Parts { elem: parts.elem, value: None, cond: parts.cond };
+        let gives = super::parallel::Gives::Sum(start);
+        if let Some(outlined) = self.parallel_value(expr, (made, parts.names, iter), gives) {
+            return outlined.map(Some);
+        }
+        self.summing(expr, &parts, start)
+    }
+
+    fn summing(
+        &mut self,
+        expr: &Expr,
+        parts: &Written<'_>,
+        start: Option<&Expr>,
+    ) -> Lowered<Option<Operand>> {
         let ty = self.ty(expr)?;
         // Anything but a number has its start written.
         if !matches!(ty, Type::Int | Type::Float) && start.is_none() {
@@ -251,7 +274,7 @@ impl Lowering<'_> {
         let total = format!("\0sum{}", expr.span.start);
         let first = start.map_or_else(
             || Expr { kind: if ty == Type::Float { ExprKind::Float(0.0) } else { ExprKind::Int(0) }, span },
-            |start| start.value.clone(),
+            Expr::clone,
         );
         if ty == Type::Float {
             return self.summing_floats(&total, first, parts, expr.span).map(Some);

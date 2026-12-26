@@ -189,13 +189,18 @@ impl Interp {
                 Ok(self.put_in(value, given.span, wanted))
             }
             ExprKind::Else { value, default, except } => self.else_expr(value, default, *except),
-            ExprKind::Try { value, context: None } => self.eval(value),
+            ExprKind::Try { value, context: None } => {
+                let given = self.eval(value);
+                self.note_passed_up(&given, expr.span);
+                given
+            }
             // `value? from Context(...)`: a failure is passed up as the context, made only then. What
             // caused it is kept with it in native code, but nothing reads that yet.
             ExprKind::Try { value, context: Some(context) } => match self.eval(value) {
                 Err(Flow::Fail(_, _)) => {
-                    let wrapper = self.eval(context)?;
-                    Err(Flow::Fail(wrapper, expr.span))
+                    let wrapped = self.eval(context).and_then(|wrapper| Err(Flow::Fail(wrapper, expr.span)));
+                    self.note_passed_up(&wrapped, expr.span);
+                    wrapped
                 }
                 other => other,
             },
@@ -387,8 +392,24 @@ impl Interp {
             _ => self.eval(value),
         };
         match ran {
-            Err(Flow::Fail(error, _)) => self.default_of(default, Some(error)),
+            Err(Flow::Fail(error, at)) => {
+                let inside = |span: Span| value.span.start <= span.start && span.end <= value.span.end;
+                match self.passed_up.take() {
+                    Some((depth, by)) if depth == self.depth && by != value.span && inside(by) => {
+                        self.passed_up = Some((depth, by));
+                        Err(Flow::Fail(error, at))
+                    }
+                    _ => self.default_of(default, Some(error)),
+                }
+            }
             other => other,
+        }
+    }
+
+    /// Notes that the `?` at `by` passes a failure up out of here.
+    fn note_passed_up(&mut self, given: &Run<Value>, by: Span) {
+        if matches!(given, Err(Flow::Fail(..))) {
+            self.passed_up = Some((self.depth, by));
         }
     }
 

@@ -141,3 +141,13 @@ def main(stdout: Stdout):
     kept = (i * 2 for i in parallel(range(said(stdout, "source", 3))))
     stdout.print("made")
     stdout.print(sum(kept, start=said(stdout, "start", 1)))
+    mut bag = Bag([5, 6])
+    mut most = 5
+    # The items read `bag` and `most` as they were before the start changes them.
+    stdout.print(
+        sum(
+            (i + len(bag.held) for i in range(most) if i < most),
+            start=grown(ref bag.held) + next_up(ref most),
+        ),
+    )
+    stdout.print(bag.held, most)

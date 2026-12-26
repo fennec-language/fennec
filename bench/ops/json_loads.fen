@@ -14,10 +14,8 @@ def main(stdout: Stdout, args: Args) fails ParseError:
     # No arguments are given, so this is 0, but the compiler can't know it.
     shift = len(args)
     texts = [
-        f"""{{"user": {i}, "item": "arrow-{i}", "quantity": {i + 1}}}""" for i in range(
-            shift,
-            shift + 16,
-        )
+        f"""{{"user": {i}, "item": "arrow-{i}", "quantity": {i + 1}}}"""
+        for i in range(shift, shift + 16)
     ]
     mut total = 0
     for at in range(OPS):

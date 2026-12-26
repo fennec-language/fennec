@@ -3,6 +3,7 @@
 
 from std import json, pack
 from std.collections import Counter
+from std.time import Duration
 
 struct Entity:
     name: str
@@ -55,6 +56,8 @@ def main(stdout: Stdout):
     )
     cells = Counter.of([(1, 2), (3, 4), (1, 2)])
     stdout.print(json.dumps(cells), json.loads[Counter[(int, int)]](json.dumps(cells))? == cells)
+    waits = Counter.of([1ms, 3s, 1ms])
+    stdout.print(json.dumps(waits), json.loads[Counter[Duration]](json.dumps(waits))? == waits)
 
     shared score = Score()
     play(score, "ana", fair=True) except why:

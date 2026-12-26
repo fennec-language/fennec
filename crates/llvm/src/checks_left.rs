@@ -618,7 +618,7 @@ mod tests {
     #[test]
     fn a_helper_given_positions_keeps_only_its_products_check() -> Result<(), String> {
         let found = kept(HELPER)?;
-        assert_eq!(found, [(CheckKind::Overflow, "i + j) * (i + j + 1".to_owned())]);
+        assert_eq!(found, [(CheckKind::Overflow, "(i + j) * (i + j + 1)".to_owned())]);
         let row = kept_in(HELPER, "row")?;
         assert!(!row.iter().any(|(what, _)| *what == CheckKind::Overflow), "{row:?}");
         Ok(())

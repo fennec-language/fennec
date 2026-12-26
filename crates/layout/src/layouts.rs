@@ -1129,16 +1129,13 @@ pub fn boxed_types(
             boxed.insert((*name).to_owned());
         }
     }
+    let unheld = defined
+        .iter()
+        .filter(|(_, def)| written_fields(def).any(|(_, ty, _)| !natively_held(ty, &defined)))
+        .map(|(name, _)| (*name).to_owned());
+    boxed.extend(unheld);
     loop {
         let before = boxed.len();
-        // A field held as a runtime value, now some types are blocks: a dict keyed by a block is one.
-        let unheld: Vec<String> = defined
-            .iter()
-            .filter(|(name, _)| !boxed.contains(**name))
-            .filter(|(_, def)| written_fields(def).any(|(_, ty, _)| !natively_held(ty, &defined, &boxed)))
-            .map(|(name, _)| (*name).to_owned())
-            .collect();
-        boxed.extend(unheld);
         for cycle in cycles(&defined, &boxed) {
             let mine: Vec<&String> = cycle.iter().filter(|name| declared.contains(*name)).collect();
             if mine.is_empty() {
@@ -1154,10 +1151,12 @@ pub fn boxed_types(
 }
 
 /// Whether native code holds a field of this type itself, rather than as a runtime value.
-fn natively_held(ty: &Type, defined: &BTreeMap<&str, &Written>, boxed: &BTreeSet<String>) -> bool {
+fn natively_held(ty: &Type, defined: &BTreeMap<&str, &Written>) -> bool {
+    // What `key_word` finds a word for. A dict is keyed by a block as by anything else.
     let keyed = |key: &Type| match key {
-        Type::Int | Type::Sized(_) | Type::Float | Type::Bool | Type::Str => true,
-        Type::Named(name) => defined.contains_key(name.as_str()) && !boxed.contains(name),
+        Type::Int | Type::Sized(_) | Type::Float | Type::Bool | Type::Str | Type::Bytes => true,
+        Type::Named(name) => defined.contains_key(name.as_str()),
+        Type::List(_) | Type::Set(_) | Type::Dict(..) => natively_held(key, defined),
         _ => false,
     };
     match ty {
@@ -1172,9 +1171,9 @@ fn natively_held(ty: &Type, defined: &BTreeMap<&str, &Written>, boxed: &BTreeSet
         | Type::Iterator(..)
         | Type::Arrow(..) => true,
         Type::Named(name) => Cap::named(name).is_some() || defined.contains_key(name.as_str()),
-        Type::List(item) | Type::Optional(item) => natively_held(item, defined, boxed),
+        Type::List(item) | Type::Optional(item) => natively_held(item, defined),
         Type::Set(item) => keyed(item),
-        Type::Dict(key, value) => keyed(key) && natively_held(value, defined, boxed),
+        Type::Dict(key, value) => keyed(key) && natively_held(value, defined),
         _ => false,
     }
 }

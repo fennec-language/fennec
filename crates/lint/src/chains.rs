@@ -23,7 +23,7 @@ fn compared<'e>(cond: &'e Expr, sources: &Sources) -> Option<(&'e str, String)> 
         (_, ExprKind::Name(name)) if literal(lhs) => (name, lhs),
         _ => return None,
     };
-    Some((name.as_str(), crate::rewrites::written(sources, value.span)?))
+    Some((name.as_str(), crate::rewrites::raw(sources, value.span)?))
 }
 
 /// A file's text and the span's place in it.

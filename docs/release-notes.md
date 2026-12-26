@@ -4,6 +4,14 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **`fennec fmt` puts the `for` and the `if` of a long comprehension on lines of their own.** It broke whatever brackets came last, and even between the names of a `for`, as `... for at,` and then `item in enumerate(items)`. A long `if` breaks before its `and`s and `or`s, a level deeper. A comprehension that fits on one line stays on it.
+- **`fail second if second.at > first.at else first` uses `second`,** as an `if` over two `fail`s does. It was refused as dropping it.
+- **`fennec fix` keeps both brackets around an operand.** `(low + high).len()` became `(len(low + high)`, which doesn't parse, and so could a call given `(3)`. More of the linter's fixes are made where an operand is in brackets, as `(a or b) == False` to `not (a or b)`, and the caret under a mistake starts at the bracket. A fix that would leave a file that doesn't parse isn't made.
+- **Four slips in a `case` say what to write:** `case count: int:`, `case LIMIT:` where `LIMIT` is a constant, `case (1 | 2):`, and a case of a type that has none, which said to import the type.
+- **A function that can fail can give back a dict or a set keyed by lists, sets, dicts, `bytes` or a type holding itself,** as `pack.loads[dict[list[str], int]](data)?` does. It passed `fennec check`, and the build stopped with "this is a bug in the compiler".
+- **Saving a union whose types' names don't tell them apart is refused by `std.pack` too,** as it is by JSON and TOML: `list[int] | str`, `u8 | str` or `Pair[int] | int`. It passed `fennec check`, and couldn't be built. The error says to save an enum with a case for each type.
+- **A type parameter inside a union is worked out from what's given:** `size([1, 2])` where `def size[T](items: list[T] | str)`. It was refused, as `items` "should be a `list[value] | str`". And where nothing given says what a type parameter is, as in `size("text")`, the check says so, where only the build did.
+- **A dict's `u64` keys past the largest `int` load from JSON,** as they're saved. `json.loads[dict[u64, str]]` failed with "has the key …, which isn't an int" on what `json.dumps` had written.
 - **`item in items` on a list is up to 50 times as quick.** Looking for an `int` among 40 takes 3 nanoseconds instead of 57, and a struct, a text or a float is found as quickly as a loop in Rust would, or nearly.
 - **`Wrap(x=0.0) in wraps` finds a `Wrap(x=-0.0)`,** which `==` says is the same. Where a struct holds one float and nothing else, `in` told them apart, and never found one that holds `nan`.
 - **Everyday work on text and lists takes less time:** `", ".join(names)` half, `text.upper()`, `text.lower()` and `text.replace(" ", "_")` a third, `list(text)` a quarter, and `max` or `min` of a `list[float]` a ninth.

@@ -5,7 +5,7 @@
 use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Module, Sources, Stmt, StmtKind};
 
 use crate::Lint;
-use crate::rewrites::written;
+use crate::rewrites::raw;
 use crate::sizes::own_blocks;
 
 /// `dict[key] += more`, for a statement that writes `dict[key] = (dict.get(key) else 0) + more`.
@@ -21,10 +21,10 @@ fn counted(stmt: &Stmt, sources: &Sources) -> Option<String> {
         return None;
     }
     // Read twice, a call could give two things.
-    let place = written(sources, target.span).filter(|text| !text.contains('('))?;
-    let same = |one: &Expr, other: &Expr| written(sources, one.span) == written(sources, other.span);
+    let place = raw(sources, target.span).filter(|text| !text.contains('('))?;
+    let same = |one: &Expr, other: &Expr| raw(sources, one.span) == raw(sources, other.span);
     (same(dict, object) && same(key, &asked.value))
-        .then(|| Some(format!("{place} += {}", written(sources, more.span)?)))?
+        .then(|| Some(format!("{place} += {}", raw(sources, more.span)?)))?
 }
 
 pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {

@@ -411,7 +411,9 @@ pub(crate) fn unfit_tuples(checker: &mut crate::checker::Checker) -> Vec<fennec_
                 open.push((call.caller.clone(), wanted));
                 continue;
             }
-            let Some(tuple) = tuple_with_union(checker, &wanted, &mut Vec::new()) else { continue };
+            let Some(tuple) = saved_inside(checker, &wanted, &tuple_with_union, &mut HashSet::new()) else {
+                continue;
+            };
             let callee = fennec_syntax::without_kits(&call.callee);
             let message = format!(
                 "`{callee}` saves or loads what it's given in a tuple, and `{tuple}` holds a union, which a tuple can't save yet"
@@ -425,15 +427,21 @@ pub(crate) fn unfit_tuples(checker: &mut crate::checker::Checker) -> Vec<fennec_
     found.into_values().collect()
 }
 
-/// A tuple holding a union in what's saved of a value of type `ty`, however deep.
-pub(crate) fn tuple_with_union(
+/// Whether a type is a tuple holding a union.
+pub(crate) fn tuple_with_union(ty: &Type) -> bool {
+    matches!(ty, Type::Tuple(items) if items.iter().any(crate::saving::holds_union))
+}
+
+/// The first type `wanted` says yes to in what's saved of a value of type `ty`, however deep. `seen`
+/// has the program's types already looked in, and once nothing is found, each of them holds nothing
+/// that's wanted.
+pub(crate) fn saved_inside(
     checker: &mut crate::checker::Checker,
     ty: &Type,
-    seen: &mut Vec<Type>,
+    wanted: &dyn Fn(&Type) -> bool,
+    seen: &mut HashSet<Type>,
 ) -> Option<Type> {
-    if let Type::Tuple(items) = ty
-        && items.iter().any(crate::saving::holds_union)
-    {
+    if wanted(ty) {
         return Some(ty.clone());
     }
     let mut held: Vec<Type> = checker.held_in(ty).into_iter().cloned().collect();
@@ -443,16 +451,15 @@ pub(crate) fn tuple_with_union(
             let found = checker.program.method(name, method);
             found.is_some_and(|(_, entry)| !entry.prelude && !entry.def.span.in_prelude())
         });
-        if by_hand || seen.contains(ty) {
+        if by_hand || !seen.insert(ty.clone()) {
             return None;
         }
-        seen.push(ty.clone());
         let given = checker.program.type_args(ty);
         for (case, field) in crate::saving::saved_fields(&checker.program, name) {
             held.push(checker.field_type(name, case.as_deref(), &field).substitute(&given));
         }
     }
-    held.iter().find_map(|held| tuple_with_union(checker, held, seen))
+    held.iter().find_map(|held| saved_inside(checker, held, wanted, seen))
 }
 
 /// Why `callee` can't be given `ty` for its type parameter `name`, if it can't, for what it does

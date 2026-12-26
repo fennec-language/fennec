@@ -4,12 +4,15 @@
 use crate::spacing::{Bracket, Spacing, Tok, depths, holder, is_lend, several_values};
 use fennec_syntax::TokenKind;
 
+/// The precedence of the `for` and the `if` of a comprehension, before which a long one breaks.
+pub(crate) const CLAUSE: u8 = u8::MAX;
+
 pub(crate) enum Node<'a> {
     Token {
         text: &'a str,
         space: bool,
         width: usize,
-        /// How loosely it binds as a binary operator, or 0.
+        /// How loosely it binds as a binary operator, or 0, or [`CLAUSE`].
         precedence: u8,
     },
     Group(Group<'a>),
@@ -313,14 +316,19 @@ impl<'t, 'a> Line<'t, 'a> {
     fn item(&self, start: usize, end: usize, in_group: bool) -> (Item<'a>, usize) {
         let mut item = Item { leading: Vec::new(), nodes: Vec::new(), trailing: Vec::new(), flat: Some(0) };
         let mut at = start;
+        // Between a comprehension's `for` and its `in`, a comma is between two of its names.
+        let mut naming = false;
         // Each pass takes at least one token, so this bounds the loop.
         for _ in start..end {
             if at >= end {
                 break;
             }
-            if in_group && (self.is_punct(at, ",") || self.closes(at)) {
+            if in_group && (self.is_punct(at, ",") && !naming || self.closes(at)) {
                 break;
             }
+            let keyword = self.toks.get(at).filter(|tok| tok.kind == TokenKind::Keyword).map(|tok| tok.text);
+            let ends_names = naming && keyword == Some("in");
+            naming = in_group && keyword == Some("for") || naming && !ends_names;
             let leading = self.leading(at);
             if at == start {
                 item.leading.extend_from_slice(leading);
@@ -333,7 +341,8 @@ impl<'t, 'a> Line<'t, 'a> {
                 close
             } else {
                 let text = self.text(at);
-                let precedence = self.precedence.get(at).copied().unwrap_or(0);
+                // The `in` of a `for` isn't the one that asks a question.
+                let precedence = self.precedence.get(at).copied().filter(|_| !ends_names).unwrap_or_default();
                 // A string in `"""`s across lines is as wide as its first line, which is all that
                 // has to fit where it starts: its other lines are kept as they're written.
                 let first_line = text.split('\n').next().unwrap_or(text);
@@ -347,12 +356,15 @@ impl<'t, 'a> Line<'t, 'a> {
             };
             at = last + 1;
             if let Some(comment) = self.trailing(last) {
-                if at >= end || in_group && (self.is_punct(at, ",") || self.closes(at)) {
+                if at >= end || in_group && (self.is_punct(at, ",") && !naming || self.closes(at)) {
                     item.trailing.push(comment);
                 } else {
                     item.nodes.push(Node::Comment { text: comment, own_line: false });
                 }
             }
+        }
+        if in_group {
+            mark_clauses(&mut item.nodes);
         }
         item.flat = flat_width(&item.nodes);
         (item, at)
@@ -418,6 +430,18 @@ impl<'t, 'a> Line<'t, 'a> {
     }
 }
 
+/// Marks a comprehension's `for`, and the `if` after it. One before it chooses between two values.
+fn mark_clauses(nodes: &mut [Node<'_>]) {
+    let mut clauses = ["for", "if"].into_iter().peekable();
+    for node in nodes {
+        if let Node::Token { text, precedence, .. } = node
+            && clauses.next_if(|clause| clause == text).is_some()
+        {
+            *precedence = CLAUSE;
+        }
+    }
+}
+
 /// The longest string, quotes included, that counts as a plain literal for filling lines.
 const SHORT_STRING: usize = 20;
 
@@ -460,7 +484,7 @@ fn comma(bracket: Bracket, items: usize, ends_with_comma: bool, has_for: bool) -
     }
 }
 
-fn flat_width(nodes: &[Node<'_>]) -> Option<usize> {
+pub(crate) fn flat_width(nodes: &[Node<'_>]) -> Option<usize> {
     let mut width = 0;
     for (at, node) in nodes.iter().enumerate() {
         width += match node {

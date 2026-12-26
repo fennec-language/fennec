@@ -7,10 +7,8 @@ def main(stdout: Stdout, args: Args):
     # No arguments are given, so this is 0, but the compiler can't know it.
     shift = len(args)
     texts = [
-        f"POST /orders/{i} HTTP/1.1\r\nHost: fennec.example\r\nContent-Type: application/json\r\nX-Request: {i * 7}" for i in range(
-            shift,
-            shift + 16,
-        )
+        f"POST /orders/{i} HTTP/1.1\r\nHost: fennec.example\r\nContent-Type: application/json\r\nX-Request: {i * 7}"
+        for i in range(shift, shift + 16)
     ]
     mut total = 0
     for at in range(OPS):

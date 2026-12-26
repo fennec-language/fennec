@@ -1129,6 +1129,31 @@ fn fmt_and_fix_leave_a_file_that_isnt_fennec() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// An operand in brackets is all of `(low + high).len()` but its method, so a fix of it holds both
+/// brackets: it was taken to start after the first, and the fix left `(len(low + high)`. A fix that
+/// would still take one bracket of a pair isn't made.
+#[test]
+fn a_fix_never_leaves_half_of_a_pair_of_brackets() {
+    let dir = scratch("fix-brackets").unwrap();
+    let program = |line: &str| {
+        format!(
+            "def main(stdout: Stdout):\n    low = [1]\n    counts = {{\"a\": 1}}\n    stdout.print({line}, low, counts)\n"
+        )
+    };
+    for (written, fixed, ends) in [
+        ("(low + low).len()", "len(low + low)", true),
+        ("low.len() + (low + low).len()", "len(low) + len(low + low)", true),
+        ("counts.get(\"b\", (0)) + 1", "counts.get(\"b\", (0)) + 1", false),
+    ] {
+        let file = dir.join("game.fen");
+        std::fs::write(&file, program(written)).unwrap();
+        let output = fennec_in(&dir, &["fix", "game.fen"], "").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), program(fixed), "{written}");
+        assert_eq!(output.status.success(), ends, "{written}: {}", text(&output.stderr));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `--help` after a command, or `fennec help <command>`, is that command's usage, and no failure:
 /// before, `fennec run --help` read `--help` as a file it couldn't find.
 #[test]

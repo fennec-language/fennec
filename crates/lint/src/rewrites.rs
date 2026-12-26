@@ -11,23 +11,13 @@ use fennec_syntax::{
 use crate::Lint;
 use crate::sizes::{blocks, functions};
 
-/// The source in `span`, as it is.
+/// The source in `span`, as it is. An expression's holds every bracket in it, and leaves out those
+/// around it.
 pub(crate) fn raw(sources: &Sources, span: Span) -> Option<String> {
     let (_, text, base) = sources.file_at(span)?;
     let start = usize::try_from(span.start.checked_sub(base)?).ok()?;
     let end = usize::try_from(span.end.checked_sub(base)?).ok()?;
     Some(text.get(start..end)?.to_owned())
-}
-
-/// The source an expression was written as. Its span leaves out a bracket it starts or ends with,
-/// one around its first or last operand, but not that bracket's other half: `(a or b) == c` starts
-/// at `a`. Those brackets are part of what was written, so they're put back.
-pub(crate) fn written(sources: &Sources, span: Span) -> Option<String> {
-    let text = raw(sources, span)?;
-    match lone_brackets(&text)? {
-        (0, 0) => Some(text),
-        lone => raw(sources, widened(sources, span, lone)?),
-    }
 }
 
 /// `span` with the `opened` brackets just after it that close ones in it, and the `closed` ones just
@@ -45,10 +35,10 @@ fn widened(sources: &Sources, span: Span, (opened, closed): (usize, usize)) -> O
     Some(Span { start: base + u32::try_from(start).ok()?, end: base + u32::try_from(end).ok()? })
 }
 
-/// Lints whose fixes leave no bracket without its other half. A fix takes the place of some
-/// expression or statement by its span, which leaves out a bracket it starts or ends with, as the
-/// last one of `while (i < n):`. So the fix takes that one too, or, where something else is in
-/// between, there is no fix.
+/// Lints whose fixes leave no bracket without its other half. A fix of a statement or an argument can
+/// run up to an expression in it, whose span leaves out the brackets around it, as the last one of
+/// `while (i < n):`. So the fix takes that one too, or, where something else is in between, there is
+/// no fix.
 pub(crate) fn with_whole_brackets(mut found: Vec<Lint>, sources: &Sources) -> Vec<Lint> {
     for lint in &mut found {
         let fixes = &mut lint.diagnostic.fixes;
@@ -95,16 +85,10 @@ fn lone_brackets(text: &str) -> Option<(usize, usize)> {
     Some((opened, closed))
 }
 
-/// Whether an expression's source can be replaced whole: its span leaves out no bracket whose other
-/// half is in it, as that of `(a or b) == True` does. Those are left alone rather than broken.
-pub(crate) fn replaceable(sources: &Sources, expr: &Expr) -> bool {
-    raw(sources, expr.span).and_then(|text| lone_brackets(&text)) == Some((0, 0))
-}
-
 /// The source of an operand that's going beside a new operator, in brackets if it needs them:
-/// spans leave out the brackets that were around it.
+/// its span leaves out its own.
 pub(crate) fn operand(sources: &Sources, expr: &Expr) -> Option<String> {
-    let text = written(sources, expr.span)?;
+    let text = raw(sources, expr.span)?;
     let loose = matches!(expr.kind, ExprKind::Binary { .. } | ExprKind::Unary { .. } | ExprKind::Cond { .. });
     Some(if loose { format!("({text})") } else { text })
 }
@@ -220,9 +204,6 @@ fn compared_bools(module: &Module) -> HashSet<(u32, u32)> {
 /// `False` is only flagged when what it compares is surely a `bool`.
 fn plain_compare(expr: &Expr, sources: &Sources, bools: &HashSet<(u32, u32)>) -> Option<Lint> {
     let ExprKind::Binary { op, lhs, rhs } = &expr.kind else { return None };
-    if !replaceable(sources, expr) {
-        return None;
-    }
     let (is_eq, value) = match op {
         BinOp::Eq => (true, operand(sources, lhs)?),
         BinOp::NotEq => (false, operand(sources, lhs)?),
@@ -245,9 +226,6 @@ fn plain_compare(expr: &Expr, sources: &Sources, bools: &HashSet<(u32, u32)>) ->
 fn negated_compare(expr: &Expr, sources: &Sources) -> Option<Lint> {
     let ExprKind::Unary { op: UnaryOp::Not, expr: inner } = &expr.kind else { return None };
     let ExprKind::Binary { op, lhs, rhs } = &inner.kind else { return None };
-    if !replaceable(sources, expr) {
-        return None;
-    }
     let opposite = match op {
         BinOp::Eq => "!=",
         BinOp::NotEq => "==",
@@ -270,7 +248,7 @@ fn escaped_quotes(expr: &Expr, sources: &Sources) -> Option<Lint> {
         return None;
     }
     // A template is read as a string for each of its parts, every one on the whole template's span.
-    let text = written(sources, expr.span).filter(|text| text.starts_with(['"', 'f']))?;
+    let text = raw(sources, expr.span).filter(|text| text.starts_with(['"', 'f']))?;
     let escaped = text.matches("\\\"").count();
     // Beside the `"""` at either end, a `"` is still hard to read.
     let beside_an_end = text.trim_start_matches(['f', '"']).starts_with('\\') || text.ends_with("\\\"\"");
@@ -289,7 +267,7 @@ fn plain_fstring(expr: &Expr, sources: &Sources) -> Option<Lint> {
     if parts.iter().any(|part| matches!(part, FStrPart::Expr { .. })) {
         return None;
     }
-    let text = written(sources, expr.span)?;
+    let text = raw(sources, expr.span)?;
     let plain = text.strip_prefix('f').filter(|rest| !rest.contains(['{', '}']))?;
     let diagnostic =
         Diagnostic::new(format!("this f-string has nothing to fill in: write `{plain}`"), expr.span)
@@ -345,8 +323,8 @@ fn filling(sources: &Sources, operand: &Expr) -> Option<String> {
         }
         _ => operand,
     };
-    let text = written(sources, inner.span)?;
-    let fits = replaceable(sources, inner) && !text.contains(['"', '\'', '\\', ':', '\n', '#', '{', '}']);
+    let text = raw(sources, inner.span)?;
+    let fits = !text.contains(['"', '\'', '\\', ':', '\n', '#', '{', '}']);
     fits.then_some(text)
 }
 
@@ -358,9 +336,6 @@ fn concat_to_fstring(expr: &Expr, sources: &Sources) -> Option<Lint> {
     let literal = |operand: &&Expr| matches!(operand.kind, ExprKind::Str(_));
     let converted = |operand: &&Expr| matches!(&operand.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Name(name) if name == "str"));
     if operands.len() < 2 || !operands.iter().any(literal) || !operands.iter().any(converted) {
-        return None;
-    }
-    if !replaceable(sources, expr) || !written(sources, expr.span)?.starts_with(|ch: char| ch != '(') {
         return None;
     }
     let mut fixed = String::from("f\"");

@@ -37,9 +37,10 @@ pub(crate) struct Reading {
 }
 
 /// A type's own `def deserialize` reading a value as `json.loads` gives it the value: the value,
-/// where the read is, and whether the value has been read yet.
+/// whether it's a dict's key, where the read is, and whether the value has been read yet.
 pub(crate) struct Loading {
     node: Node,
+    in_key: bool,
     reading: Reading,
     read: bool,
 }
@@ -206,8 +207,8 @@ impl Interp {
                 reading.ids.push((kind.clone(), reading.here(), position));
                 Ok(Value::Id(Id { slot, generation: 0, tag: self.tag_of(&kind, reading) }))
             }
-            (Type::Named(name), _) => self.read_declared(node, name, &[], reading),
-            (Type::Generic(name, args), _) => self.read_declared(node, name, args, reading),
+            (Type::Named(name), _) => self.read_declared((node, in_key), name, &[], reading),
+            (Type::Generic(name, args), _) => self.read_declared((node, in_key), name, args, reading),
             (Type::Union(members), _) => self.read_union(node, members, reading),
             // Text in base64, as std's `JsonReader.bytes` reads it.
             (Type::Bytes, Node::Str(text)) => crate::base64::decode(text)
@@ -385,12 +386,18 @@ impl Interp {
         Ok(Value::Table(Box::new(table)))
     }
 
-    /// A struct or enum the program declares.
-    fn read_declared(&mut self, node: &Node, name: &str, args: &[Type], reading: &mut Reading) -> Run<Value> {
+    /// A struct or enum the program declares, read from a value or from a dict's key.
+    fn read_declared(
+        &mut self,
+        (node, in_key): (&Node, bool),
+        name: &str,
+        args: &[Type],
+        reading: &mut Reading,
+    ) -> Run<Value> {
         // Looked up by the name it's checked under, and named in messages as it's written.
         let shown = fennec_syntax::rename::shown_type_name(name);
         if let Some(def) = self.program.method(name, "deserialize") {
-            return self.read_through_own(node, def, (name, args), reading);
+            return self.read_through_own((node, in_key), def, (name, args), reading);
         }
         match self.saved_type(name)? {
             Kind::Struct => {
@@ -418,7 +425,7 @@ impl Interp {
     /// over `node`, as `loader_method` reads it.
     fn read_through_own(
         &mut self,
-        node: &Node,
+        (node, in_key): (&Node, bool),
         def: &'static fennec_syntax::FnDef,
         (name, args): (&str, &[Type]),
         reading: &mut Reading,
@@ -430,7 +437,7 @@ impl Interp {
         let src = self.hidden_local(Value::Cap(Cap::Loader))?;
         let options = reading.options;
         let held = std::mem::replace(reading, Reading::new(options));
-        self.loadings.push(Loading { node: node.clone(), reading: held, read: false });
+        self.loadings.push(Loading { node: node.clone(), in_key, reading: held, read: false });
         let given = vec![ArgVal::Ref(None, src.clone())];
         let ran = self.call_def_bound((def, bound), None, None, given, Span::default());
         self.drop_hidden(&src);
@@ -496,7 +503,7 @@ impl Interp {
             None => return unsupported(format!("`{name}` read as a type that isn't known")),
         };
         if name != "map" {
-            return self.read(&loading.node, &ty, &mut loading.reading, false);
+            return self.read(&loading.node, &ty, &mut loading.reading, loading.in_key);
         }
         let Type::List(pair) = &ty else { return unsupported("`map` read as what isn't a list of pairs") };
         let Type::Tuple(types) = pair.as_ref() else {
@@ -700,7 +707,12 @@ fn read_u64(node: &Node, reading: &Reading, in_key: bool) -> Run<Value> {
     let doesnt_fit = |shown: &str| {
         says(format!("{} {shown} doesn't fit in u64, which holds 0 to 18446744073709551615", reading.here()))
     };
-    if let Node::Number(number, _) = node
+    let digits = match node {
+        Node::Number(number, _) => Some(number),
+        Node::Str(key) if in_key => Some(key),
+        _ => None,
+    };
+    if let Some(number) = digits
         && number.len() >= 19
         && !number.starts_with('0')
         && number.bytes().all(|b| b.is_ascii_digit())

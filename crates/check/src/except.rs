@@ -373,7 +373,7 @@ fn ways_out(body: &[Stmt], name: &str, mut used: bool) -> Result<bool, Span> {
                     .raised_sides()
                     .iter()
                     .all(|side| !side.made_already() || side.made_from() == Some(name));
-                return if used || carries { Ok(true) } else { Err(stmt.span) };
+                return if used || carries || asked_of(raised, name) { Ok(true) } else { Err(stmt.span) };
             }
             StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue => {
                 return if used || stmt_uses(stmt, name) { Ok(true) } else { Err(stmt.span) };
@@ -400,6 +400,17 @@ fn ways_out(body: &[Stmt], name: &str, mut used: bool) -> Result<bool, Span> {
         }
     }
     Ok(used)
+}
+
+/// Whether what a one-line `if` in `raised` asks reads `name`, as `fail second if second.at > first.at
+/// else first` does: an `if` of its own over two `fail`s uses it there.
+fn asked_of(raised: &Expr, name: &str) -> bool {
+    match &raised.kind {
+        ExprKind::Cond { then, cond, otherwise } => {
+            uses(cond, name) || asked_of(then, name) || asked_of(otherwise, name)
+        }
+        _ => false,
+    }
 }
 
 /// Whether a statement reads `name` into something that goes somewhere. Throwing it away with

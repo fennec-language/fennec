@@ -491,6 +491,8 @@ pub(crate) struct Asked {
     /// Whether each type holds a function value, by its name: see
     /// [`Checker::holds_function_value`].
     pub(crate) hold_functions: HashMap<String, bool>,
+    /// The program's types known to save with all they hold, for `FnCx::unsaved`.
+    pub(crate) saved_whole: HashSet<Type>,
 }
 
 /// What the check before found for one function, to carry over.
@@ -1348,6 +1350,20 @@ impl Checker {
         (tables_of, graph_of)
     }
 
+    /// Keeps, in each function's typed body, what its generic calls and method calls give the called
+    /// function's type parameters, for the build to make its copies of them by.
+    fn keep_calls(&mut self, calls: &BTreeMap<(u32, u32), crate::generic_copies::Call>) {
+        let to_methods = std::mem::take(&mut self.generic_method_calls);
+        for (at, call) in calls.iter().chain(&to_methods) {
+            let given = call.names.iter().zip(&call.types).map(|(name, ty)| (name.clone(), self.settled(ty)));
+            // A variable a call leaves open is numbered by each check for itself.
+            let given = given.filter(|(_, ty)| ty.is_known()).collect();
+            if let Some(body) = self.typed.get_mut(&call.caller) {
+                body.calls.insert(*at, (call.callee.clone(), given));
+            }
+        }
+    }
+
     /// What a check that found nothing wrong gives back.
     fn checked(
         mut self,
@@ -1358,6 +1374,7 @@ impl Checker {
         // Before the calls it follows are taken.
         let saved_types = crate::copies::saved_through_calls(&self);
         let (sources, launches, generic_calls) = self.settled_writes();
+        self.keep_calls(&generic_calls);
         let enums = self.enums();
         let locals = std::mem::take(&mut self.locals);
         // A type asked about before what it holds was known, like the list in `pack.dumps(pairs)`

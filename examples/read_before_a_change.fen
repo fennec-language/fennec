@@ -115,11 +115,8 @@ def by_turns(ref room: Room, stdout: Stdout) -> int:
 
 def made(n: int) -> Room:
     units = [
-        Unit(
-            name=f"the unit with number {i}",
-            tags=[f"the tag of number {i}", "b"],
-            at=(i, i),
-        ) for i in range(n + 2)
+        Unit(name=f"the unit with number {i}", tags=[f"the tag of number {i}", "b"], at=(i, i))
+        for i in range(n + 2)
     ]
     return Room(units=units, title=f"the room for the number {n}")
 

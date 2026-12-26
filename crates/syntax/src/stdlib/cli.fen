@@ -224,10 +224,9 @@ export struct Cli:
             (Cli._shown(taken), Cli._explained(taken)) for taken in self.takes if taken.positional
         ]
         mut named = [
-            (
-                Cli._shown(taken),
-                Cli._explained(taken),
-            ) for taken in self.takes if not taken.positional
+            (Cli._shown(taken), Cli._explained(taken))
+            for taken in self.takes
+            if not taken.positional
         ]
         named.append(("-h, --help", "show this help"))
         # Both tables line up with each other.
@@ -314,6 +313,6 @@ export struct Cli:
     ## Rows of two columns, the second starting past `width`.
     def _table(rows: list[(str, str)], width: int) -> list[str]:
         return [
-            ("  " + shown + " " * (width - len(shown) + 2) + explained).rstrip() for shown,
-            explained in rows
+            ("  " + shown + " " * (width - len(shown) + 2) + explained).rstrip()
+            for shown, explained in rows
         ]

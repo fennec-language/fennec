@@ -1594,3 +1594,45 @@ fn a_union_in_a_saved_tuple_is_refused_at_the_call_that_gives_it() {
         ]
     );
 }
+
+/// A union saves tagged with its member's name, which a list, a sized number or a generic type
+/// hasn't got: every format says so, where `std.pack` let it by for the build to stop at.
+#[test]
+fn a_union_whose_members_names_dont_tell_isnt_saved_yet() {
+    let program = "
+from std import json, pack
+
+struct Pair[T]:
+    left: T
+    right: T
+
+def kept[T: Serializable](value: T) -> bytes:
+    held: list[list[T] | int] = [[value]]
+    return pack.dumps(held)
+
+def paired[T: Serializable](value: T) -> bytes:
+    return pack.dumps(Pair(value, value))
+
+def main(stdout: Stdout) fails ParseError:
+    rows: list[list[int] | str] = [[1], 'a']
+    sizes: dict[str, u8 | str] = {}
+    pairs: Pair[Pair[int] | int] = Pair(1, 2)
+    fine: list[bytes | int] = []
+    stdout.print(pack.dumps(rows), pack.dumps(sizes), pack.dumps(pairs), json.dumps(rows))
+    stdout.print(pack.dumps(fine))
+    stdout.print(pack.loads[set[int] | int](pack.dumps(1))?)
+    stdout.print(paired(rows[0]))
+";
+    assert_eq!(
+        problems(&program.replace('\'', "\"")),
+        [
+            "a list[int | list[T]] isn't a `Serializable`: it holds `int | list[T]`, and a list[T] in a union can't be saved yet @ pack.dumps(held)",
+            "a list[list[int] | str] isn't a `Serializable`: it holds `list[int] | str`, and a list[int] in a union can't be saved yet @ pack.dumps(rows)",
+            "a dict[str, str | u8] isn't a `Serializable`: it holds `str | u8`, and a u8 in a union can't be saved yet @ pack.dumps(sizes)",
+            "`Pair[Pair[int] | int]` isn't a `Serializable`: it holds `Pair[int] | int`, and a Pair[int] in a union can't be saved yet @ pack.dumps(pairs)",
+            "JSON can't hold a list[int] | str @ json.dumps(rows)",
+            "an int | set[int] isn't a `Deserializable`: a set[int] in a union can't be saved yet @ pack.loads[set[int] | int](pack.dumps(1))",
+            "a list[int] | str isn't a `Serializable`: a list[int] in a union can't be saved yet @ paired(rows[0])",
+        ]
+    );
+}

@@ -34,9 +34,8 @@ def counted(place: str, stdout: Stdout):
     words = [f"a word long enough to need a block of its own, {at}" for at in range(8)]
     phrase = "a phrase long enough to need a block of its own"
     done = [
-        tallied(number, words=words, phrase=phrase, evens=evens, odds=odds) for number in parallel(
-            range(64),
-        )
+        tallied(number, words=words, phrase=phrase, evens=evens, odds=odds)
+        for number in parallel(range(64))
     ]
     lock evens, odds as first, second:
         stdout.print(place, len(done), first.total, second.total, phrase, words[7])

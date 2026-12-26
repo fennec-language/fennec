@@ -43,7 +43,8 @@ def main(stdout: Stdout):
             vx=spread(n * 5, 20.0) - 10.0,
             vy=spread(n * 7, 20.0) - 10.0,
             health=100.0,
-        ) for n in range(count)
+        )
+        for n in range(count)
     ]
     hazards = [(spread(h * 11, SIZE), spread(h * 13, SIZE)) for h in range(32)]
     for _ in range(200):

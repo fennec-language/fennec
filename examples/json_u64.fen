@@ -3,7 +3,7 @@
 # or one past the largest u64, fails to load, naming the field, the number and what a u64 holds.
 # One past the largest `int` that fits isn't blamed when another field fails to load, and an `int`
 # field says such a number is too big for it, and where. TOML's integers stop at the largest `int`,
-# so TOML can't hold one.
+# so TOML can't hold one. A dict's keys are the same, written in quotes.
 from std import json, pack
 
 struct Counter:
@@ -36,6 +36,12 @@ def json_load(text: str, stdout: Stdout):
 
 def pack_load(saved: bytes, stdout: Stdout):
     read = pack.loads[Counter](saved) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(read)
+
+def keys_load(text: str, stdout: Stdout):
+    read = json.loads[dict[u64, str]](text) except why:
         stdout.print("refused", why)
         return
     stdout.print(read)
@@ -78,3 +84,17 @@ def main(stdout: Stdout):
     named_load("""{"total": 9223372036854775808, "name": 5}""", stdout)
     named_load("""{"total": 18446744073709551616, "name": 5}""", stdout)
     signed_load("""{"total": 9223372036854775808}""", stdout)
+    named = {largest_int + 1: "past", u64(7): "small", largest_int * 2 + 1: "largest"}
+    kept = json.dumps(named)
+    stdout.print(kept)
+    keys_load(kept, stdout)
+    for key in [
+        "18446744073709551616",
+        "-1",
+        "007",
+        "09223372036854775808",
+        "9223372036854775808.5",
+        "",
+        "a",
+    ]:
+        keys_load(f"""{{"{key}": "a"}}""", stdout)

@@ -28,7 +28,8 @@ def main(stdout: Stdout):
             x=float(at % WIDTH) / float(WIDTH) * 3.0 - 2.0,
             y=float(at // WIDTH) / float(HEIGHT) * 3.0 - 1.5,
             escaped=0,
-        ) for at in range(WIDTH * HEIGHT)
+        )
+        for at in range(WIDTH * HEIGHT)
     ]
     for ref pixel in parallel(pixels):
         pixel.escaped = escape(pixel.x, cy=pixel.y)

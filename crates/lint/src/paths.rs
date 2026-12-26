@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Import, Item, Sources, Span, parse_at};
 
 use crate::Lint;
-use crate::rewrites::replaceable;
 
 /// The module path a name a file binds stands for, when it's a module: `std.math` for `std`
 /// read as `std.math` after `import std.math`, `std.json` for `json` after `from std import
@@ -51,7 +50,7 @@ fn path(expr: &Expr) -> Option<Vec<String>> {
 }
 
 /// Each place in one file that writes out the path of a name the file imports by itself.
-fn in_file(text: &str, base: u32, sources: &Sources, found: &mut Vec<Lint>) {
+fn in_file(text: &str, base: u32, found: &mut Vec<Lint>) {
     let Ok(mut module) = parse_at(text, base) else { return };
     let imports: Vec<&Import> = module
         .items
@@ -77,9 +76,7 @@ fn in_file(text: &str, base: u32, sources: &Sources, found: &mut Vec<Lint>) {
             let Some(rest) = prefix.strip_prefix(bound.as_slice()) else { continue };
             let mut full = module.clone();
             full.extend(rest.iter().cloned());
-            if let Some(name) = imported.get(&(full.clone(), last.clone()))
-                && replaceable(sources, expr)
-            {
+            if let Some(name) = imported.get(&(full.clone(), last.clone())) {
                 let message = format!("`{}.{last}` is imported as `{name}` already", full.join("."));
                 let diagnostic = Diagnostic::new(message, expr.span).with_fix(expr.span, name.clone());
                 here.push(Lint::new("full-path", diagnostic));
@@ -99,7 +96,7 @@ pub(crate) fn of(sources: &Sources) -> Vec<Lint> {
     let mut found = Vec::new();
     for (path, text) in sources.files() {
         if let Some((_, base)) = sources.by_path(path) {
-            in_file(text, base, sources, &mut found);
+            in_file(text, base, &mut found);
         }
     }
     found

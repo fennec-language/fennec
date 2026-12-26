@@ -13,7 +13,7 @@ use fennec_syntax::{Diagnostic, Expr, ExprKind, FStrPart, Module, Sources, Span}
 
 use crate::Lint;
 use crate::copies::{places, redefined};
-use crate::rewrites::{operand, replaceable};
+use crate::rewrites::operand;
 use crate::typed::Types;
 
 /// The builtins this looks at.
@@ -97,11 +97,7 @@ pub(crate) fn fine_together<T>(
 /// The lint for taking a conversion out, written as its value is: in brackets where it goes
 /// beside an operator, and as it is where it's a call's argument, as `len(str(a + b))` is.
 fn lint(sources: &Sources, (call, argument): (Span, bool), value: &Expr, message: &str) -> Option<Lint> {
-    if !replaceable(sources, value) {
-        return None;
-    }
-    let fixed =
-        if argument { crate::rewrites::written(sources, value.span)? } else { operand(sources, value)? };
+    let fixed = if argument { crate::rewrites::raw(sources, value.span)? } else { operand(sources, value)? };
     let diagnostic = Diagnostic::new(format!("{message}: write `{fixed}`"), call).with_fix(call, fixed);
     Some(Lint::new("needless-conversion", diagnostic))
 }

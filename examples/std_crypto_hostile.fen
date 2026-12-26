@@ -18,7 +18,7 @@ test "secrets compare what they hold, the same way":
     token = Secret.of("s3cret")
     assert token == Secret.of("s3cret")
     for other in ["s3creT", "s3cre", "s3crets", ""]:
-        assert not (token == Secret.of(other))
+        assert token != Secret.of(other)
     assert Secret.of(bytes([1, 2])) == Secret.of(bytes([1, 2]))
 
 test "HMAC takes a key of any length, hashing one longer than its block":
@@ -65,11 +65,8 @@ test "a derived key is 64 hex digits, and keys BLAKE3 in either case":
 def bytes_of_hex(text: str) -> bytes:
     digits = "0123456789abcdef"
     return bytes([
-        (digits.find(text[at]) else 0) * 16 + (digits.find(text[at + 1]) else 0) for at in range(
-            0,
-            len(text),
-            2,
-        )
+        (digits.find(text[at]) else 0) * 16 + (digits.find(text[at + 1]) else 0)
+        for at in range(0, len(text), 2)
     ])
 
 def main(stdout: Stdout):

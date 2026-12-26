@@ -3112,3 +3112,66 @@ fn a_type_of_many_fields_loads_and_fails_at_any_of_them() -> std::io::Result<()>
     );
     prints_holding_nothing("many_fields", &source, "True\n120\n")
 }
+
+/// A dict or a set keyed by a list, a set, `bytes` or a type holding itself is held by a struct, a
+/// tuple, an enum's case, an optional and what can fail as any other is. Loading a
+/// `dict[list[str], int]` passed the check, and the build said it was a bug in the compiler.
+#[test]
+fn what_is_keyed_by_a_block_is_held_and_loaded() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"
+from std import json, pack
+
+enum Twig:
+    End(n: int)
+    Fork(left: Twig, right: Twig)
+
+struct Held:
+    words: dict[list[str], int]
+    seen: set[bytes]
+    woods: dict[Twig, list[str]]
+
+enum Kept:
+    Nothing
+    Some(sets: dict[set[int], bytes])
+
+def found(text: str) -> dict[list[str], str] fails InvalidValue:
+    if text == "": fail InvalidValue("nothing")
+    return {[text, "a text too long to be held in place"]: text}
+
+def many(count: int) -> set[list[int]]?:
+    return {[at, count] for at in range(count)} if count > 0 else None
+
+def main(stdout: Stdout) fails ParseError | InvalidValue:
+    stdout.print(found("a")?)
+    missing = found("") except InvalidValue(): {}
+    stdout.print(missing)
+    stdout.print(many(2), many(0))
+    woods: dict[Twig, list[str]] = {.Fork(.End(1), .End(2)): ["a text too long to be held in place"]}
+    mut held = Held({["a", "b"]: 1}, {"a".encode()}, woods)
+    before = held
+    held.words[["c"]] = 2
+    held.seen.add("b".encode())
+    held.woods[.End(3)] = []
+    stdout.print(before == held, before.words, held.words, len(held.seen), held.woods)
+    every: list[Kept] = [.Nothing, .Some({{1, 2}: "a".encode()})]
+    stdout.print(every)
+    stdout.print(pack.loads[dict[list[str], int]](pack.dumps(held.words))? == held.words)
+    stdout.print(json.loads[dict[list[str], int]](json.dumps(held.words))? == held.words)
+    stdout.print(pack.loads[set[bytes]](pack.dumps(held.seen))? == held.seen)
+"#;
+    prints_holding_nothing(
+        "keyed_by_a_block",
+        source,
+        "{[\"a\", \"a text too long to be held in place\"]: \"a\"}\n\
+         {}\n\
+         {[0, 2], [1, 2]} None\n\
+         False {[\"a\", \"b\"]: 1} {[\"a\", \"b\"]: 1, [\"c\"]: 2} 2 \
+         {Twig.Fork(left=Twig.End(n=1), right=Twig.End(n=2)): [\"a text too long to be held in place\"], \
+         Twig.End(n=3): []}\n\
+         [Kept.Nothing, Kept.Some(sets={{1, 2}: bytes([97])})]\n\
+         True\nTrue\nTrue\n",
+    )
+}

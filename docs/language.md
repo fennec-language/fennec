@@ -1629,6 +1629,7 @@ back = json.loads[World](text)?
   One whose item has gone saves as missing when it's optional, and otherwise stops the save, since after the load it would find whatever is in its slot. <!-- claim: one-whose-item-gone-saves -->
   A load refuses an `Id` whose generation isn't its slot's, as one saved after its item went by a version that kept them. <!-- claim: load-refuses-id-whose-generation -->
 - A union saves tagged with its member's type name, as in `{"Circle": {"radius": 1.0}}`. <!-- claim: union-saves-tagged-with-member -->
+  Not built yet: a union with a list, a dict, a set, a tuple, a sized number or a type that takes types in brackets, as `list[int] | str`, which is a compile error. <!-- claim: not-built-yet-union-with -->
 - A JSON `null` is a value, and a field left out is missing. <!-- claim: json-null-value-field-left -->
   A default fills only a field left out. <!-- claim: default-fills-only-field-left -->
   So a field that isn't optional fails on `null`, as in "`x` should be an int, but it's null", default or not. <!-- claim: field-isnt-optional-fails-null -->

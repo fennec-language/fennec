@@ -2,7 +2,7 @@
 //! with what follows it up to the next place a line could break; otherwise each of its
 //! items goes on its own line, one indent deeper, each ending with a comma.
 
-use crate::tree::{Comma, Group, Item, Node};
+use crate::tree::{CLAUSE, Comma, Group, Item, Node, flat_width};
 use crate::{INDENT, WIDTH};
 
 /// A line of output. Code and its trailing comment are kept apart so trailing comments on
@@ -77,23 +77,43 @@ impl Writer {
 
     /// Writes an item starting on the current line. `rest` is the width that must follow it
     /// on the same line, like the comma after a list item. Inside brackets, where a line can
-    /// break anywhere, an item that doesn't fit breaks before each of its loosest operators.
+    /// break anywhere, an item that doesn't fit breaks before each of its loosest operators, and
+    /// a comprehension before its `for` and its `if` first.
     pub(crate) fn item(&mut self, item: &Item<'_>, indent: usize, rest: usize, in_brackets: bool) {
-        if let Some(width) = item.flat
-            && self.column + width + rest <= WIDTH
-        {
-            self.flat_nodes(&item.nodes);
+        let fits = item.flat.is_some_and(|width| self.column + width + rest <= WIDTH);
+        if fits || !in_brackets {
+            self.part(&item.nodes, indent, rest, in_brackets);
             return;
         }
-        let loosest = if in_brackets { loosest_operator(&item.nodes) } else { None };
-        let follows = following_widths(&item.nodes, rest, loosest);
+        // Each part of a comprehension on a line of its own: its element, its `for` and its `if`.
+        let mut parts = item.nodes.chunk_by(|_, next| !starts_clause(next)).peekable();
+        while let Some(part) = parts.next() {
+            self.start(indent);
+            self.part(part, indent, if parts.peek().is_none() { rest } else { 0 }, true);
+        }
+    }
+
+    /// Writes an item, or a part of a comprehension, starting on the current line. The operators a
+    /// long `for` or `if` breaks before go one indent deeper than it.
+    fn part(&mut self, nodes: &[Node<'_>], indent: usize, rest: usize, in_brackets: bool) {
+        if let Some(width) = flat_width(nodes)
+            && self.column + width + rest <= WIDTH
+        {
+            self.flat_nodes(nodes);
+            return;
+        }
+        let loosest = if in_brackets { loosest_operator(nodes) } else { None };
+        let follows = following_widths(nodes, rest, loosest);
         let alike =
-            if in_brackets { Vec::new() } else { broken_alike(&item.nodes, (self.column, indent), &follows) };
-        for (at, node) in item.nodes.iter().enumerate() {
+            if in_brackets { Vec::new() } else { broken_alike(nodes, (self.column, indent), &follows) };
+        let deeper = if nodes.first().is_some_and(starts_clause) { indent + INDENT } else { indent };
+        let mut indent = indent;
+        for (at, node) in nodes.iter().enumerate() {
             match node {
                 // An item starts its line, where `space` writes nothing.
                 Node::Token { text, space, width, precedence } => {
                     if at > 0 && Some(*precedence) == loosest {
+                        indent = deeper;
                         self.start(indent);
                     }
                     if *space {
@@ -257,11 +277,17 @@ fn hugged<'g, 'a>(group: &'g Group<'a>) -> Option<&'g Group<'a>> {
     }
 }
 
+/// Whether a node is the `for` or the `if` of a comprehension.
+fn starts_clause(node: &Node<'_>) -> bool {
+    matches!(node, Node::Token { precedence: CLAUSE, .. })
+}
+
 /// The precedence of an item's loosest operator, to break before each one, unless the item
-/// has a conditional, a comprehension, an arrow function or a match, which read oddly split.
+/// has a conditional, an arrow function or a match, which read oddly split.
 fn loosest_operator(nodes: &[Node<'_>]) -> Option<u8> {
     let blocked = nodes.iter().any(|node| {
-        matches!(node, Node::Token { text: "if" | "else" | "except" | "for" | "=>" | "match", .. })
+        !starts_clause(node)
+            && matches!(node, Node::Token { text: "if" | "else" | "except" | "for" | "=>" | "match", .. })
     });
     let operators = nodes.iter().skip(1).filter_map(|node| match node {
         Node::Token { precedence, .. } if *precedence > 0 => Some(*precedence),

@@ -284,22 +284,31 @@ impl FnCx<'_> {
         }
     }
 
-    /// The names written for what a case holds, as `(by)` in `seat is .Taken(by)`, which a `match`
-    /// gives. What reads them below isn't refused too.
+    /// What a `case` would write for what `case` holds, as `(by)` in `seat is .Taken(by)`. The names
+    /// it gives, however far inside, are declared, so what reads them below isn't refused too.
     fn names_held(&mut self, case: &Expr) -> String {
         let ExprKind::Call { args, .. } = &case.kind else { return String::new() };
+        let mut called = Vec::new();
         let mut names = Vec::new();
-        for arg in args {
-            let ExprKind::Name(name) = &arg.value.kind else { return String::new() };
-            names.push((name, arg.value.span));
-        }
-        for (name, at) in &names {
-            if self.lookup(name).is_none() {
-                self.declare(name, Type::Unknown, true, *at);
+        fennec_syntax::read::in_expr(case, &mut |expr| match &expr.kind {
+            ExprKind::Call { callee, .. } => called.push(callee.span),
+            ExprKind::Name(name) => names.push((name, expr.span)),
+            _ => {}
+        });
+        for (name, at) in names {
+            if !called.contains(&at) && self.lookup(name).is_none() {
+                self.declare(name, Type::Unknown, true, at);
             }
         }
-        let names: Vec<&str> = names.iter().map(|(name, _)| name.as_str()).collect();
-        if names.is_empty() { String::new() } else { format!("({})", names.join(", ")) }
+        let written: Option<Vec<String>> = args
+            .iter()
+            .map(|arg| fennec_syntax::short_text(&arg.value).filter(|_| arg.name.is_none()))
+            .collect();
+        match written {
+            Some(written) if written.is_empty() => String::new(),
+            Some(written) => format!("({})", written.join(", ")),
+            None => "(...)".to_owned(),
+        }
     }
 
     /// `seat is .Free`, refused: `==` asks that, and a `match` where the case holds something.
@@ -315,11 +324,14 @@ impl FnCx<'_> {
             },
             _ => Vec::new(),
         };
-        let holds = owners.iter().any(|owner| {
-            let mut cases =
-                self.checker.program.type_info(owner).into_iter().flat_map(|info| &info.def.cases);
-            cases.any(|known| known.name == case && !known.fields.is_empty())
-        });
+        // Of a type that isn't known, because of a mistake before this one, what's written says it.
+        let guessed = owners.is_empty() && matches!(&rhs.kind, ExprKind::Call { .. });
+        let holds = guessed
+            || owners.iter().any(|owner| {
+                let mut cases =
+                    self.checker.program.type_info(owner).into_iter().flat_map(|info| &info.def.cases);
+                cases.any(|known| known.name == case && !known.fields.is_empty())
+            });
         let written = |expr: &Expr| match &expr.kind {
             ExprKind::Variant(name) => format!(".{name}"),
             ExprKind::Call { .. } if self.case_written(expr).is_some() => {

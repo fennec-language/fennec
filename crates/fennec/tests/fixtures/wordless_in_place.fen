@@ -78,11 +78,8 @@ def main(stdout: Stdout):
     stdout.print(nested[1].first.n, nested[2].last.name, nested[0].last.n, copied[0].last.n)
     stdout.print(nested[0] == copied[0], nested[1] == copied[1], len(nested))
     mut ending = [
-        Ending(
-            n=at,
-            name=f"ending {at}, a name long enough for a block",
-            mark=Marker(),
-        ) for at in range(3)
+        Ending(n=at, name=f"ending {at}, a name long enough for a block", mark=Marker())
+        for at in range(3)
     ]
     ending[1].n += 10
     stdout.print(ending[1].n, ending[2].name, ending[0])

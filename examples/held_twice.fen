@@ -53,8 +53,7 @@ def main(stdout: Stdout) fails ParseError:
 
     forests = [oak, grown, planted("elm")]
     names = [
-        forest.left[0].left[0].right[0].left[0].left[0].right[0].left[
-            0
-        ].name for forest in parallel(forests)
+        forest.left[0].left[0].right[0].left[0].left[0].right[0].left[0].name
+        for forest in parallel(forests)
     ]
     stdout.print(names)

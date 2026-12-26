@@ -461,7 +461,9 @@ impl FnCx<'_> {
         // `case Kind.One:` where the type is known is written `case .One:`.
         if let Some((written, case)) = name.rsplit_once('.') {
             let shown = fennec_syntax::rename::shown_type_name(&owner);
-            if written != shown && written != owner {
+            // One of a type with no cases, as an error's, is said to be none of them.
+            let info = self.checker.program.type_info(&owner);
+            if written != shown && written != owner || info.is_some_and(|info| info.def.cases.is_empty()) {
                 return;
             }
             if self.checker.lets_off(span) {
@@ -576,29 +578,7 @@ impl FnCx<'_> {
                     Type::Tuple(items) if items.len() == patterns.len() => items,
                     Type::Unknown => vec![Type::Unknown; patterns.len()],
                     other => {
-                        let (message, help) = match other {
-                            Type::List(_) => (
-                                format!("this pattern is a tuple, but the value is {}", a(&other)),
-                                "write a list's items in square brackets, as `case [first, second]:`"
-                                    .to_owned(),
-                            ),
-                            Type::Tuple(items) => (
-                                format!(
-                                    "this pattern has {} parts, but the value has {}, so it can't match",
-                                    patterns.len(),
-                                    items.len()
-                                ),
-                                format!(
-                                    "write {} parts, one for each, or `_` for those it doesn't need",
-                                    items.len()
-                                ),
-                            ),
-                            other => (
-                                format!("this pattern is a tuple, but the value is {}", a(&other)),
-                                "match it with one name, as `case value:`, or a value, as `case 3:`"
-                                    .to_owned(),
-                            ),
-                        };
+                        let (message, help) = not_that_tuple(patterns.len(), &other);
                         self.error(Diagnostic::new(message, span).with_help(help));
                         vec![Type::Unknown; patterns.len()]
                     }
@@ -769,7 +749,7 @@ impl FnCx<'_> {
                     None => return,
                 }
             }
-            _ if dotted => (
+            _ if dotted || name.contains('.') => (
                 format!("this case can't match: {} has no cases, so it's never `.{case}`", a(&value)),
                 format!("write {} here instead, or `case _:` for anything else", a(&value)),
             ),
@@ -804,6 +784,10 @@ impl FnCx<'_> {
             .iter()
             .find(|owner| self.checker.program.type_info(owner).is_some_and(|info| info.def.cases.is_empty()))
         {
+            // `case LIMIT:`, where `LIMIT` is a constant.
+            _ if self.checker.program.constants.contains_key(name) => {
+                format!("to compare with a constant, write `case other if other == {name}:`")
+            }
             Some(owner) => format!("write one it can be, as `{owner}()`, or take the case out"),
             None => "take the case out, or write one the value can be".to_owned(),
         };
@@ -1398,5 +1382,28 @@ fn looks_inside(pattern: &Pattern) -> bool {
         Pattern::Literal(literal) => !matches!(literal.kind, ExprKind::None),
         Pattern::Or(alternatives) => alternatives.iter().any(looks_inside),
         Pattern::Variant { .. } | Pattern::Tuple(_) | Pattern::List { .. } => true,
+    }
+}
+
+/// What's wrong with a pattern of `parts` items in brackets over a value of another type, or a tuple
+/// of another length, and what to write.
+fn not_that_tuple(parts: usize, value: &Type) -> (String, String) {
+    match value {
+        Type::List(_) => (
+            format!("this pattern is a tuple, but the value is {}", a(value)),
+            "write a list's items in square brackets, as `case [first, second]:`".to_owned(),
+        ),
+        Type::Tuple(items) => (
+            format!("this pattern has {parts} parts, but the value has {}, so it can't match", items.len()),
+            format!("write {} parts, one for each, or `_` for those it doesn't need", items.len()),
+        ),
+        _ if parts == 1 => (
+            format!("this pattern is a tuple, but the value is {}", a(value)),
+            "brackets around one pattern make a tuple of it: write it without them".to_owned(),
+        ),
+        _ => (
+            format!("this pattern is a tuple, but the value is {}", a(value)),
+            "match it with one name, as `case value:`, or a value, as `case 3:`".to_owned(),
+        ),
     }
 }

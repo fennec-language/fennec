@@ -97,6 +97,7 @@ pub(crate) enum Lending {
     Lent,
 }
 
+#[derive(Default)]
 struct Scope {
     bindings: Vec<Binding>,
     /// An arrow function's scope: names from outside it can be read but not changed.
@@ -174,6 +175,9 @@ pub(crate) struct FnCx<'c> {
     /// Types filled in for type parameters that weren't worked out when they were used,
     /// with the bounds they have to fit and where.
     pub(crate) pending_bounds: Vec<(Type, Vec<String>, Span)>,
+    /// What each call gives the called function's own type parameters, by where the call is: a call
+    /// looked at twice keeps what it gave last.
+    pub(crate) given_types: std::collections::BTreeMap<(u32, u32), Vec<Type>>,
     /// Calls to `sum` whose items weren't worked out when they were checked.
     pub(crate) pending_sums: Vec<crate::sum::SumCall>,
     /// What couldn't be told about a generator that can fail as it was checked, its type not
@@ -308,14 +312,7 @@ impl<'c> FnCx<'c> {
             checker,
             key: key.to_owned(),
             name: name.to_owned(),
-            scopes: vec![Scope {
-                bindings: Vec::new(),
-                barrier: false,
-                apart: None,
-                lent: Vec::new(),
-                reaching: Vec::new(),
-                stands_for: Vec::new(),
-            }],
+            scopes: vec![Scope::default()],
             peeked: None,
             report,
             declared: None,
@@ -334,6 +331,7 @@ impl<'c> FnCx<'c> {
             yields: Vec::new(),
             generics: Vec::new(),
             pending_bounds: Vec::new(),
+            given_types: std::collections::BTreeMap::new(),
             pending_sums: Vec::new(),
             pending_generators: Vec::new(),
             pending_shared: Vec::new(),
@@ -405,6 +403,7 @@ impl<'c> FnCx<'c> {
         crate::keys::check_no_optionals_held(&mut self, &exprs);
         let mut all: Vec<Type> = exprs.values().chain(names.values()).cloned().collect();
         all.extend(extra.iter().cloned());
+        all.extend(std::mem::take(&mut self.given_types).into_values().flatten());
         if self.reported == 0 {
             for (_, span, hole, named) in self.checker.open_since(self.first_var, &all) {
                 self.error(unsettled(&hole, span, named.as_ref()));

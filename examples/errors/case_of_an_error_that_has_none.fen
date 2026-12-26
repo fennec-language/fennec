@@ -1,0 +1,11 @@
+# `ParseError` is a type with no cases, so a `case` can't name one of them. This said to import it
+# as a module.
+
+from std import json
+
+def main(stdout: Stdout):
+    count = json.loads[int]("4") except why:
+        match why:
+            case ParseError.NotANumber: return
+            case _: return
+    stdout.print(count)

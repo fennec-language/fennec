@@ -169,7 +169,9 @@ def tick(
             y=entity.y,
             health=entity.health,
             carried=sum(entity.inventory.values()),
-        ) for entity in entities if entity.changed
+        )
+        for entity in entities
+        if entity.changed
     ]
     data = pack.dumps(snaps)
     mut hash = len(data) - head

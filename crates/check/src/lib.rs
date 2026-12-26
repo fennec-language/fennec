@@ -2099,20 +2099,27 @@ impl Types {
     }
 }
 
+/// What a call to a generic function gives its type parameters: the function called, and each
+/// parameter's name with the type it is there.
+pub(crate) type Given = (String, Vec<(String, Type)>);
+
 /// The types of the expressions and names in one function, method, test or type's fields.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Body {
     pub(crate) exprs: BTreeMap<(u32, u32), Type>,
     pub(crate) names: BTreeMap<((u32, u32), String), Type>,
     pub(crate) names_outer: bool,
+    /// What each call to a generic function gives its type parameters, by where the call is.
+    pub(crate) calls: BTreeMap<(u32, u32), Given>,
 }
 
 impl checker::HoldsSpan for Body {
     /// Where each type it knows is: a call's default, typed where it's written in, is in the
     /// callee's text.
     fn holds_span(&self, hit: &dyn Fn(Span) -> bool) -> bool {
-        let Body { exprs, names, names_outer: _ } = self;
-        exprs.keys().any(|at| at.holds_span(hit)) || names.keys().any(|(at, _)| at.holds_span(hit))
+        let Body { exprs, names, names_outer: _, calls } = self;
+        exprs.keys().chain(calls.keys()).any(|at| at.holds_span(hit))
+            || names.keys().any(|(at, _)| at.holds_span(hit))
     }
 }
 
@@ -2122,6 +2129,13 @@ impl Body {
     #[must_use]
     pub fn names_outer(&self) -> bool {
         self.names_outer
+    }
+
+    /// What the call at `span` to the generic function `callee` gives its type parameters.
+    #[must_use]
+    pub fn call(&self, span: Span, callee: &str) -> Option<&[(String, Type)]> {
+        let (function, given) = self.calls.get(&(span.start, span.end))?;
+        (function == callee).then_some(given)
     }
 
     /// The type of the expression at `span`.

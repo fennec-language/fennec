@@ -96,10 +96,62 @@ fn fixed_params(source: &str) -> String {
 
 fn fixed_by(source: &str, made: &dyn Fn(&str) -> bool) -> String {
     let lints = found(source).unwrap_or_default();
+    fixed_in_brackets(source, made);
+    apply(source, lints, made)
+}
+
+/// The source with the fixes `made` picks, or that it doesn't parse with them.
+fn apply(source: &str, lints: Vec<Lint>, made: &dyn Fn(&str) -> bool) -> String {
     let diagnostics: Vec<_> =
         lints.into_iter().filter(|lint| made(lint.rule)).map(|lint| lint.diagnostic).collect();
     let fixed = apply_fixes(source, 0, &diagnostics).unwrap_or_default();
     if fennec_syntax::parse(&fixed).is_err() { format!("this doesn't parse: {fixed}") } else { fixed }
+}
+
+/// What a program is read as, wherever each thing in it stands.
+fn shape(source: &str) -> String {
+    let read = fennec_syntax::parse(source).map(|module| format!("{module:?}")).unwrap_or_default();
+    let mut parts = read.split("Span { ");
+    let first = parts.next().unwrap_or_default().to_owned();
+    parts.fold(first, |shape, part| shape + part.split_once('}').map_or(part, |(_, after)| after))
+}
+
+/// Holds that the fixes give a program that means the same with each expression in it put in brackets of its own, one at
+/// a time, as `(a + b).len()`: a fix that took such a call to start after its bracket left it open.
+fn fixed_in_brackets(source: &str, made: &dyn Fn(&str) -> bool) {
+    let Ok(module) = fennec_syntax::parse(source) else { return };
+    let lints = found(source).unwrap_or_default();
+    let plain_lints = lints.len();
+    let plain = apply(source, lints, made);
+    let mut spans = std::collections::BTreeSet::new();
+    fennec_syntax::read::exprs(&module, &mut |expr| {
+        spans.insert((expr.span.start as usize, expr.span.end as usize));
+    });
+    // Brackets around a `case`'s value make a tuple of it.
+    fennec_syntax::read::exprs(&module, &mut |expr| {
+        if let fennec_syntax::ExprKind::Match { arms, .. } = &expr.kind {
+            for arm in arms {
+                let case =
+                    arm.span.start as usize..arm.body.first().map_or(0, |stmt| stmt.span.start as usize);
+                spans.retain(|(start, _)| !case.contains(start));
+            }
+        }
+    });
+    for (start, end) in spans {
+        let (Some(before), Some(inside), Some(after)) =
+            (source.get(..start), source.get(start..end), source.get(end..))
+        else {
+            continue;
+        };
+        let bracketed = format!("{before}({inside}){after}");
+        let Ok(lints) = found(&bracketed) else { continue };
+        let as_many = lints.len() == plain_lints;
+        let fixed = apply(&bracketed, lints, made);
+        assert!(!fixed.starts_with("this doesn't parse"), "{fixed}\nwas\n{bracketed}");
+        if as_many && fixed != bracketed {
+            assert_eq!(shape(&fixed), shape(&plain), "{fixed}\nwas\n{bracketed}");
+        }
+    }
 }
 
 /// No lints, as `rules` gives them.
@@ -166,7 +218,7 @@ fn a_negated_comparison_says_the_opposite() {
 
 #[test]
 fn an_operand_keeps_the_brackets_its_meaning_needs() {
-    assert_eq!(rules(&in_function("(a > 1 or ready) == False")), NONE, "its span starts inside the bracket");
+    assert_eq!(fixed(&in_function("(a > 1 or ready) == False")), in_function("not (a > 1 or ready)"));
     assert_eq!(fixed(&in_function("not (a + 1) == 2")), in_function("(a + 1) != 2"));
 }
 
@@ -495,6 +547,7 @@ fn a_key_looked_up_after_asking_for_it_is_looked_up_once() {
         ("counts[key] if key in counts else 0", "counts.get(key) else 0"),
         ("0 if key not in counts else counts[key]", "counts.get(key) else 0"),
         ("counts[\"a\"] if \"a\" in counts else 1 + 2", "counts.get(\"a\") else 1 + 2"),
+        ("counts[\"a\"] if \"a\" in counts else (1 + 2)", "counts.get(\"a\") else 1 + 2"),
     ] {
         assert_eq!(double_lookups(&wrap(written)), (1, wrap(fixed)), "{written}");
     }
@@ -532,8 +585,6 @@ fn a_lookup_that_would_mean_something_else_stays() {
         "def next_key() -> str:\n    return \"a\"\n\ndef f(counts: dict[str, int]) -> int:\n    return counts[next_key()] if next_key() in counts else 0\n",
         // A type of its own may mean anything by these.
         "struct Odd:\n    size: int\n\n    def in(self, key: int) -> bool:\n        return key < self.size\n\n    def [](self, key: int) -> int:\n        return key\n\ndef f(odd: Odd, key: int) -> int:\n    return odd[key] if key in odd else 0\n",
-        // A bracket the span leaves out.
-        "def f(counts: dict[str, int], key: str, more: int) -> int:\n    return counts[key] if key in counts else (more + 1)\n",
         // The index runs where the key isn't there, which stops the program, as `get` wouldn't.
         "def f(counts: dict[str, int], key: str) -> int:\n    return counts[key] if key not in counts else 0\n",
         "def f(counts: dict[str, int], key: str) -> int:\n    return 0 if key in counts else counts[key]\n",
@@ -1214,6 +1265,8 @@ fn a_range_test_is_one_chain() {
         ("b and a >= 0 and a <= 10", "b and 0 <= a <= 10"),
         ("a >= 0 and a <= 10 and b", "0 <= a <= 10 and b"),
         ("f(b) <= a and a <= g(b)", "f(b) <= a <= g(b)"),
+        ("(a + 1) < b and b <= 10", "a + 1 < b <= 10"),
+        ("0 <= a and a <= (b + 1)", "0 <= a <= b + 1"),
     ] {
         assert_eq!(rules(&in_function(written)), ["chained-compare"], "{written}");
         assert_eq!(fixed(&in_function(written)), in_function(plain), "{written}");
@@ -1222,8 +1275,6 @@ fn a_range_test_is_one_chain() {
     assert_eq!(rules(&in_function("a >= 0 and a >= b")), NONE, "nothing is between two ends");
     assert_eq!(rules(&in_function("f(b) >= 0 and f(b) <= 10")), NONE, "`f` is called twice");
     assert_eq!(rules(&in_function("(b and a >= 0) and a <= 10")), NONE, "the bracket is in between");
-    assert_eq!(rules(&in_function("(a + 1) < b and b <= 10")), NONE, "it starts inside a bracket");
-    assert_eq!(rules(&in_function("0 <= a and a <= (b + 1)")), NONE, "it ends inside a bracket");
 }
 
 #[test]
@@ -1440,7 +1491,10 @@ fn a_loop_that_only_appends_is_a_comprehension() {
     let started = "def f(ps: list[P]) -> list[str]:\n    mut names = [\"a\"]\n    for p in ps:\n        names.append(p.name)\n    return names\n";
     assert_eq!(rules(started), NONE, "it didn't start empty");
     let bracketed = "def f(ps: list[int]) -> list[int]:\n    mut out = []\n    for p in ps:\n        out.append(p + (p if p > 0 else 0))\n    return out\n";
-    assert_eq!(rules(bracketed), NONE, "the span leaves out a bracket it needs");
+    assert_eq!(
+        fixed(bracketed),
+        "def f(ps: list[int]) -> list[int]:\n    mut out = [p + (p if p > 0 else 0) for p in ps]\n    return out\n"
+    );
 }
 
 #[test]

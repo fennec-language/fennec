@@ -107,6 +107,21 @@ impl Parser {
                  `Circle`",
             ));
         }
+        // `case count: int:`, with a type after the name as a parameter has one.
+        if let Pattern::Bind(name) = pattern
+            && self.at_p(Punct::Colon)
+            && let Tok::Name(ty) = self.peek_at(1)
+            && matches!((self.peek_at(2), self.peek_at(3)), (Tok::P(Punct::Colon), Tok::Newline))
+        {
+            let help = if BUILT_IN_TYPES.contains(&ty.as_str()) {
+                format!("ask with `is`, as `case {name} if {name} is {ty}:`")
+            } else {
+                format!("write `case {ty}:`: what's matched is a `{ty}` under it")
+            };
+            let span = self.tokens.get(self.pos + 1).map_or(start, |token| token.span);
+            let message = "a `case` has no type after a name";
+            return Err(Diagnostic::new(message, span).with_help(help));
+        }
         Ok(())
     }
 

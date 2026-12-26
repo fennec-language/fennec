@@ -11,7 +11,8 @@ use crate::executables::Running;
 use crate::executables::{FENNEC_DEADLINE, Within, runtime_built};
 
 use super::common::{
-    both_built, count, counts_of, fennec, folder, not_native_yet, outcome, printed_by, ready,
+    both_built, count, counts_of, fennec, folder, not_native_yet, outcome, printed_by,
+    prints_holding_nothing, ready,
 };
 
 /// Every program in the repository builds as native code, with nothing LLVM refuses: each example, kit and benchmark, `examples/proof` and `selfhost`. The examples
@@ -1057,4 +1058,51 @@ test \"this one goes too far\" for value: int:
     assert!(!said.contains("through LLVM and passes"), "{said}");
     std::fs::remove_dir_all(&dir)?;
     Ok(())
+}
+
+/// The build takes what a call gives a function's type parameters from the check, so one worked out
+/// inside a union's member, as `T` from a `list[int]` where a `list[T] | int` goes, builds.
+#[test]
+fn a_type_parameter_in_a_unions_member_is_built() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"
+struct Box[T]:
+    items: list[T] | int
+
+struct Pair[T]:
+    left: T
+    right: T
+
+def size[T](items: list[T] | int) -> int:
+    if items is int: return items
+    return len(items)
+
+def first[T](held: Pair[T] | str, other: T) -> T:
+    match held:
+        case Pair(left, _): return left
+        case _: return other
+
+def called[T](by: ((T) -> int) | int, item: T) -> int:
+    if by is int: return by
+    return by(item)
+
+def either[T](held: (list[T] | int)?) -> int:
+    if held is None: return -1
+    return size(held)
+
+def inner[T](items: list[T]) -> int: return size(items) + either(items)
+
+def main(stdout: Stdout):
+    some: list[str] | int = ["b"]
+    maybe: list[str]? = ["x", "y"]
+    stdout.print(Box([1]), Box(["a"]))
+    stdout.print(size([1, 2]), size(["a"]), size([None, 2]), size(some))
+    stdout.print(first(Pair(1, 2), 3), first(Pair("a", "b"), "c"), first("a", 4.5))
+    stdout.print(called((n) => n + 1, 4), called(9, "a"))
+    stdout.print(inner([1.5]), either(maybe))
+"#;
+    let wanted = "Box(items=[1]) Box(items=[\"a\"])\n2 1 2 1\n1 a 4.5\n5 9\n2 2\n";
+    prints_holding_nothing("a_unions_type_parameter", source, wanted)
 }

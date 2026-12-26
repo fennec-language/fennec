@@ -140,6 +140,10 @@ struct Parser:
     ## `export`: a method comes with its type. Like `old_mut`, they give one error.
     old_pub: list[Span]
     old_pub_top: list[bool]
+    ## Each expression written in brackets of its own, by its span, with the span its brackets
+    ## cover. The tree holds the expression alone, and what's built around it starts and ends at
+    ## its brackets.
+    bracketed: dict[Span, Span]
     pos = 0
     ## Set when an expression ended with an indented block (a `match`), so the statement
     ## holding it has no line ending of its own to consume.
@@ -158,6 +162,7 @@ struct Parser:
             old_mut_on=[],
             old_pub=[],
             old_pub_top=[],
+            bracketed={},
         )
 
     def current(self) -> Token:
@@ -178,6 +183,10 @@ struct Parser:
     def prev_span(self) -> Span:
         if self.pos > 0 and self.pos <= len(self.tokens): return self.tokens[self.pos - 1].span
         return self.span()
+
+    ## Where an expression is written, the brackets around it included.
+    def whole(self, expr: Expr) -> Span:
+        return self.bracketed.get(expr.span) else expr.span
 
     def advance(ref self) -> Token:
         token = self.current()

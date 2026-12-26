@@ -75,6 +75,15 @@ impl FnCx<'_> {
         (Signature { params, returns, ..signature.clone() }, chosen, given)
     }
 
+    /// Notes what a call to `key` gives the function's own type parameters, which its check's end
+    /// has to know: a parameter may say nothing of one, as `list[T] | str` doesn't, given a `str`.
+    pub(crate) fn note_given(&mut self, key: &str, given: &[(String, Type)], span: Span) {
+        let Some(entry) = self.checker.program.functions.get(key) else { return };
+        let own = given.iter().filter(|(name, _)| entry.def.generics.iter().any(|own| own.name == *name));
+        let own = own.map(|(_, ty)| ty.clone()).collect();
+        self.given_types.insert((span.start, span.end), own);
+    }
+
     /// Checks the types filled in fit their bounds. One not worked out yet is checked when
     /// the function's check ends.
     pub(crate) fn check_bounds(&mut self, chosen: Vec<Chosen>, span: Span) {
@@ -270,6 +279,46 @@ impl FnCx<'_> {
         fits
     }
 
+    /// Why a value of this type can't be saved for what it is or holds, whatever has the methods, and
+    /// what to do: an optional of an optional, a tuple holding a union, or a union whose members'
+    /// names don't tell them apart.
+    fn unsaved(&mut self, ty: &Type) -> Option<(String, String)> {
+        if let Type::Optional(inner) = ty
+            && matches!(**inner, Type::Optional(_))
+        {
+            return Some((
+                format!(
+                    "`{ty}` is an optional of an optional, which can't be saved: `null` can't tell `None` from an optional holding `None`"
+                ),
+                "save a struct or an enum that says which it is".to_owned(),
+            ));
+        }
+        if matches!(ty, Type::Named(_) | Type::Tuple(_)) {
+            return None;
+        }
+        // One a generic type holds has no union in its `T` where the type is written.
+        let unknown = std::cell::Cell::new(false);
+        let refused = |held: &Type| {
+            unknown.set(unknown.get() || *held == Type::Unknown);
+            crate::copies::tuple_with_union(held) || crate::saving::not_told_apart(held).is_some()
+        };
+        // Types that hold each other are each asked about, and each reaches all the others.
+        let mut seen = std::mem::take(&mut self.checker.asked.saved_whole);
+        let found = crate::copies::saved_inside(self.checker, ty, &refused, &mut seen);
+        if found.is_none() && !unknown.get() {
+            self.checker.asked.saved_whole = seen;
+        }
+        let found = found?;
+        let Some((why, help)) = crate::saving::not_told_apart(&found) else {
+            return Some((
+                format!("it holds `{found}`, a tuple holding a union, which can't be saved yet"),
+                "save it in a struct's field instead".to_owned(),
+            ));
+        };
+        let within = if found == *ty { String::new() } else { format!("it holds `{found}`, and ") };
+        Some((format!("{within}{why}"), help))
+    }
+
     pub(crate) fn fits_interface(&mut self, ty: &Type, interface: &str) -> Result<(), (String, String)> {
         // One of a tuple's items or a union's types can be a type parameter, which fits by its bounds.
         if matches!(ty, Type::Param(_)) {
@@ -277,24 +326,8 @@ impl FnCx<'_> {
         }
         if matches!(interface, "Serializable" | "Deserializable") {
             self.checker.saved_types.insert((self.key.clone(), ty.clone()));
-            if let Type::Optional(inner) = ty
-                && matches!(**inner, Type::Optional(_))
-            {
-                return Err((
-                    format!(
-                        "`{ty}` is an optional of an optional, which can't be saved: `null` can't tell `None` from an optional holding `None`"
-                    ),
-                    "save a struct or an enum that says which it is".to_owned(),
-                ));
-            }
-            // One a generic type holds has no union in its `T` where the type is written.
-            if matches!(ty, Type::Generic(..))
-                && let Some(tuple) = crate::copies::tuple_with_union(self.checker, ty, &mut Vec::new())
-            {
-                return Err((
-                    format!("it holds `{tuple}`, a tuple holding a union, which can't be saved yet"),
-                    "save it in a struct's field instead".to_owned(),
-                ));
+            if let Some(why) = self.unsaved(ty) {
+                return Err(why);
             }
         }
         // A tuple saves and loads as an array of its items, when each of them does (see
@@ -497,6 +530,7 @@ impl FnCx<'_> {
         // A method with type parameters, its type's or its own, is followed for growth as a
         // generic function is: `Boxed(value=[self.value]).grow(n - 1)` gives `T` a bigger type.
         if !given.is_empty() && span != Span::default() {
+            self.note_given(key, &given, span);
             let (names, types) = given.into_iter().unzip();
             let call = crate::generic_copies::Call {
                 caller: self.key.clone(),

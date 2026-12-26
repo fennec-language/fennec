@@ -388,6 +388,12 @@ match count:\n    case 1 or 2: pass
 match count:\n    case more when more > 2: pass
     Fennec doesn't have `when`
     write `if`, as `case count if count > 2:`
+match held:\n    case count: int:\n        pass
+    a `case` has no type after a name
+    ask with `is`, as `case count if count is int:`
+match held:\n    case round: Circle:\n        pass
+    a `case` has no type after a name
+    write `case Circle:`: what's matched is a `Circle` under it
 match held:\n    case {"a": x}: pass
     a `case` can't look inside a dict
     ask the dict for what it holds, as `found = scores.get("ann")`, and `match` that

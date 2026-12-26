@@ -191,7 +191,7 @@ struct PgReader:
         size = int32_at(self._data, self._at + 1)
         if size < 4 or size > LONGEST:
             fail .Failed(reason=f"the server sent a message {size} bytes long")
-        if size > LONGEST_SHORT and not (kind in LONG_KINDS):
+        if size > LONGEST_SHORT and kind not in LONG_KINDS:
             fail .Failed(
                 reason=f"the server sent a message of type {kind} {size} bytes long, and only rows, column and parameter lists, failures, notices, notifications, copied data and function results may be over {LONGEST_SHORT:,}",
             )
@@ -1044,7 +1044,7 @@ export struct PgDatabase:
                     send(self._conn, cleartext(held))?
                 case .AuthSasl(mechanisms=mechanisms):
                     if let_in or signing: fail out_of_turn("asked for SCRAM")
-                    if not ("SCRAM-SHA-256" in mechanisms):
+                    if "SCRAM-SHA-256" not in mechanisms:
                         fail .Failed(reason="the server doesn't offer SCRAM-SHA-256")
                     nonce = base64.encode(entropy.bytes(18))
                     scram = PgScram.started(needed(secret)?, nonce=nonce, user="")

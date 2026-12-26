@@ -5,7 +5,7 @@
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Module, Sources, Span, Stmt, StmtKind};
 
 use crate::Lint;
-use crate::rewrites::written;
+use crate::rewrites::raw;
 use crate::sizes::own_blocks;
 
 /// The item whose field a statement writes to: `units[at]` in `units[at].pos.x += 1`.
@@ -22,7 +22,7 @@ fn written_to(stmt: &Stmt) -> Option<&Expr> {
 /// The text of what a statement writes to, unless reading it calls something.
 fn place(stmt: &Stmt, sources: &Sources) -> Option<(Span, String)> {
     let span = written_to(stmt)?.span;
-    written(sources, span).filter(|text| !text.contains('(')).map(|text| (span, text))
+    raw(sources, span).filter(|text| !text.contains('(')).map(|text| (span, text))
 }
 
 pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {

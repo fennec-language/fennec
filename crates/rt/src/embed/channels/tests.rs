@@ -94,6 +94,153 @@ fn messages_come_out_in_order_and_a_full_or_empty_channel_times_out() {
     finish();
 }
 
+/// How many messages receivers have taken off `channel`'s queue ahead of time and not received yet.
+fn ahead(channel: i64) -> usize {
+    find(channel).unwrap().ahead.0.count.load(Ordering::SeqCst)
+}
+
+/// A receiver takes every message there is off the queue at once, and they count toward what the
+/// channel holds until they're received: whatever's sent and received, it's full, empty and in
+/// order when a plain queue of its size would be.
+#[test]
+fn it_holds_as_many_as_its_size_and_no_more_whatever_was_taken_ahead() {
+    begin();
+    let mut random = 7_u64;
+    let mut most_ahead = 0;
+    for size in 1..=9 {
+        let channel = channel_new(size);
+        let mut model = std::collections::VecDeque::new();
+        let mut full = 0;
+        for next in 0..if cfg!(miri) { 60 } else { 600 } {
+            random = random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            // More is sent than received for a while, then the other way round, and so on.
+            if (random >> 40) % 5 < if next / 30 % 2 == 0 { 3 } else { 2 } {
+                let sent = channel_send(channel, next, 0, 0);
+                if model.len() < usize::try_from(size).unwrap() {
+                    assert_eq!(sent, DONE, "{} of {size} held", model.len());
+                    model.push_back(next);
+                } else {
+                    assert_eq!(sent, TIMED_OUT, "it's full, holding {size}");
+                    full += 1;
+                }
+            } else {
+                assert_eq!(
+                    receive(channel, 0),
+                    model.pop_front().map_or((TIMED_OUT, 0), |next| (DONE, next))
+                );
+            }
+            most_ahead = most_ahead.max(ahead(channel));
+        }
+        assert!(full > 0, "a channel of {size} was never full");
+        channel_close(channel);
+        for next in model {
+            assert_eq!(receive(channel, FOREVER), (DONE, next), "it's drained in order");
+        }
+        assert_eq!(receive(channel, FOREVER), (CLOSED, 0));
+        channel_free(channel);
+    }
+    assert_eq!(most_ahead, 8, "all but the one received, of a channel of 9");
+    finish();
+}
+
+/// A sender asleep until there's room is woken by the next message received, though that one was
+/// taken off the queue ahead of time, before the sender came.
+#[test]
+fn a_sender_asleep_is_woken_when_a_message_taken_ahead_is_received() {
+    begin();
+    let channel = channel_new(3);
+    for message in 1..=3 {
+        assert_eq!(channel_send(channel, message, 0, 0), DONE);
+    }
+    assert_eq!(receive(channel, 0), (DONE, 1));
+    assert_eq!(ahead(channel), 2);
+    assert_eq!(channel_send(channel, 4, 0, 0), DONE, "there's room for the one received");
+    let sender = thread(move || channel_send(channel, 5, 0, PATIENCE));
+    until_asleep(channel, 1, 0);
+    assert_eq!(receive(channel, 0), (DONE, 2));
+    assert_eq!(sender.join().unwrap(), DONE, "it was woken well within its patience");
+    assert_eq!(ahead(channel), 1, "the queue wasn't emptied for it");
+    for message in 3..=5 {
+        assert_eq!(receive(channel, 0), (DONE, message));
+    }
+    channel_free(channel);
+    finish();
+}
+
+/// Four threads send and three receive through a channel of three, so senders find it full while a
+/// receiver works through what it took ahead: every message arrives once, and nobody's left asleep.
+#[test]
+fn many_senders_and_receivers_of_a_small_channel_are_each_woken() {
+    const SENDERS: i64 = 4;
+    const EACH: i64 = if cfg!(miri) { 60 } else { 1_500 };
+    begin();
+    let channel = channel_new(3);
+    let senders: Vec<_> = (0..SENDERS)
+        .map(|sender| {
+            thread(move || (0..EACH).all(|at| channel_send(channel, sender * EACH + at, 0, PATIENCE) == DONE))
+        })
+        .collect();
+    let receivers: Vec<_> = (0..3)
+        .map(|_| {
+            thread(move || {
+                let mut got = Vec::new();
+                loop {
+                    match receive(channel, PATIENCE) {
+                        (DONE, message) => got.push(message),
+                        (ended, _) => return (ended, got),
+                    }
+                }
+            })
+        })
+        .collect();
+    assert!(senders.into_iter().all(|sender| sender.join().unwrap()), "every send went");
+    channel_close(channel);
+    let mut got = Vec::new();
+    for receiver in receivers {
+        let (ended, messages) = receiver.join().unwrap();
+        assert_eq!(ended, CLOSED);
+        for sender in 0..SENDERS {
+            let from: Vec<_> = messages.iter().filter(|message| **message / EACH == sender).collect();
+            assert!(from.is_sorted(), "a receiver gets what one sender sent in order");
+        }
+        got.extend(messages);
+    }
+    got.sort_unstable();
+    assert_eq!(got, (0..SENDERS * EACH).collect::<Vec<_>>());
+    channel_free(channel);
+    finish();
+}
+
+/// Messages taken ahead stay the channel's: another receiver takes the next, and freeing the
+/// channel lets go of those nobody took, the blocks they hold too.
+#[test]
+fn messages_taken_ahead_are_any_receiver_s_and_go_with_the_channel() {
+    begin();
+    let before = blocks();
+    let channel = channel_new(4);
+    for text in ["one", "two", "three", "four"] {
+        let sent = list(&[text]);
+        assert_eq!(channel_send(channel, sent, 1, 0), DONE);
+        heap::free(sent);
+    }
+    let next = move || {
+        let (got, received) = receive(channel, PATIENCE);
+        assert_eq!(got, DONE);
+        let lines = lines(received);
+        with(|state| heap::release(state, u64::try_from(received).unwrap()));
+        lines
+    };
+    assert_eq!(next(), ["one"]);
+    assert_eq!(thread(next).join().unwrap(), ["two"]);
+    assert_eq!(channel_send(channel, 0, 0, 0), DONE);
+    let kept = find(channel).unwrap();
+    channel_free(channel);
+    assert!(held(&kept.ahead.0.messages).is_empty() && kept.queue().messages.is_empty());
+    assert_eq!(kept.ahead.0.count.load(Ordering::SeqCst), 0);
+    assert_eq!(blocks(), before);
+    finish();
+}
+
 #[test]
 fn a_closed_channel_is_drained_before_it_says_so_and_takes_no_more() {
     begin();

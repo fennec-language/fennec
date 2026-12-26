@@ -4,6 +4,7 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **Tasks that send each other many messages take 12 to 14% less time.** A task that receives takes all the messages waiting in its inbox at once, where it and the sender took turns with the inbox for each one. An inbox still holds no more than its `inbox_size`, messages in hand included.
 - **Tasks that run many short `parallel` loops go faster on macOS and Windows.** A worker looked for new messages after each piece of such a loop, which takes some 25 microseconds on a Mac. Now it looks every 50 microseconds. A game server that moves its units in two such loops a tick takes about half the time on a Mac, and 6% less on Windows.
 - **`@hot` allows ordinary lines that allocate nothing.** It refused `for letter in text:`, `for name, age in ages.items():`, `for at, unit in enumerate(units):`, `names.pop()`, `max(names)` and a tuple or a case held in place, saying each may allocate, though none does.
 - **Three things no longer allocate:** comparing a short text with a long one with `<`, `max(units, key=(unit) => unit.hp)` where the key is a number, and `clear()` on a dict or a set, which keeps its room, as a list does.

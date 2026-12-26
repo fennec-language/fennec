@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 
 use fennec_syntax::{
-    Diagnostic, Edit, Expr, ExprKind, FnDef, Item, Module, SourceToken, Sources, Span, Stmt, StmtKind,
+    Diagnostic, Edit, Expr, ExprKind, FnDef, Item, Module, Param, SourceToken, Sources, Span, Stmt, StmtKind,
     TokenKind,
 };
 
@@ -94,8 +94,18 @@ pub(crate) fn old_forms(module: &Module, checked: &crate::Checked) -> Vec<Diagno
 /// a field's or a method's, or as a type; where an f-string shows it, as `f"{sum=}"` does; or where
 /// the new name is written in the function already.
 pub(crate) fn add_reserved_rename_fixes(diagnostics: &mut [Diagnostic], module: &Module, sources: &Sources) {
-    let mut defs = Vec::new();
-    fennec_syntax::read::each_function(module, &mut |def| defs.push(def));
+    // Each function and test: where it is, the names of its parameters, and its statements.
+    let mut blocks = Vec::new();
+    fennec_syntax::read::each_function(module, &mut |def| {
+        blocks.push((def.span, names_of(&def.params), def.body.as_slice()));
+    });
+    for item in &module.items {
+        if let Item::Test(test) = item {
+            let mut params = names_of(&test.capabilities);
+            params.extend(names_of(&test.inputs));
+            blocks.push((test.span, params, test.body.as_slice()));
+        }
+    }
     let mut renamed = HashSet::new();
     for diagnostic in diagnostics.iter_mut() {
         let Some(fennec_syntax::Kind::ReservedLocal { name, instead }) = diagnostic.kind() else { continue };
@@ -105,34 +115,41 @@ pub(crate) fn add_reserved_rename_fixes(diagnostics: &mut [Diagnostic], module: 
         let (old, new) = (name.clone(), instead.clone());
         let (old, new) = (old.as_str(), new.as_str());
         let at = diagnostic.span.start;
-        let Some(def) = defs.iter().filter(|def| def.span.start <= at).max_by_key(|def| def.span.start)
+        let Some((span, params, body)) =
+            blocks.iter().filter(|(span, _, _)| span.start <= at).max_by_key(|(span, _, _)| span.start)
         else {
             continue;
         };
-        if !renamed.insert((def.span.start, old.to_owned())) || names_a_parameter(def, old) {
+        if !renamed.insert((span.start, old.to_owned()))
+            || params.contains(&old)
+            || names_a_parameter(body, old)
+        {
             continue;
         }
-        if let Some(edits) = renamed_in(sources, def.span, at, (old, new)) {
+        if let Some(edits) = renamed_in(sources, *span, at, (old, new)) {
             diagnostic.fixes = edits;
         }
     }
 }
 
-/// Whether `def`, or a function nested in it, has a parameter named `name`.
-fn names_a_parameter(def: &FnDef, name: &str) -> bool {
-    let mut found = def.params.iter().any(|param| param.name == name);
-    let mut nested = Vec::new();
-    statements(&def.body, &mut nested);
-    for stmt in nested {
-        if let StmtKind::Def(inner) = &stmt.kind {
-            found |= names_a_parameter(inner, name);
-        }
-    }
-    found
+fn names_of(params: &[Param]) -> Vec<&str> {
+    params.iter().map(|param| param.name.as_str()).collect()
 }
 
-/// The edits renaming `old` to `new` in the function whose header is at `def`. `None` when it can't
-/// be done safely, or when the function doesn't reach `at`, the refusal.
+/// Whether a function inside `body` has a parameter named `name`.
+fn names_a_parameter(body: &[Stmt], name: &str) -> bool {
+    let mut nested = Vec::new();
+    statements(body, &mut nested);
+    nested.iter().any(|stmt| match &stmt.kind {
+        StmtKind::Def(inner) => {
+            names_of(&inner.params).contains(&name) || names_a_parameter(&inner.body, name)
+        }
+        _ => false,
+    })
+}
+
+/// The edits renaming `old` to `new` in the function or test whose header is at `def`. `None` when
+/// it can't be done safely, or when the function doesn't reach `at`, the refusal.
 fn renamed_in(sources: &Sources, def: Span, at: u32, (old, new): (&str, &str)) -> Option<Vec<Edit>> {
     let (_, text, base) = sources.file_at(def)?;
     let fennec_syntax::IntoBraces { tokens, texts } = fennec_syntax::lex_into_braces(text)?;

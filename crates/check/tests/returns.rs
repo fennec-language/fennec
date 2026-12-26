@@ -383,6 +383,19 @@ fn fix_renames_a_local_named_after_a_builtin_through_its_function() {
     assert_eq!(reserved_renamed(program), dedent(expected));
 }
 
+/// A test's locals are renamed like a function's.
+#[test]
+fn fix_renames_a_local_in_a_test_too() {
+    assert_eq!(
+        reserved_renamed(
+            "def main():\n    pass\n\ntest \"adds\":\n    sum = 1 + 2\n    assert sum == 3\n\n\
+             test \"keeps\" for max: int:\n    assert max == max\n"
+        ),
+        "def main():\n    pass\n\ntest \"adds\":\n    total = 1 + 2\n    assert total == 3\n\n\
+         test \"keeps\" for max: int:\n    assert max == max\n"
+    );
+}
+
 /// Only the local is renamed: not a word like it in a text, those inside an f-string's braces among
 /// them. Where the name is written as a type, or an f-string shows it, the local keeps it, since a new
 /// one would change more than the name. A text's own lines at the left margin don't end the function.

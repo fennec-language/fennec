@@ -307,7 +307,8 @@ impl FnCx<'_> {
             // A `ref` names a field of one of an enum's cases, which the case is rebuilt from to
             // put it back: anything else has no such fields.
             let fields = owner.as_ref().and_then(|owner| self.enum_case_fields(owner, name));
-            if fields.is_none() {
+            // Over what a mistake left with no type, nothing more is said.
+            if fields.is_none() && self.checker.settled(ty) != Type::Unknown {
                 let message = format!(
                     "a `ref` case changes a field of one of an enum's cases, and this `match` is over {}",
                     a(&self.checker.settled(ty))

@@ -375,9 +375,10 @@ impl Program {
                 return;
             }
             Err(problem) => {
-                if let Some((_, alias)) = import.bound().next() {
-                    self.imports_mut(import.span).failed.insert(alias.to_owned());
-                }
+                // `import world.physics as motion` names the module itself.
+                let whole = import.alias.clone().unwrap_or_else(|| import.module.join("."));
+                let bound = import.bound().next().map_or(whole, |(_, alias)| alias.to_owned());
+                self.imports_mut(import.span).failed.insert(bound);
                 self.problems.push(problem);
                 return;
             }

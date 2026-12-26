@@ -1560,3 +1560,14 @@ fn a_name_whose_import_failed_is_told_of_once() {
         ]
     );
 }
+
+/// A `for ref` over copies is refused, and a `ref` case over one of them says nothing more.
+#[test]
+fn a_ref_case_over_what_a_refused_loop_gives_says_nothing_more() {
+    let program = "enum State:\n    Open\n    Held(by: list[int])\n\ndef free(ref tasks: dict[int, State]):\n    \
+        for ref task in tasks.values():\n        match task:\n            case .Held(ref by): by.clear()\n            \
+        case _: pass\n\ndef main():\n    pass\n";
+    let told = problems(program);
+    let first: Vec<&str> = told.iter().filter_map(|problem| problem.split(" @ ").next()).collect();
+    assert_eq!(first, ["`for ref` can't change what `.values()` gives: each is a copy"]);
+}

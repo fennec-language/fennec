@@ -73,8 +73,8 @@ fn with_comments(mut fixes: Vec<Edit>, sources: &Sources) -> Option<Vec<Edit>> {
     if !indent.trim().is_empty() {
         return None;
     }
-    let above: String = lost.iter().map(|comment| format!("{comment}\n{indent}")).collect();
-    first.text.insert_str(0, &above);
+    lost.push(std::mem::take(&mut first.text));
+    first.text = lost.join(&format!("\n{indent}"));
     Some(fixes)
 }
 

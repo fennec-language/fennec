@@ -162,15 +162,15 @@ fn fixed_beside_comments(source: &str, made: &dyn Fn(&str) -> bool) {
     let lints = found(source).unwrap_or_default();
     let plain_lints = lints.len();
     let plain = shape(&apply(source, lints, &made));
-    let lines: Vec<&str> = source.split_inclusive('\n').collect();
-    for (at, line) in lines.iter().enumerate() {
+    let rows: Vec<&str> = source.split_inclusive('\n').collect();
+    for (at, line) in rows.iter().enumerate() {
         let indent = line.len() - line.trim_start_matches(' ').len();
         let beside = format!("{}  # kept (\n", line.trim_end());
         let above = format!("{}# kept (\n{line}", " ".repeat(indent));
         for commented in [beside, above] {
-            let mut written = lines.clone();
-            written[at] = &commented;
-            let written = written.concat();
+            let put =
+                |(row, was): (usize, &&str)| if row == at { commented.clone() } else { (*was).to_owned() };
+            let written: String = rows.iter().enumerate().map(put).collect();
             if shape(&written) != shape(source) || !written.contains("# kept (") {
                 continue;
             }

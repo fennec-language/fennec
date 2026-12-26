@@ -377,6 +377,12 @@ struct Lexer:
                 span=one,
                 help="write `not done`",
             )
+        if character == "$" and self.char_at(start + 1) == "\"":
+            return Diagnostic(
+                message="a string has no `$` before it",
+                span=one,
+                help="text with values in it has an `f` before it: write `f\"{name} is {age}\"`",
+            )
         return Diagnostic(message=f"unexpected character `{character}`", span=one)
 
     ## A string in `'`s from character `start`: the text up to the closing `'` on its line, in
@@ -393,10 +399,18 @@ struct Lexer:
                 span=Span(start=self.offset(start), end=self.offset(at + 1)),
                 help=f"""write `"{text}"`""",
             )
+        before = self.chars[start - 1] if start > 0 else ""
+        shown = "f\"{name}\"" if before == "f" else "r\"\\d+\"" if before == "r" else "\"text\""
+        closed = at < len(self.chars) and self.chars[at] == "'"
+        mut marked = ""
+        if closed and "\"" in text:
+            marked = ", with a `\\` before each `\"` inside it"
+            if before == "r":
+                marked = ", or in `\"\"\"`s where it has a `\"` inside it"
         return Diagnostic(
             message="a string is written in double quotes",
             span=one,
-            help="""write it in `"`s, as `"text"`""",
+            help=f"write it in `\"`s, as `{shown}`{marked}",
         )
 
     ## Whether only spaces, tabs and `\r` come between character `at` and the line's end.

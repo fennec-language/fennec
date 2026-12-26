@@ -187,6 +187,11 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
         &["Thread", "spawn", "create_task", "gather"],
         "write `for item in parallel(items):`, or `with launch(() => work())?:` for one task beside a block",
     ),
+    (
+        "concurrent",
+        &["Receiver"],
+        "a task that reads from a channel takes the `Channel`, and loops over it, as `for job in jobs:`",
+    ),
     ("concurrent", &["Queue"], "use a `channel`: `with channel[Job](size=8) as jobs:`"),
     (
         "concurrent",

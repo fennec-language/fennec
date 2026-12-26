@@ -418,7 +418,7 @@ def interface_as_type(name: str, span: Span) -> Diagnostic:
     return Diagnostic(
         message=f"`{name}` is an interface, not a type",
         span=span,
-        help=f"take a type parameter that fits it, like `def f[T: {name}](items: list[T])`, or use an enum for a mix of types",
+        help=f"take a type parameter that fits it, like `def f[T: {name}](items: list[T])`, or name each type it may be with `|`, as `Circle | Square`: that has the methods they all have",
     )
 
 def wrong_type_args(written: TypeExpr, wanted: int) -> Diagnostic:
@@ -480,7 +480,7 @@ OTHER_TYPES = [
         "say each type it may be, as `int | str`, or take any with a type parameter, as `def shown[T](item: T) -> str:`",
     ),
     (
-        ["Callable", "function", "Function", "Fn", "FnMut", "FnOnce", "Func"],
+        ["Callable", "function", "Function", "Fn", "FnMut", "FnOnce", "Func", "func", "fn"],
         "write what it takes and what it gives back, as `(int) -> str`",
     ),
     (
@@ -497,6 +497,10 @@ OTHER_TYPES = [
         "declare your own with `error`, like `error Failed:` with a `why: str` field, or say which one, as `IoError`",
     ),
     (["datetime", "DateTime", "date", "Date"], "write `Time`, after `from std.time import Time`"),
+    (
+        ["Generator", "AsyncIterator", "AsyncGenerator"],
+        "write `Iterator[int]`, with what it yields in the brackets",
+    ),
     (["timedelta"], "write `Duration`, after `from std.time import Duration`"),
     (["Decimal"], "count in the smallest part with an `int`, as `pence: int`"),
     (["Json", "JSON"], "JSON is read into a type of your own, as `json.loads[Player](text)?`"),
@@ -509,6 +513,12 @@ def not_an_interface(bound: str, span: Span) -> Diagnostic:
             message="a union isn't an interface, so no type parameter is bound to one",
             span=span,
             help="say what its values do instead: `T: Number`, with an `interface Number:` that has a `def +(self, other: Self) -> Self`",
+        )
+    if bound in ["Number", "Numeric", "Num", "Real", "Add", "Mul"]:
+        return Diagnostic(
+            message=f"`{bound}` isn't an interface",
+            span=span,
+            help=f"write one that says what a number does here, as `interface {bound}:` with a `def +(self, other: Self) -> Self` under it",
         )
     return Diagnostic(
         message=f"`{bound}` isn't an interface",

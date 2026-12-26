@@ -1,6 +1,6 @@
 //! Unknown names, with hints for habits from other languages, and where names exist.
 
-use crate::{helps, in_main, problems, problems_as_written};
+use crate::{found_in, helps, in_main, problems, problems_as_written};
 
 #[test]
 fn unknown_names_are_reported_where_they_are_used() {
@@ -1250,7 +1250,7 @@ fn a_mistake_from_another_language_says_what_to_write() {
     assert_eq!(
         helps(query),
         [
-            "write `t` before its quotes, as `t\"select * from notes\"`: a value in its `{}`s stays apart from the text"
+            "write `t` before its quotes, in place of an `f`, as `t\"select * from notes\"`: a value in its `{}`s stays apart from the text"
         ]
     );
     let find = "def find(n: int) -> int fails InvalidValue:\n    if n > 1:\n        return InvalidValue(\"many\")\n    return n\n";
@@ -1382,7 +1382,10 @@ fn a_mistake_with_a_type_that_has_cases_names_its_cases() {
             "def go(shape: Shape) -> int:\n    return shape.edge\n",
             "get them with `match`, like `case .Round(size, edge):`",
         ),
-        ("def go(shape: Shape) -> str:\n    return shape.name\n", "write `str(value)` for the case as text"),
+        (
+            "def go(shape: Shape) -> str:\n    return shape.name\n",
+            "write `str(value)` for the case as text, as `Color.Red`: for other words, write a method with a `match`",
+        ),
         (
             "def go(side: Side) -> int:\n    return side.value\n",
             "its cases hold nothing: `match` it, or write a method that gives what each stands for",
@@ -1570,4 +1573,198 @@ fn a_ref_case_over_what_a_refused_loop_gives_says_nothing_more() {
     let told = problems(program);
     let first: Vec<&str> = told.iter().filter_map(|problem| problem.split(" @ ").next()).collect();
     assert_eq!(first, ["`for ref` can't change what `.values()` gives: each is a copy"]);
+}
+
+/// One `mut` or `ref` missing, however many lines need it, and the same of a name never made and of a
+/// type parameter's bound.
+#[test]
+fn what_one_word_cures_is_told_once() {
+    let once = [
+        (
+            "def main():\n    total = 0\n    total += 1\n    total += 2\n    total = 3\n",
+            "`total` isn't mut @ total",
+        ),
+        (
+            "def add(names: list[str]):\n    names.append(\"a\")\n    names.append(\"b\")\n",
+            "`names` isn't `ref` @ names",
+        ),
+        (
+            "def main(stdout: Stdout):\n    total += 1\n    total += 2\n    stdout.print(total)\n",
+            "`total` doesn't exist yet @ total",
+        ),
+        ("def twice[T: Number](n: T) -> T: return n + n * n\n", "`Number` isn't an interface @ Number"),
+    ];
+    for (text, problem) in once {
+        assert_eq!(problems(text), [problem], "{text}");
+    }
+    let helped = [
+        (
+            "def main(stdout: Stdout):\n    total += 1\n    stdout.print(total)\n",
+            "make it on a line above this one, as `mut total = ...`",
+        ),
+        (
+            "def twice[T: Number](n: T) -> T: return n + n\n",
+            "write one that says what a number does here, as `interface Number:` with a `def +(self, other: Self) -> Self` under it",
+        ),
+        ("def main():\n    launch_all()\n", "write it, as `def launch_all(...):`, or check the spelling"),
+        ("error Lost:\n    pass\n\ndef find() fails Lost:\n    fail Lost\n", "make one with `Lost()`"),
+        (
+            "def first(names: list[str], n: int?) -> str:\n    if n == None: return \"\"\n    return names[n]\n",
+            "`n == None` above only compares: a check that's known after it is written `n is None`",
+        ),
+    ];
+    for (text, help) in helped {
+        assert_eq!(helps(text), [help], "{text}");
+    }
+}
+
+/// A type that's refused would have said whether what's given goes together, so that isn't told too.
+#[test]
+fn what_a_refused_type_holds_isnt_told_of_as_a_mix() {
+    let program = |body: &str| {
+        format!(
+            "interface Shape:\n    def area(self) -> float\n\n\
+             struct Disc:\n    size: float\n\n    def area(self) -> float: return self.size\n\n\
+             struct Tile:\n    side: float\n\n    def area(self) -> float: return self.side\n\n{body}"
+        )
+    };
+    let refused = [
+        ("SHAPES: list[Shape] = [Disc(1), Tile(2)]\n", "`Shape` is an interface, not a type @ Shape"),
+        (
+            "def main():\n    _shapes: list[Shape] = [Disc(1), Tile(2)]\n",
+            "`Shape` is an interface, not a type @ Shape",
+        ),
+        (
+            "def main():\n    _shapes: dict[str, Nope] = {\"a\": Disc(1), \"b\": Tile(2)}\n",
+            "`Nope` isn't a type @ Nope",
+        ),
+    ];
+    for (body, problem) in refused {
+        assert_eq!(problems(&program(body)), [problem], "{body}");
+    }
+    // One with a type that's known is told of as before.
+    let mixed = program("def main():\n    _shapes = [Disc(1), Tile(2)]\n");
+    assert_eq!(problems(&mixed), ["this list mixes a Disc and a Tile @ [Disc(1), Tile(2)]"]);
+    assert_eq!(
+        helps("def first[T](items: list[T]) -> T | None:\n    return items[0] if len(items) > 0 else None\n"),
+        ["write `T?`: an optional says it can be missing"]
+    );
+}
+
+/// A failure kept in a name is told once, with the call that made it, and not at each line that
+/// uses the name.
+#[test]
+fn a_failure_kept_in_a_name_is_told_where_its_made() {
+    let kept = "def main(stdout: Stdout):\n    count = int.parse(\"3\")\n    if count > 2: stdout.print(count)\n    total = count + 1\n    stdout.print(total)\n";
+    let help = "`count` holds what `int.parse(\"3\")` gives, which can fail: write `int.parse(\"3\")?` there to pass the failure up, or handle it there with `except why:` and a block that uses `why`";
+    assert_eq!(problems(kept), ["this is the result of something that can fail @ count"]);
+    assert_eq!(helps(kept), [help]);
+    // On a `match`'s last line it's told there, and not over the whole `match`.
+    let last = "error Lost:\n    pass\n\ndef find(at: int) fails Lost:\n    if at > 1: fail Lost()\n\ndef main(stdout: Stdout):\n    match 1:\n        case 1: stdout.print(1)\n        case _: find(2)\n";
+    assert_eq!(problems(last), ["this can fail, but nothing handles it @ find(2)"]);
+}
+
+/// What's read from a dict with `get` is a copy, so changing it is told where to change instead.
+#[test]
+fn a_copy_got_from_a_dict_names_its_place() {
+    let text = "struct Item:\n    stock: int\n\nstruct Shop:\n    items: dict[str, Item]\n\n    def sell(ref self, sku: str):\n        item = self.items.get(sku)\n        if item is None: return\n        item.stock -= 1\n";
+    assert_eq!(
+        helps(text),
+        [
+            "to change `self`: write to `self.items[sku].stock`, or name the place with `ref item = self.items[sku]`"
+        ]
+    );
+}
+
+/// A default that says its type has the type before it taken out, and keeps its enum's name, which
+/// is then all that says it.
+#[test]
+fn a_default_whose_type_isnt_needed_keeps_its_enums_name() {
+    let level = "enum Level:\n    Low\n    High\n\n";
+    let told = "`level` takes its type from its default, so `: Level` isn't needed @ Level";
+    let field = format!("{level}struct Task:\n    level: Level = Level.Low\n");
+    assert_eq!(problems(&field), [told]);
+    let param = format!("{level}def ranked(level: Level = Level.Low) -> Level: return level\n");
+    assert_eq!(problems(&param), [told]);
+}
+
+/// Where one of std's values comes from, and what a program's own type of a capability's name hides.
+#[test]
+fn a_clock_is_where_the_time_is_told_to_come_from() {
+    let told = [
+        (
+            "from std.time import Instant\n\ndef main():\n    _ = Instant.now()\n",
+            "a clock gives one: write `clock.now()`, and take `clock: Clock` in `main`'s parameters",
+        ),
+        (
+            "from std.time import Time\n\ndef main():\n    _ = Time.now()\n",
+            "a clock says what time it is: write `clock.time()`, and take `clock: Clock` in `main`'s parameters",
+        ),
+        (
+            "interface Clock:\n    def now(self) -> int\n\ndef main(clock: Clock):\n    _ = clock.now()\n",
+            "the `Clock` here is this program's own, and hides the one `main` is given: give it another name",
+        ),
+        (
+            "def main(stdout: Stdout):\n    ages = {\"a\": 1}\n    stdout.print(next(iter(ages)))\n",
+            "a `for` takes the items one at a time: for the first alone, write a `for` with a `return` or a `break` in it, or `items[0]` for a list's and `list(ages)[0]` for a dict's",
+        ),
+    ];
+    for (text, help) in told {
+        assert_eq!(helps(text), [help], "{text}");
+    }
+}
+
+/// A name one module of std exports is imported by `fennec fix`: in the line the file has for that
+/// module, or on a new one under its last import.
+#[test]
+fn a_missing_import_is_a_fix() {
+    let use_it = "def main(stdout: Stdout):\n    stdout.print(Counter.of([1, 1]))\n";
+    let fixed = |text: &str| {
+        let Ok(Err(problems)) = found_in(text) else { return None };
+        fennec_syntax::apply_fixes(text, 0, &problems)
+    };
+    let from = "from std.collections import Deque\nfrom std import json\n\nONE = json.dumps(1)\n\n";
+    let expected = from.replace("Deque", "Deque, Counter");
+    assert_eq!(fixed(&format!("{from}{use_it}")), Some(format!("{expected}{use_it}")));
+    let other = "from std import json\n\nONE = json.dumps(1)\n\n";
+    let expected = other.replace("json\n\nONE", "json\nfrom std.collections import Counter\n\nONE");
+    assert_eq!(fixed(&format!("{other}{use_it}")), Some(format!("{expected}{use_it}")));
+    assert_eq!(fixed(use_it), None);
+}
+
+/// A case written by a name that isn't there is told once, and not again as one that's left out.
+#[test]
+fn a_misspelled_case_isnt_told_of_as_left_out() {
+    let text = "enum Color:\n    Red\n    Blue\n\ndef shown(color: Color) -> int:\n    match color:\n        case .Red: return 1\n        case .Bleu: return 2\n";
+    let said = problems(text);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said.iter().all(|one| one.starts_with("`Color` has no case called `Bleu`")), "{said:?}");
+}
+
+/// What gives back nothing, what can't change at all, and how many a builtin takes, each told once
+/// and with what to write.
+#[test]
+fn what_gives_nothing_and_what_never_changes_say_so() {
+    let told = [
+        (
+            "mut xs = [3, 1]\n    xs.sort().reverse()",
+            "this calls `reverse` on what gives back nothing @ xs.sort().reverse()",
+            "call each on a line of its own",
+        ),
+        (
+            "text = \"abc\"\n    text[0] = \"x\"",
+            "a `str` can't be changed in place @ text[0]",
+            "make a new one and give it to `text`, as `text = \"x\" + text[1:]`",
+        ),
+        (
+            "stdout.print(round(2.5, 1, 3))",
+            "`round` takes 1 to 2 arguments, but this gives it 3 @ 3",
+            "it's written `round(x: float) -> int` or `round(x: float, places: int) -> float`",
+        ),
+    ];
+    for (line, problem, help) in told {
+        let text = format!("def main(stdout: Stdout):\n    {line}\n");
+        assert_eq!(problems(&text), [problem], "{line}");
+        assert_eq!(helps(&text), [help], "{line}");
+    }
 }

@@ -4,7 +4,7 @@ error: `dict` doesn't exist
 10 |     stdout.print(dict(pairs), tuple(pairs), frozenset(pairs))
    |                  ^^^^
    |
-   = help: write it out, as `{"ada": 36}`, or make one from pairs, as `{key: value for key, value in pairs}`
+   = help: write it out, as `{"ada": 36}`, or make one from pairs, as `{key: value for key, value in pairs}`: an empty one is `dict[str, int]()`
 
 error: `tuple` doesn't exist
   --> examples/errors/python_spellings.fen:10:31
@@ -29,14 +29,6 @@ error: `map` doesn't exist
    |                  ^^^
    |
    = help: write a comprehension, as `[changed(item) for item in items]`
-
-error: `str` can only be called
-  --> examples/errors/python_spellings.fen:11:22
-   |
-11 |     stdout.print(map(str, pairs), filter(None, pairs))
-   |                      ^^^
-   |
-   = help: call it, like `str(...)`, or pass an arrow function that calls it
 
 error: `filter` doesn't exist
   --> examples/errors/python_spellings.fen:11:35

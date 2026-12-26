@@ -75,6 +75,7 @@ impl FnCx<'_> {
         let expected = written.and_then(|written| cx.written_type(written));
         let actual = match &expected {
             Some(expected) => cx.expr_as(value, expected),
+            None if written.is_some() => cx.expr_untyped(value),
             None => cx.expr(value),
         };
         let ty = match written {

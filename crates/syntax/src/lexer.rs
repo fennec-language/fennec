@@ -421,8 +421,22 @@ impl Lexer<'_> {
                         Span::new(start, start + close + 2).shifted(self.base),
                     )
                     .with_help(format!("write `\"{text}\"`")),
-                    _ => Diagnostic::new("a string is written in double quotes", one)
-                        .with_help("write it in `\"`s, as `\"text\"`"),
+                    _ => {
+                        let before = self.source.get(..start).unwrap_or("");
+                        let shown = match before.chars().next_back() {
+                            Some('f') => "f\"{name}\"",
+                            Some('r') => "r\"\\d+\"",
+                            _ => "\"text\"",
+                        };
+                        let inside = quoted.is_some_and(|(_, text)| text.contains('"'));
+                        let marked = match inside {
+                            false => "",
+                            true if before.ends_with('r') => ", or in `\"\"\"`s where it has a `\"` inside it",
+                            true => ", with a `\\` before each `\"` inside it",
+                        };
+                        Diagnostic::new("a string is written in double quotes", one)
+                            .with_help(format!("write it in `\"`s, as `{shown}`{marked}"))
+                    }
                 }
             }
             '\\' if after.trim_start_matches([' ', '\t', '\r']).chars().next().is_none_or(|next| next == '\n') => {
@@ -446,6 +460,9 @@ impl Lexer<'_> {
             '!' => Diagnostic::new("Fennec writes `not`, not `!`", one).with_help("write `not done`"),
             '`' => Diagnostic::new("a string is written in double quotes", one)
                 .with_help("write it in `\"`s, as `\"text\"`, with an `f` before it to put values in, as `f\"{name}\"`"),
+            '$' if rest.starts_with("$\"") => {
+                Diagnostic::new("a string has no `$` before it", one).with_help("text with values in it has an `f` before it: write `f\"{name} is {age}\"`")
+            }
             '\u{201c}' | '\u{201d}' => Diagnostic::new(format!("a string is written in `\"`s, not `{c}`"), one)
                 .with_help("curly quotes come from an app that writes them for you: type these as `\"`"),
             _ => match unseen(c) {

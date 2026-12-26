@@ -204,7 +204,7 @@ elif ready:
     put it right after the `if`'s lines, as far in as the `if` is
 else:
     this `else` has no `if` above it
-    put it right after the `if`'s lines, as far in as the `if` is
+    put it right after the `if`'s lines, as far in as the `if` is; a loop has none, so a name set before its `break` says which way it ended
 import json
     an import goes at the top of the file
     move it above everything that isn't an import
@@ -246,7 +246,7 @@ if count = 3:
     write `==`, as `if count == 3:`
 while left = 3:
     `=` gives a name its value, and `==` compares
-    write `==`, as `if count == 3:`
+    write `==` to compare, or give a name its value inside the loop: `while True:`, then `line = ...`, and `break` where there's no more
 if ready: pass else: pass
     an `if`'s `else` goes on a line of its own
     put `else:` under the `if`, as far in as the `if` is
@@ -538,3 +538,105 @@ count = int.parse(text) except InvalidValue() as why: 0
 columns = list(zip(*rows))
     Fennec doesn't unpack with `*`
     to turn rows into columns, write `[[row[at] for row in rows] for at in range(len(rows[0]))]`
+for count in [1, 2] if count > 1: pass
+    a loop's line has no `if`
+    write it on a line of its own under the `for`, as `if x > 1:`
+if 1 > 3 and < 10: pass
+    a comparison has a value on each side
+    name it again, as `count > 3 and count < 10`, or ask both at once, as `3 < count < 10`
+if 1 == 3 then: pass
+    Fennec doesn't have `then`
+    write `:`, as `if count == 3:`
+while (1 == 3) count += 1
+    what a line does goes after a `:`
+    write `:` after the `)`, as `if count == 3:`
+repeat 5: pass
+    Fennec doesn't have `repeat`
+    write `for _ in range(3):`
+wait = 5 seconds
+    a length of time has its unit right after the number
+    write `200ms`, `5s`, `10min` or `2h`
+stdout.print($"{count} items")
+    a string has no `$` before it
+    text with values in it has an `f` before it: write `f"{name} is {age}"`
+^def show(value: int or str): pass
+    a type that's one of several has `|` between them
+    write `int | str`
+^def read() -> int or str: pass
+    a type that's one of several has `|` between them
+    write `int | str`
+^test "adds" for count in [1, 2]:\n    assert count > 0
+    parameter `count` needs a type
+    a test's `for` gives it values of a type, picked at random, as `for count: int`: for some of your own, write a `for` loop in it
+plan = json.loads(text) as Plan
+    a value isn't made another type with `as`
+    say what to read where it's read, as `json.loads[Player](text)?`, and ask which type a value is with `is`, as `if unit is Archer:`
+stdout.print(type(unit).__name__)
+    Fennec doesn't have `__name__`
+    a value doesn't tell its type's name: write a `match` with a `case` for each type, or give each a method that says it
+^@serialize\nstruct Plan:\n    name: str
+    an annotation goes above a field or a `def`
+    take it off: a type has nothing above it, and `json.dumps(unit)` saves one as it is
+tag = f'<b id="{name}">'
+    a string is written in double quotes
+    write it in `"`s, as `f"{name}"`, with a `\` before each `"` inside it
+tag = 'say "hi"'
+    a string is written in double quotes
+    write it in `"`s, as `"text"`, with a `\` before each `"` inside it
+match [1, 2]:\n    case [first, ...]: pass
+    Fennec doesn't have `...`
+    write `*rest` for the others, or `*_`, as `case [first, *rest]:`
+line = r'(\w+) "x"'
+    a string is written in double quotes
+    write it in `"`s, as `r"\d+"`, or in `"""`s where it has a `"` inside it
+^struct Money:\n    cents: int\n\n    def __next__(self) -> int: return 1
+    Fennec doesn't have `__next__`
+    write `def iter(self) -> Iterator[T]` that gives each item with `yield`, which `for item in x` calls
+^struct Money:\n    cents: int\n\n    def __setitem__(self) -> int: return 1
+    Fennec doesn't have `__setitem__`
+    write `def []=(ref self, at: int, value: T)`, which `x[at] = value` calls
+^struct Money:\n    cents: int\n\n    def __new__(self) -> int: return 1
+    Fennec doesn't have `__new__`
+    a `struct` is made from its fields alone: check them or work one out in a `def` with no `self` that gives one back, as `Store.open(path)`
+^struct Money:\n    cents: int\n\n    def __ne__(self) -> int: return 1
+    Fennec doesn't have `__ne__`
+    `!=` comes from `def ==(self, other: T) -> bool`: write that one alone
+^struct Money:\n    cents: int\n\n    def __ge__(self) -> int: return 1
+    Fennec doesn't have `__ge__`
+    `<=`, `>` and `>=` come from `def <(self, other: T) -> bool`: write that one alone
+^struct Money:\n    cents: int\n\n    def __imul__(self) -> int: return 1
+    Fennec doesn't have `__imul__`
+    `x += y` comes from `def +(self, other: T) -> T`, which gives back a new value, and the others do as it does
+^struct Money:\n    cents: int\n\n    def __hash__(self) -> int: return 1
+    Fennec doesn't have `__hash__`
+    a `dict` and a `set` find a value by its fields: take out `__hash__`
+^struct Money:\n    cents: int\n\n    def __bool__(self) -> int: return 1
+    Fennec doesn't have `__bool__`
+    an `if` takes a bool alone: ask with a method that has a name, as `if cart.is_empty():`
+^struct Money:\n    cents: int\n\n    def __neg__(self) -> int: return 1
+    Fennec doesn't have `__neg__`
+    write a method with a name, as `def negated(self) -> T`
+^struct Money:\n    cents: int\n\n    def __call__(self) -> int: return 1
+    Fennec doesn't have `__call__`
+    a value can't be called: give the method a name, as `rule.check(x)`
+^struct Money:\n    cents: int\n\n    def !=(self, other: Money) -> bool: return True
+    a type doesn't define `!=`
+    `!=` comes from `def ==(self, other: T) -> bool`: write that one alone
+^struct Money:\n    cents: int\n\n    def <=(self, other: Money) -> bool: return True
+    a type doesn't define `<=`
+    `<=`, `>` and `>=` come from `def <(self, other: T) -> bool`: write that one alone
+^struct Money:\n    cents: int\n\n    def +=(self, other: Money) -> bool: return True
+    a type doesn't define `+=`
+    `x += y` comes from `def +(self, other: T) -> T`, which gives back a new value, and the others do as it does
+^struct Money:\n    cents: int\n\n    def and(self, other: Money) -> bool: return True
+    a type doesn't define `and`
+    give the method a name, as `def joined(self, other: T) -> T`
+^def (x: int) -> int:\n    return x
+    a function has a name
+    write it after `def`, as `def area(self) -> float:`, or an arrow for one with no name, as `x => x + 1`
+page = await net.get("a")
+    Fennec doesn't have `await`
+    take it out: a call waits where it's written, and `launch` runs work beside it
+while line = next_line():\n        pass
+    `=` gives a name its value, and `==` compares
+    write `==` to compare, or give a name its value inside the loop: `while True:`, then `line = ...`, and `break` where there's no more

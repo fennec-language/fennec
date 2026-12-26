@@ -435,7 +435,6 @@ fn methods_that_change_their_value_need_a_mut_place() {
         [
             "`enemy` isn't mut @ enemy",
             "`take_damage` changes its value, so call it on something held in a mut name @ Enemy()",
-            "`enemy` isn't mut @ enemy",
         ]
     );
 }

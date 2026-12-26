@@ -126,7 +126,7 @@ fn an_interface_is_not_a_type() {
     assert_eq!(
         helps(&format!("{SHAPES}\ndef f(shape: list[Shape]):\n    pass\n")),
         [
-            "take a type parameter that fits it, like `def f[T: Shape](items: list[T])`, or use an enum for a mix of types"
+            "take a type parameter that fits it, like `def f[T: Shape](items: list[T])`, or name each type it may be with `|`, as `Circle | Square`: that has the methods they all have"
         ]
     );
 }

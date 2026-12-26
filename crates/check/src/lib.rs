@@ -428,6 +428,8 @@ fn as_written(
     names: &BTreeMap<String, String>,
     module: &Module,
 ) -> Vec<Diagnostic> {
+    messages::told_once(&mut problems, module);
+    messages::with_imports_added(&mut problems, module);
     messages::with_nones_named(&mut problems, module);
     for problem in &mut problems {
         problem.message = without_hidden(&problem.message);

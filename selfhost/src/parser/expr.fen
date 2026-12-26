@@ -127,6 +127,12 @@ extend Parser:
                     help="write `[x for x in items if x > 1]`",
                 )
             if not self.eat_keyword("else"):
+                if self.line_word() == "for" and self.at_punct(":"):
+                    fail Diagnostic(
+                        message="a loop's line has no `if`",
+                        span=self.span(),
+                        help="write it on a line of its own under the `for`, as `if x > 1:`",
+                    )
                 fail Diagnostic(
                     message="a conditional expression needs `else`",
                     span=self.span(),

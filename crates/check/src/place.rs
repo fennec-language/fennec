@@ -182,6 +182,28 @@ impl FnCx<'_> {
         }
     }
 
+    /// The place `value` copies what it gives from, as it's written: `units[at]`, `shop.first`, or
+    /// `ages[name]` for `ages.get(name)`.
+    fn read_as_copy(&mut self, value: &Expr) -> Option<String> {
+        let known = |place: &Expr| root(place).is_some_and(|from| self.lookup(from).is_some());
+        match &value.kind {
+            ExprKind::Index { .. } | ExprKind::Attr { .. } if known(value) => {
+                Some(crate::loops::place_text(value))
+            }
+            ExprKind::Call { callee, args } => {
+                let (ExprKind::Attr { object, name, .. }, [key]) = (&callee.kind, args.as_slice()) else {
+                    return None;
+                };
+                let of_a_dict = name == "get"
+                    && known(object)
+                    && matches!(self.declared_type_of(object), Some(Type::Dict(..)));
+                let key = fennec_syntax::short_index(&key.value).filter(|_| of_a_dict)?;
+                Some(format!("{}[{key}]", crate::loops::place_text(object)))
+            }
+            _ => None,
+        }
+    }
+
     /// How to change what `target = units[at]` read from, when `target.health` can't change.
     fn write_it_there(&self, name: &str, expr: &Expr) -> Option<String> {
         if self.origin(name) != Some(Origin::Local) {
@@ -224,14 +246,14 @@ impl FnCx<'_> {
         match &target.kind {
             ExprKind::Name(name) => {
                 if !declare_mut
-                    && matches!(value.kind, ExprKind::Index { .. } | ExprKind::Attr { .. })
                     && self.lookup(name).is_none()
-                    && root(value).is_some_and(|from| self.lookup(from).is_some())
+                    && let Some(from) = self.read_as_copy(value)
                 {
-                    self.read_from.insert(name.clone(), crate::loops::place_text(value));
+                    self.read_from.insert(name.clone(), from);
                 }
                 let ty = match &self.expected_by_name(name, op, value, written) {
                     Some(expected) => self.expr_as(value, expected),
+                    None if written.is_some() => self.expr_untyped(value),
                     None => match self.lookup(name).filter(|_| op == Some(BinOp::Add)) {
                         Some((held, _)) => self.added(&held, value),
                         None => self.expr(value),
@@ -602,7 +624,10 @@ impl FnCx<'_> {
         let existing = self.lookup(name);
         match (existing, op) {
             (Some((_, changes)), _) if declare_mut => self.declared_again(name, changes, span),
-            (None, Some(_)) => self.error(Diagnostic::new(format!("`{name}` doesn't exist yet"), span)),
+            (None, Some(_)) => {
+                let help = format!("make it on a line above this one, as `mut {name} = ...`");
+                self.error(Diagnostic::new(format!("`{name}` doesn't exist yet"), span).with_help(help));
+            }
             (None, None) => self.declare_assigned(name, ty.clone(), declare_mut, span),
             (Some((_, false)), _) => self.error(self.cannot_change(name, span)),
             (Some((current, true)), Some((op, value))) => {

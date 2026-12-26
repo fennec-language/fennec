@@ -254,6 +254,15 @@ pub fn builtin(name: &str) -> Option<&'static Builtin> {
     BUILTINS.iter().find(|builtin| builtin.name == name)
 }
 
+/// How the builtin `name` is written, as an editor shows it: `round(x: float) -> int` says what each
+/// argument is.
+fn written(name: &str, arity: (usize, usize)) -> String {
+    match builtin(name) {
+        Some(known) if !known.forms.is_empty() => known.signatures().collect::<Vec<_>>().join("` or `"),
+        _ => signature_of(name, &[], arity),
+    }
+}
+
 /// The names of the functions the language provides everywhere, called bare, as `round` and `len`.
 pub(crate) fn names() -> impl Iterator<Item = &'static str> {
     BUILTINS.iter().map(|builtin| builtin.name)
@@ -744,6 +753,7 @@ impl FnCx<'_> {
         // `items.sort()` compares the items with `<`, as `sorted(items)` does, unless `key=` says
         // what to compare.
         if let (Type::List(item), "sort") = (ty, name)
+            && plain.is_empty()
             && !args.iter().any(|arg| arg.name.as_deref() == Some("key"))
         {
             self.needs_order(name, item, Some(object), span);
@@ -907,7 +917,8 @@ impl FnCx<'_> {
             if name == "modify" {
                 self.changer = Some((arg.value.span.start, arg.value.span.end));
             }
-            let ty = self.called_as(name, arg, receives, goes);
+            let compares = compares_two(name, arg);
+            let ty = self.called_as(name, arg, compares.as_deref().unwrap_or(receives), goes);
             match arg.name.as_deref() {
                 Some("key") if !named.contains(&"key") => self.takes_no_key(name, span),
                 // A key refused already, as one that changes a name around it, is said once.
@@ -1082,8 +1093,7 @@ impl FnCx<'_> {
             return ty;
         }
         if plain.len() < low || plain.len() > high {
-            let mut problem =
-                wrong_count(name, &signature_of(name, &[], (low, high)), (low, high), &plain, span);
+            let mut problem = wrong_count(name, &written(name, (low, high)), (low, high), &plain, span);
             if name == "enumerate" {
                 problem.help = Some(COUNTS_FROM_0.to_owned());
             }
@@ -1857,6 +1867,17 @@ fn endless(value: &Expr) -> Option<(&'static str, Span)> {
         _ => return None,
     };
     Some((named, value.span))
+}
+
+/// What a way to compare two items is given, as other languages' sorts take one: `sort` has no
+/// place for it, and nothing more is said of what it does.
+fn compares_two(name: &str, arg: &Arg) -> Option<Vec<Type>> {
+    match &arg.value.kind {
+        ExprKind::Lambda { params, .. } if name == "sort" && arg.name.is_none() => {
+            Some(vec![Type::Unknown; params.len()])
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]

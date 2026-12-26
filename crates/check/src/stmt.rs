@@ -576,7 +576,7 @@ impl FnCx<'_> {
         self.merge(&paths);
         let ty = if otherwise.is_some() && used && !values.is_empty() {
             self.whole_beside_floats(&written, &mut values);
-            self.join_or_report(&values, span, "the branches of this `if` give")
+            self.join_paths(&written, &values, span, "the branches of this `if` give")
         } else {
             Type::Unit
         };

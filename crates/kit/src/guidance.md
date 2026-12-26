@@ -77,7 +77,7 @@ def main(stdout: Stdout):
 
 - A `def` ending in a bare value doesn't give it back. Write `return`.
 - `else` after a call that can fail is a compile error. Write `except why:` and use `why`, or `?` to pass it on.
-- An interface can be a parameter's type, as `def total(shape: Shape)`, but not inside another type: `list[Shape]` is refused. Take a type parameter that fits it, `def largest[S: Shape](shapes: list[S])`, or use an enum for a mix of types.
+- An interface can be a parameter's type, as `def total(shape: Shape)`, but not inside another type: `list[Shape]` is refused. Take a type parameter that fits it, `def largest[S: Shape](shapes: list[S])`, or name each type it may be with `|`, as `Circle | Square`: that has the methods they all have.
 - There's no `const`. A constant is a name at the top level of a file: `LIMIT = 10`.
 - A property test's inputs follow `for`: `test "stays in range" for value: int:`.
 - Indent with spaces. Tabs aren't allowed.

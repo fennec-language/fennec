@@ -40,7 +40,7 @@ pub(crate) fn method_help(ty: &Type, method: &str) -> Option<String> {
 }
 
 /// What other languages ask an iterator for with `next`.
-const ONE_AT_A_TIME: &str = "a `for` takes the items one at a time: for the first alone, write a `for` with a `return` or a `break` in it, or `items[0]` for a list's";
+const ONE_AT_A_TIME: &str = "a `for` takes the items one at a time: for the first alone, write a `for` with a `return` or a `break` in it, or `items[0]` for a list's and `list(ages)[0]` for a dict's";
 
 /// A type std declares, the names of methods looked for on it, and what to write instead.
 const ON_STD_TYPES: &[(&str, &[&str], &str)] = &[
@@ -75,8 +75,20 @@ const ON_STD_TYPES: &[(&str, &[&str], &str)] = &[
     ),
     ("Fs", &["mkdir", "makedirs"], "use `make_dir(path)`"),
     ("Fs", &["delete", "unlink", "rmdir", "rmtree"], "use `remove(path)`"),
+    ("Heap", &["empty", "is_empty", "isEmpty"], "write `len(x) == 0`"),
     ("Heap", &["top", "min", "first"], "use `peek()`"),
     ("Heap", &["heappop", "pop_min"], "use `pop()`"),
+    ("Heap", &["heappush", "add", "insert", "put"], "use `push`"),
+    ("PriorityQueue", &["empty", "is_empty", "isEmpty"], "write `len(x) == 0`"),
+    ("PriorityQueue", &["top", "min", "first"], "use `peek()`"),
+    ("PriorityQueue", &["get", "get_nowait", "dequeue", "heappop", "pop_min"], "use `pop()`"),
+    (
+        "PriorityQueue",
+        &["put", "add", "insert", "enqueue", "append", "heappush"],
+        "use `push`, as `queue.push(place, cost)`",
+    ),
+    ("Counter", &["empty", "is_empty", "isEmpty"], "write `len(x) == 0`"),
+    ("Table", &["empty", "is_empty", "isEmpty"], "write `len(x) == 0`"),
     ("Counter", &["count", "get"], "write `counts[item]`, which is 0 for one it hasn't seen"),
     ("Log", &["log", "print", "trace"], "use `debug`, `info`, `warn` or `error`"),
     ("Log", &["exception", "critical", "fatal"], "use `error`"),
@@ -88,8 +100,11 @@ const ON_STD_TYPES: &[(&str, &[&str], &str)] = &[
     ("Time", &["strftime"], "use `format`, as `moment.format(\"%Y-%m-%d\")`"),
     ("Time", &["isoformat"], "use `iso()`"),
     ("File", &["readlines", "readline"], "loop over `file.lines()`"),
-    ("Deque", &["push_front", "extendleft"], "use `appendleft`"),
-    ("Deque", &["pop_front", "popfront", "dequeue"], "use `popleft()`"),
+    ("Deque", &["empty", "is_empty", "isEmpty"], "write `len(x) == 0`"),
+    ("Deque", &["push_front", "extendleft", "unshift"], "use `appendleft`"),
+    ("Deque", &["pop_front", "popfront", "dequeue", "shift"], "use `popleft()`"),
+    ("Deque", &["front", "peek", "head"], "use `first()`"),
+    ("Deque", &["back", "tail"], "use `last()`"),
     ("Deque", &["push_back", "enqueue"], "use `append`"),
     ("Deque", &["pop_back"], "use `pop()`"),
     ("Path", &["suffix"], "use `extension()`, which leaves the `.` out"),
@@ -132,6 +147,22 @@ pub(crate) fn std_type_help(ty: &Type, method: &str) -> Option<&'static str> {
         .iter()
         .find(|(owner, names, _)| *owner == named && names.contains(&method))
         .map(|(_, _, help)| *help)
+}
+
+/// Where a value of one of std's types comes from, asked of the type itself, as `Instant.now()`.
+pub(crate) fn made_by_std(type_name: &str, method: &str) -> Option<&'static str> {
+    Some(match (type_name, method) {
+        ("Instant", _) => {
+            "a clock gives one: write `clock.now()`, and take `clock: Clock` in `main`'s parameters"
+        }
+        ("Time", "now" | "today" | "utcnow") => {
+            "a clock says what time it is: write `clock.time()`, and take `clock: Clock` in `main`'s parameters"
+        }
+        ("Path", "cwd" | "home") => {
+            "a program starts in its folder, so `Path(\"data\")` is beside it, and `env.get(\"HOME\")` says where home is"
+        }
+        _ => return None,
+    })
 }
 
 /// `method_help`, for text.
@@ -180,6 +211,9 @@ pub(crate) fn extra_argument_help(ty: &Type, method: &str) -> Option<&'static st
         (Type::Str, "encode") => "take it off: text is always written as UTF-8",
         (Type::Dict(..), "pop") => {
             "write what to use when it isn't there after `else`, as `ages.pop(name) else 0`"
+        }
+        (Type::List(_), "sort") => {
+            "write what to order by as `key=`, as `units.sort(key=(unit) => unit.hp)`, with `reverse=True` for the largest first"
         }
         _ => return None,
     })
@@ -262,6 +296,10 @@ const FUNCTIONS: &[(&[&str], &str)] = &[
         &["asyncio", "threading"],
         "write `for item in parallel(items):`, or `with launch(() => work())?:` for one task beside a block",
     ),
+    (
+        &["tasks", "TaskGroup", "nursery", "Pool"],
+        "write `for item in parallel(items):`, or `with launch(() => work())?:` for one task beside a block",
+    ),
     (&["launch"], "write `with launch(() => work())?:`: the task has ended when the block does"),
     (&["sleep"], "write `clock.sleep(1s)`, and take `clock: Clock` as a parameter of `main`"),
     (&["logging", "logger"], "make one with `log = Log(out=stdout)`, after `from std.log import Log`"),
@@ -319,6 +357,12 @@ fn collection_help(ty: &Type, method: &str) -> Option<&'static str> {
             "`ages.setdefault(key, 0)` puts one in where there's none, and `ages[key] += 1` changes it"
         }
         (Type::Dict(..), "iteritems" | "entries") => "use `items()`",
+        (Type::Dict(..), "move_to_end") => {
+            "a key put in again goes last: write `value = ages.pop(key)`, then `ages[key] = value` where it was there"
+        }
+        (Type::Dict(..), "popitem") => {
+            "take a key out by its name: the first one put in is `list(ages)[0]`, and `ages.pop(name)` gives its value"
+        }
         (Type::Dict(..), "delete" | "erase") => {
             "a dict takes a key out with `pop(key)`, which gives `None` when it isn't there"
         }

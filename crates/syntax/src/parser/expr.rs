@@ -59,6 +59,10 @@ impl Parser {
                     .with_help("write `[x for x in items if x > 1]`"));
             }
             if !self.eat_kw(Kw::Else) {
+                if self.line_word() == "for" && self.at_p(Punct::Colon) {
+                    return Err(Diagnostic::new("a loop's line has no `if`", self.span())
+                        .with_help("write it on a line of its own under the `for`, as `if x > 1:`"));
+                }
                 return Err(Diagnostic::new("a conditional expression needs `else`", self.span())
                     .with_help("write `a if condition else b`"));
             }

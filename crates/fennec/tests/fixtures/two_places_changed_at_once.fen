@@ -1,0 +1,110 @@
+# Calls given two or three places of one struct by `ref`: two fields, a field and an item's, one in a
+# dict, and fields of one unit or of two, in a value of its own, one lent by `ref`, and one in a lock.
+
+error Late:
+    at: int
+
+struct Bag:
+    items: list[int]
+
+    def fill(ref self, ref log: list[int], at: int):
+        self.items.append(at)
+        log.append(at)
+
+struct Unit:
+    tags: list[int]
+    marks: list[int]
+    bag: Bag
+
+struct World:
+    names: list[int]
+    log: list[int]
+    rows: list[list[int]]
+    scores: dict[str, list[int]]
+    units: list[Unit]
+    bag: Bag
+    turn: int
+
+def numbers(first: int) -> list[int]:
+    return [first + n for n in range(40)]
+
+def unit(first: int) -> Unit:
+    return Unit(tags=numbers(first), marks=numbers(first + 1), bag=Bag(items=numbers(first + 2)))
+
+def world() -> World:
+    return World(
+        names=numbers(0),
+        log=numbers(1),
+        rows=[numbers(2), numbers(3)],
+        scores={"ann": numbers(4)},
+        units=[unit(5), unit(8)],
+        bag=Bag(items=numbers(11)),
+        turn=0,
+    )
+
+def both(ref left: list[int], ref right: list[int], at: int):
+    left.append(at)
+    right[at % 40] += left[0]
+
+## Changes a number and a list.
+def counted(ref turn: int, ref names: list[int]):
+    turn += 1
+    names[0] += turn
+
+def three(ref left: list[int], ref middle: list[int], ref right: list[int], at: int):
+    left.append(at)
+    middle.append(at + 1)
+    right.append(middle[0])
+
+## Changes both, then fails on every third.
+def late(ref left: list[int], ref right: list[int], at: int) fails Late:
+    left[0] = at
+    right.append(at)
+    if at % 3 == 0: fail Late(at)
+    right[1] = at
+
+def round(ref world: World, at: int):
+    side = at % 2
+    both(ref world.names, ref world.log, at)
+    both(ref world.log, ref world.units[0].tags, at)
+    both(ref world.units[side].bag.items, ref world.names, at)
+    both(ref world.names, ref world.scores["ann"], at)
+    both(ref world.scores["ann"], ref world.rows[side], at)
+    both(ref world.units[side].tags, ref world.units[side].marks, at)
+    both(ref world.units[side].marks, ref world.units[1 - side].bag.items, at)
+    counted(ref world.turn, ref world.names)
+    three(ref world.rows[side], ref world.units[1].tags, ref world.bag.items, at)
+    world.bag.fill(ref world.log, at)
+    world.units[side].bag.fill(ref world.units[side].tags, at)
+
+def total(world: World) -> list[int]:
+    units = sum(sum(unit.tags) + sum(unit.marks) + sum(unit.bag.items) for unit in world.units)
+    return [
+        sum(world.names),
+        sum(world.log),
+        sum(sum(row) for row in world.rows),
+        sum(world.scores["ann"]),
+        units,
+        sum(world.bag.items),
+        world.turn,
+    ]
+
+def rounds(ref world: World) -> int:
+    mut missed = 0
+    for at in range(20):
+        round(ref world, at)
+        late(ref world.names, ref world.units[at % 2].marks, at) except Late(when): missed += when
+    return missed
+
+def main(stdout: Stdout):
+    mut plain = world()
+    mut missed = 0
+    for at in range(20):
+        round(ref plain, at)
+        late(ref plain.names, ref plain.units[at % 2].marks, at) except Late(when): missed += when
+    stdout.print(missed, total(plain))
+    mut lent = world()
+    stdout.print(rounds(ref lent), lent == plain)
+    shared held = world()
+    lock held as ref world:
+        stdout.print(rounds(ref world), world == plain)

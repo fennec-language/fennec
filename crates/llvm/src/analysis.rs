@@ -3282,10 +3282,61 @@ fn place_between<'f>(function: &'f Function, place: &ChangedPlace) -> Option<&'f
     ends.then(|| rest.get(..back_at)).flatten()
 }
 
+/// Whether an instruction puts another place of the same root back, one that's taken out as well and
+/// that this one stays clear of, as `world.units` is after `step(ref world.units, ref world.log)`
+/// while `world.log` is still out: each goes back to where it was, and the root isn't written.
+fn puts_another_back(function: &Function, place: &ChangedPlace, inst: &InstKind, known: &Analysis) -> bool {
+    function
+        .places
+        .iter()
+        .filter(|other| {
+            other.root == place.root
+                && known.places_taken.contains_key(&other.value.0)
+                && part_ways(&place.steps, &other.steps)
+        })
+        .any(|other| {
+            let on_the_way = |local: LocalId| other.back.contains(&local);
+            let goes_back = |object: LocalId, value: &Operand| {
+                (object == other.root || on_the_way(object))
+                    && matches!(value, Operand::Local(value) if *value == other.value || on_the_way(*value))
+            };
+            match inst {
+                InstKind::GetField { dest, .. } | InstKind::GetIndex { dest, .. } => on_the_way(*dest),
+                InstKind::SetField { object, value, .. } | InstKind::SetIndex { object, value, .. } => {
+                    goes_back(*object, value)
+                }
+                _ => false,
+            }
+        })
+}
+
+/// Whether an instruction puts an item in another field of a place's root than the one the place is
+/// in, as `world.scores["ann"]` is put back while `world.log` is out. A dict's value isn't one of the
+/// function's places, so [`puts_another_back`] can't know it.
+fn writes_another_field(place: &ChangedPlace, inst: &InstKind) -> bool {
+    let InstKind::SetIndex { object, path, index, value } = inst else { return false };
+    let (Some(PlaceStep::Field(ours)), Some(theirs)) = (place.steps.first(), path.first()) else {
+        return false;
+    };
+    let root = Operand::Local(place.root);
+    *object == place.root && ours != theirs && *index != root && *value != root
+}
+
+/// Whether two places of one root lie in two fields of one struct or of two in the same list, as
+/// `world.units[0].tags` and `world.units[at].marks` do, so neither holds any of the other whatever
+/// the indexes are.
+fn part_ways(one: &[PlaceStep], other: &[PlaceStep]) -> bool {
+    let both_items =
+        |pair: &(&PlaceStep, &PlaceStep)| matches!(pair, (PlaceStep::Item(_), PlaceStep::Item(_)));
+    let apart = one.iter().zip(other).find(|pair| pair.0 != pair.1 && !both_items(pair));
+    matches!(apart, Some((PlaceStep::Field(_), PlaceStep::Field(_))))
+}
+
 /// Whether a call or a built-in changes a place, given it once. What's worked out for the call's
 /// other arguments can read the root, but not change it, and owns what it reads, so it can leave
 /// taking the place out until just before the call. After the call, nothing reads the root or
-/// writes what the place is reached by.
+/// writes what the place is reached by, but to put another place the call changed back or to write
+/// another field.
 fn place_stays_apart(
     function: &Function,
     place: &ChangedPlace,
@@ -3317,6 +3368,10 @@ fn place_stays_apart(
         .collect();
     let mut changed = false;
     for inst in between {
+        if changed && puts_another_back(function, place, &inst.kind, known) {
+            continue;
+        }
+        let elsewhere = changed && writes_another_field(place, &inst.kind);
         let (mut read, mut written) = (Vec::new(), Vec::new());
         visit(&inst.kind, |operand| read.push(operand.clone()), |local| written.push(local));
         let reads_local = |local: LocalId| read.contains(&Operand::Local(local));
@@ -3327,8 +3382,9 @@ fn place_stays_apart(
                 *local == place.root || indexes.contains(local) || (parts.contains(local) && !grown)
             })
             || may_change(&inst.kind, &indexes, changes, &Roots::new())
-            || may_change(&inst.kind, std::slice::from_ref(&place.root), changes, &Roots::new())
-            || (changed && (reads_local(place.root) || (read.contains(&held) && !narrowed)))
+            || (!elsewhere
+                && may_change(&inst.kind, std::slice::from_ref(&place.root), changes, &Roots::new()))
+            || (changed && ((reads_local(place.root) && !elsewhere) || (read.contains(&held) && !narrowed)))
         {
             return false;
         }
@@ -3399,8 +3455,9 @@ fn note_place_paths(function: &Function, place: &ChangedPlace, known: &mut Analy
 }
 
 /// Lets a place go back to being copied if what changes it, or anything after that, reads a local
-/// leaning on what holds it: what a call is given mustn't change under it. And says which are
-/// taken out only when they're needed, as other arguments are worked out first.
+/// leaning on what holds it: what a call is given mustn't change under it. What puts another place
+/// back does read what holds both, but nothing of this one, while that one's taken out too. And says
+/// which are taken out only when they're needed, as other arguments are worked out first.
 fn settle_place_takes(function: &Function, known: &mut Analysis) {
     for place in &function.places {
         if !known.places_taken.contains_key(&place.value.0) {
@@ -3426,7 +3483,7 @@ fn settle_place_takes(function: &Function, known: &mut Analysis) {
             visit(&inst.kind, |operand| read.push(operand.clone()), |_| {});
             reached |= read.contains(&held);
             first_things |= !reached;
-            if reached {
+            if reached && !puts_another_back(function, place, &inst.kind, known) {
                 leaning |= read.iter().any(|operand| {
                     matches!(operand, Operand::Local(local) if *local != place.value && leans_on_root(*local))
                 });
@@ -7016,6 +7073,47 @@ mod tests {
             "held by a task"
         );
         Ok(())
+    }
+
+    /// Two places of one struct part at two different fields, whatever the items on the way there, and
+    /// not where one holds the other or both may be the same item.
+    #[test]
+    fn places_part_at_two_fields_alone() {
+        let field = |name: &str| PlaceStep::Field(name.to_owned());
+        let item = |at: i64| PlaceStep::Item(Operand::Int(at));
+        let tags = |at: i64| vec![field("units"), item(at), field("tags")];
+        let marks = |at: i64| vec![field("units"), item(at), field("marks")];
+        assert!(part_ways(&[field("names")], &[field("log")]));
+        assert!(part_ways(&[field("names")], &tags(0)));
+        assert!(part_ways(&tags(0), &marks(0)) && part_ways(&tags(0), &marks(1)));
+        assert!(!part_ways(&tags(0), &tags(0)) && !part_ways(&tags(0), &tags(1)));
+        assert!(!part_ways(&[field("units")], &tags(0)));
+        assert!(!part_ways(&[field("units"), item(0)], &[field("units"), PlaceStep::Inside, field("tags")]));
+    }
+
+    /// An item put in another field of the root leaves a place alone, and one put in its own field, in
+    /// another struct or holding the root itself doesn't.
+    #[test]
+    fn an_item_put_in_another_field_leaves_a_place_alone() {
+        let place = ChangedPlace {
+            root: LocalId(0),
+            steps: vec![PlaceStep::Field("log".to_owned())],
+            value: LocalId(1),
+            read: vec![LocalId(1)],
+            back: Vec::new(),
+        };
+        let put = |object: usize, field: &str, [index, value]: [usize; 2]| {
+            let inst = InstKind::SetIndex {
+                object: LocalId(object),
+                path: vec![field.to_owned()],
+                index: Operand::Local(LocalId(index)),
+                value: Operand::Local(LocalId(value)),
+            };
+            writes_another_field(&place, &inst)
+        };
+        assert!(put(0, "scores", [2, 3]));
+        assert!(!put(0, "log", [2, 3]) && !put(4, "scores", [2, 3]));
+        assert!(!put(0, "scores", [0, 3]) && !put(0, "scores", [2, 0]));
     }
 
     /// An item or a place is noted as taken out only for a local with one write, whatever the

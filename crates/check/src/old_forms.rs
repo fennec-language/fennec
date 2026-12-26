@@ -10,7 +10,8 @@
 use std::collections::HashSet;
 
 use fennec_syntax::{
-    Diagnostic, Edit, Expr, ExprKind, FnDef, Item, Module, Sources, Span, Stmt, StmtKind, TokenKind,
+    Diagnostic, Edit, Expr, ExprKind, FnDef, Item, Module, SourceToken, Sources, Span, Stmt, StmtKind,
+    TokenKind,
 };
 
 use crate::loops::statements;
@@ -89,8 +90,9 @@ pub(crate) fn old_forms(module: &Module, checked: &crate::Checked) -> Vec<Diagno
 /// the refusal says, everywhere it's written in its function: a method's, a top-level
 /// function's, and those nested in it. Only one refusal of a name in a function gets the fix.
 /// None is made where it could change what the function means: where a parameter has the name,
-/// which a call may give by name; where it's called, or written as a named argument or after
-/// a `.`, as a field's or a method's; or where the new name is written in the function already.
+/// which a call may give by name; where it's called, or written as a named argument, after a `.`, as
+/// a field's or a method's, or as a type; where an f-string shows it, as `f"{sum=}"` does; or where
+/// the new name is written in the function already.
 pub(crate) fn add_reserved_rename_fixes(diagnostics: &mut [Diagnostic], module: &Module, sources: &Sources) {
     let mut defs = Vec::new();
     fennec_syntax::read::each_function(module, &mut |def| defs.push(def));
@@ -110,7 +112,7 @@ pub(crate) fn add_reserved_rename_fixes(diagnostics: &mut [Diagnostic], module: 
         if !renamed.insert((def.span.start, old.to_owned())) || names_a_parameter(def, old) {
             continue;
         }
-        if let Some(edits) = renamed_in(sources, def.span.start, at, (old, new)) {
+        if let Some(edits) = renamed_in(sources, def.span, at, (old, new)) {
             diagnostic.fixes = edits;
         }
     }
@@ -129,117 +131,93 @@ fn names_a_parameter(def: &FnDef, name: &str) -> bool {
     found
 }
 
-/// The edits renaming `old` to `new` in the function whose header starts at `start`: from
-/// there to the first line after it indented no further than the header. `None` when it can't be
-/// done safely, or when the function doesn't reach `at`, the refusal.
-fn renamed_in(sources: &Sources, start: u32, at: u32, (old, new): (&str, &str)) -> Option<Vec<Edit>> {
-    let (path, base) = sources.files().find_map(|(path, text)| {
-        let (_, base) = sources.by_path(path)?;
-        let length = u32::try_from(text.len()).ok()?;
-        (base <= start && start < base + length).then_some((path, base))
-    })?;
-    let (text, _) = sources.by_path(path)?;
-    let from = usize::try_from(start - base).ok()?;
-    let line_start = text.get(..from)?.rfind('\n').map_or(0, |at| at + 1);
-    let indent = from - line_start;
-    // The function ends where a line is indented no further than its header.
-    let mut end = text.len();
-    let mut offset = text.get(from..)?.find('\n').map_or(text.len(), |at| from + at + 1);
-    while offset < text.len() {
-        let line = text.get(offset..)?.split('\n').next().unwrap_or_default();
-        let trimmed = line.trim_start();
-        if !trimmed.is_empty() && !trimmed.starts_with('#') && line.len() - trimmed.len() <= indent {
-            end = offset;
-            break;
-        }
-        offset += line.len() + 1;
-    }
-    if usize::try_from(at - base).ok()? >= end {
+/// The edits renaming `old` to `new` in the function whose header is at `def`. `None` when it can't
+/// be done safely, or when the function doesn't reach `at`, the refusal.
+fn renamed_in(sources: &Sources, def: Span, at: u32, (old, new): (&str, &str)) -> Option<Vec<Edit>> {
+    let (_, text, base) = sources.file_at(def)?;
+    let fennec_syntax::IntoBraces { tokens, texts } = fennec_syntax::lex_into_braces(text)?;
+    let start = def.start.checked_sub(base)?;
+    let tokens = through_block(tokens.get(tokens.partition_point(|token| token.span.start < start)..)?);
+    let whole = start..tokens.last()?.span.end;
+    if !whole.contains(&at.checked_sub(base)?)
+        || texts.iter().any(|(at, shown)| whole.contains(&at.start) && has_word(shown, old))
+    {
         return None;
     }
-    let lexed = fennec_syntax::lex_source(text).ok()?;
-    let tokens: Vec<_> = lexed
-        .tokens
-        .iter()
-        .filter(|token| {
-            usize::try_from(token.span.start)
-                .is_ok_and(|token_start| from <= token_start && token_start < end)
-        })
-        .collect();
     let written = |at: usize| {
         let token = tokens.get(at)?;
         text.get(usize::try_from(token.span.start).ok()?..usize::try_from(token.span.end).ok()?)
     };
     let mut edits = Vec::new();
+    // Each bracket still open: whether it's a type's, as in `list[int]`, and the edits before it.
+    let mut open = Vec::new();
     for (place, token) in tokens.iter().enumerate() {
         let here = written(place)?;
         let before = place.checked_sub(1).and_then(written);
         let after = written(place + 1);
-        match token.kind {
-            TokenKind::Name if here == new => return None,
-            TokenKind::Name if here == old => {
-                let field = before == Some(".");
-                let called = after == Some("(");
-                let named = after == Some("=") && matches!(before, Some("(" | ","));
-                if field || called || named {
-                    return None;
-                }
-                edits.push(Edit {
-                    span: Span { start: base + token.span.start, end: base + token.span.end },
-                    text: new.to_owned(),
-                });
+        if token.kind == TokenKind::Punct && matches!(here, "(" | "[" | "{") {
+            open.push((here == "[" && before.is_some_and(names_a_type), edits.len()));
+        } else if token.kind == TokenKind::Punct && matches!(here, ")" | "]" | "}") {
+            // `read[int](text)` gives a function a type.
+            let (_, before) = open.pop()?;
+            if here == "]" && after == Some("(") && edits.len() > before && is_type(old) {
+                return None;
             }
-            TokenKind::FStr if has_word(here, new) => return None,
-            TokenKind::FStr => {
-                let token_start = base + token.span.start;
-                for inside in braced_words(here, old)? {
-                    let start = token_start + u32::try_from(inside).ok()?;
-                    let end = start + u32::try_from(old.len()).ok()?;
-                    edits.push(Edit { span: Span { start, end }, text: new.to_owned() });
-                }
+        }
+        if token.kind != TokenKind::Name {
+            continue;
+        }
+        if here == new {
+            return None;
+        }
+        if here == old {
+            let field = before == Some(".");
+            let called = after == Some("(");
+            let named = after == Some("=") && matches!(before, Some("(" | ","));
+            let a_type = is_type(old)
+                && (matches!(before, Some(":" | "->" | "|" | "is" | "not"))
+                    || open.iter().any(|(of_type, _)| *of_type));
+            if field || called || named || a_type {
+                return None;
             }
-            _ => {}
+            edits.push(Edit {
+                span: Span { start: base + token.span.start, end: base + token.span.end },
+                text: new.to_owned(),
+            });
         }
     }
     (!edits.is_empty()).then_some(edits)
 }
 
-/// Where `name` is written as a whole word inside an f-string's braces, by byte offset in
-/// `text`, the f-string as written. `None` when one there is a field or method, after a `.`, or
-/// is called, or when the f-string's text outside its braces has it, which a rename by hand
-/// would weigh.
-fn braced_words(text: &str, name: &str) -> Option<Vec<usize>> {
-    let word = |ch: char| ch.is_ascii_alphanumeric() || ch == '_';
-    let mut found = Vec::new();
-    let mut depth = 0usize;
-    let mut chars = text.char_indices().peekable();
-    let mut outside = String::new();
-    while let Some((at, ch)) = chars.next() {
-        match ch {
-            '{' if depth == 0 && chars.peek().is_some_and(|(_, next)| *next == '{') => {
-                chars.next();
-            }
-            '{' => depth += 1,
-            '}' if depth > 0 => depth -= 1,
-            _ if depth == 0 => outside.push(ch),
-            _ if text.get(at..).is_some_and(|rest| rest.starts_with(name)) => {
-                let before = text.get(..at).and_then(|text| text.chars().next_back());
-                let after = text.get(at + name.len()..).and_then(|text| text.chars().next());
-                if before.is_some_and(word) || after.is_some_and(word) {
-                    continue;
-                }
-                if before == Some('.') || after == Some('(') {
-                    return None;
-                }
-                found.push(at);
-            }
-            _ => {}
+/// The tokens of the statement `tokens` start with, through the end of the block under it.
+fn through_block(tokens: &[SourceToken]) -> &[SourceToken] {
+    // The blocks that end where the statement starts are no part of it.
+    let before = tokens.iter().take_while(|token| token.kind == TokenKind::Dedent).count();
+    let tokens = tokens.get(before..).unwrap_or(tokens);
+    let mut depth = 0_usize;
+    for (at, token) in tokens.iter().enumerate() {
+        match token.kind {
+            TokenKind::Indent => depth += 1,
+            TokenKind::Dedent => depth = depth.saturating_sub(1),
+            TokenKind::Newline => {}
+            _ => continue,
+        }
+        let opens = tokens.get(at + 1).is_some_and(|next| next.kind == TokenKind::Indent);
+        if depth == 0 && !opens {
+            return tokens.get(..=at).unwrap_or(tokens);
         }
     }
-    if has_word(&outside, name) {
-        return None;
-    }
-    Some(found)
+    tokens
+}
+
+/// Whether a reserved name is a type's, which can be written where one goes.
+fn is_type(name: &str) -> bool {
+    crate::program::BUILT_IN_TYPES.contains(&name)
+}
+
+/// Whether `name` is a type's, by how it's written: a built-in one's, or one with a capital.
+fn names_a_type(name: &str) -> bool {
+    crate::program::is_built_in_type(name) || name.starts_with(|first: char| first.is_ascii_uppercase())
 }
 
 /// Whether `name` is written in `text` as a whole word.

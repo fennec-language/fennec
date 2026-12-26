@@ -50,4 +50,4 @@ pub use stdlib::{
     module_providing, module_to_run, prelude, prelude_file_at, prelude_files, prelude_modules,
     prelude_to_run,
 };
-pub use trivia::{Lexed, SourceToken, TokenKind, lex_source};
+pub use trivia::{IntoBraces, Lexed, SourceToken, TokenKind, lex_into_braces, lex_source};

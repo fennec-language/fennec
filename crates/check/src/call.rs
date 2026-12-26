@@ -2422,9 +2422,12 @@ fn sends(ty: &Type, method: &str) -> bool {
         && ty.type_name().is_some_and(|name| matches!(name.rsplit('.').next(), Some("Channel" | "Sender")))
 }
 
+/// The methods the language gives every error that doesn't write its own.
+pub const FAILURE_METHODS: [&str; 4] = ["message", "notes", "add_note", "with_note"];
+
 /// Whether a method is one the language gives every error that doesn't write its own.
 pub(crate) fn is_errors_own(method: &str) -> bool {
-    matches!(method, "message" | "notes" | "add_note" | "with_note")
+    FAILURE_METHODS.contains(&method)
 }
 
 /// The list a `t"..."` holds its values in, in the call the parser writes one as: an argument that

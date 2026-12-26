@@ -6,10 +6,11 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use fennec_blake3::Hash;
 use fennec_build::{Row, item_span, rows};
-use fennec_check::Checked;
+use fennec_check::{Checked, Types};
 use fennec_kit::{Entry, Overlay};
 use fennec_syntax::{Diagnostic, Edit, Item, Module, Sources, Span};
 
@@ -37,6 +38,8 @@ pub(crate) struct Analysis {
     pub(crate) pending: bool,
     /// Whether this looked at only part of the program. See `edited_bodies`.
     pub(crate) partial: bool,
+    /// The types a program with mistakes still tells, worked out the first time a request needs them.
+    pub(crate) despite_mistakes: OnceLock<Types>,
     /// Whether `checked` has been worked out for a partial analysis, which waits until a request
     /// needs the types.
     pub(crate) typed: bool,
@@ -157,6 +160,7 @@ pub(crate) fn edited_bodies(clean: &Clean, program: &Path, overlay: &Overlay) ->
         pending: false,
         partial: true,
         typed: false,
+        despite_mistakes: OnceLock::new(),
     })
 }
 
@@ -176,6 +180,7 @@ pub(crate) fn analyze(program: &Path, overlay: &Overlay) -> Analysis {
             pending: false,
             partial: false,
             typed: true,
+            despite_mistakes: OnceLock::new(),
         },
         Ok(loaded) => {
             let (diagnostics, checked) = match fennec_check::check_typed_refusing(&loaded.module) {
@@ -201,6 +206,7 @@ pub(crate) fn analyze(program: &Path, overlay: &Overlay) -> Analysis {
                 pending,
                 partial: false,
                 typed: true,
+                despite_mistakes: OnceLock::new(),
             }
         }
     }
@@ -230,6 +236,16 @@ impl Analysis {
             self.checked =
                 self.module.as_ref().and_then(|module| fennec_check::check_typed_reached(module).ok());
         }
+    }
+
+    /// The types of the program's expressions and names: all of them when it has no mistakes, and as
+    /// many as it tells when it has. None when it doesn't parse.
+    pub(crate) fn types(&self) -> Option<&Types> {
+        if let Some(checked) = &self.checked {
+            return Some(&checked.types);
+        }
+        let module = self.module.as_ref()?;
+        Some(self.despite_mistakes.get_or_init(|| fennec_check::types_despite_mistakes(module)))
     }
 
     /// The file a span is in, and the span's place in that file's text.

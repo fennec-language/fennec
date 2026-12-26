@@ -13,8 +13,11 @@ use std::path::Path;
 use fennec_kit::{Entry, Overlay};
 use fennec_syntax::{Field, FnDef, Item, Span, TypeExpr};
 
-use crate::completion::{Known, Object, Written, object, owner};
+use crate::completion::{
+    Known, Object, Written, built_in_methods, described_at, ends_an_object, left_open, object, owner,
+};
 use crate::json::Json;
+use crate::library::library;
 use crate::references::imported;
 use crate::text;
 
@@ -119,9 +122,8 @@ fn callee(text: &str, open: usize) -> Option<Callee> {
     if name.is_empty() || name.starts_with(|ch: char| ch.is_ascii_digit()) {
         return None;
     }
-    let ends_object = |ch: char| word(ch) || matches!(ch, ')' | ']' | '}' | '"' | '\'');
     Some(match before.get(..open - length)?.strip_suffix('.') {
-        Some(object) if object.ends_with(ends_object) => Callee::Member { dot: open - length - 1, name },
+        Some(object) if object.ends_with(ends_an_object) => Callee::Member { dot: open - length - 1, name },
         Some(_) => Callee::Case(name),
         None => Callee::Name(name),
     })
@@ -155,7 +157,8 @@ struct Shape {
     label: String,
     /// Where each parameter is in the label, in UTF-16 units.
     params: Vec<(usize, usize)>,
-    /// Each parameter's name, to find the one a keyword argument names.
+    /// Each parameter's name, to find the one a keyword argument names: empty for one that's only
+    /// given by its place.
     names: Vec<String>,
     doc: Option<String>,
 }
@@ -200,43 +203,59 @@ impl Shape {
 /// A span's text as written, on one line.
 fn written(known: &Known<'_>, span: Span, place: Written) -> Option<String> {
     let (text, start, end) = known.place(span, place)?;
-    let shown = text.get(start..end)?.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(shown.trim_end_matches([',', ':']).to_owned())
+    Some(on_one_line(text.get(start..end)?))
+}
+
+fn on_one_line(text: &str) -> String {
+    let shown = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    shown.trim_end_matches([',', ':']).to_owned()
 }
 
 /// A function's or method's signature, without `self`.
 fn function(known: &Known<'_>, head: &str, def: &FnDef, place: Written) -> Shape {
-    let params = def
-        .params
-        .iter()
-        .filter(|param| !param.is_self)
-        .map(|param| {
-            (param.name.clone(), written(known, param.span, place).unwrap_or_else(|| param.name.clone()))
-        })
+    signature(head, def, |span| written(known, span, place), known.described(def.span, place).1)
+}
+
+/// A signature whose parts `written` reads.
+fn signature(
+    head: &str,
+    def: &FnDef,
+    written: impl Fn(Span) -> Option<String>,
+    doc: Option<String>,
+) -> Shape {
+    let params = def.params.iter().filter(|param| !param.is_self);
+    let params = params
+        .map(|param| (param.name.clone(), written(param.span).unwrap_or_else(|| param.name.clone())))
         .collect();
     let said = |ty: &Option<TypeExpr>, before: &str| {
-        let shown = ty.as_ref().and_then(|ty| written(known, ty.span, place));
+        let shown = ty.as_ref().and_then(|ty| written(ty.span));
         shown.map_or_else(String::new, |shown| format!(" {before} {shown}"))
     };
     let tail = said(&def.ret, "->") + &said(&def.fails, "fails");
-    Shape::new(head, params, &tail, known.described(def.span, place).1)
+    Shape::new(head, params, &tail, doc)
 }
 
 /// A constructor's or a case's signature: its fields, each as its first line is written.
 fn fields(known: &Known<'_>, head: &str, fields: &[Field], span: Span, place: Written) -> Shape {
-    let params = fields
-        .iter()
-        .map(|field| {
-            let first = known.described(field.span, place).0;
-            (field.name.clone(), first.unwrap_or_else(|| field.name.clone()))
-        })
-        .collect();
-    Shape::new(head, params, "", known.described(span, place).1)
+    Shape::new(head, field_params(known, fields, place), "", known.described(span, place).1)
+}
+
+fn field_params(known: &Known<'_>, fields: &[Field], place: Written) -> Vec<(String, String)> {
+    let shown = |field: &Field| {
+        let first = known.described(field.span, place).0;
+        (field.name.clone(), first.unwrap_or_else(|| field.name.clone()))
+    };
+    fields.iter().map(shown).collect()
 }
 
 /// What a name called as a function can be: a function, or a struct's or error's constructor.
-/// A function the file imports from the standard library is named for its module there.
-fn named(known: &Known<'_>, name: &str, path: &str) -> Vec<Shape> {
+/// A function the file imports from the standard library is named for its module there, and one
+/// imported with `as` has the name it's declared by.
+fn named(known: &Known<'_>, called: &str, path: &str) -> Vec<Shape> {
+    let real = known.imports(path).into_iter().find_map(|import| {
+        import.bound().find(|(_, bound)| *bound == called).map(|(name, _)| name.to_owned())
+    });
+    let name = real.as_deref().unwrap_or(called);
     let in_file = |span: Span| known.sources.file_at(span).is_some_and(|(file, ..)| file == path);
     let imports =
         imported(known.sources).into_iter().any(|(listed, span)| listed.name() == name && in_file(span));
@@ -246,17 +265,17 @@ fn named(known: &Known<'_>, name: &str, path: &str) -> Vec<Shape> {
     for (item, place) in known.items() {
         match item {
             Item::Function(def) if def.name == name || qualified(&def.name) => {
-                shapes.push(function(known, name, def, place));
+                shapes.push(function(known, called, def, place));
             }
             Item::Struct(def) | Item::Error(def) if def.name == name => {
-                shapes.push(fields(known, name, &def.fields, def.span, place));
+                shapes.push(fields(known, called, &def.fields, def.span, place));
             }
             _ => {}
         }
     }
     shapes.truncate(1);
     if shapes.is_empty() {
-        shapes = builtin(name);
+        shapes = builtin(called);
     }
     shapes
 }
@@ -275,7 +294,8 @@ fn builtin(name: &str) -> Vec<Shape> {
             let params = params
                 .iter()
                 .map(|written| {
-                    let name = written.split([':', '=']).next().unwrap_or(written).trim();
+                    // Only those that have a default are given by name.
+                    let name = written.split_once('=').map_or("", |(name, _)| name);
                     (name.to_owned(), (*written).to_owned())
                 })
                 .collect();
@@ -289,7 +309,16 @@ fn method(known: &Known<'_>, at: u32, name: &str) -> Vec<Shape> {
     let of = |owner: &str, takes_self: bool| -> Vec<Shape> {
         let methods = known.methods(owner).into_iter();
         let methods = methods.filter(|(def, _)| def.name == name && def.takes_self() == takes_self);
-        methods.map(|(def, place)| function(known, name, def, place)).collect()
+        let mut shapes: Vec<Shape> = methods.map(|(def, place)| function(known, name, def, place)).collect();
+        if shapes.is_empty() && !known.is_own(owner) {
+            let methods = built_in_methods(owner);
+            shapes.extend(
+                methods
+                    .filter(|def| def.name == name && def.takes_self() == takes_self)
+                    .filter_map(in_library),
+            );
+        }
+        shapes
     };
     match object(known, at) {
         Some(Object::Value(ty)) => owner(&ty).map(|owner| of(owner, true)).unwrap_or_default(),
@@ -325,41 +354,20 @@ fn method(known: &Known<'_>, at: u32, name: &str) -> Vec<Shape> {
 /// A std module's function's signature, as `math.sqrt(number: float) -> float`, with its doc,
 /// read from the module's own file, which a program reaches as `math.sqrt`.
 fn module_function(module: &str, name: &str) -> Option<Shape> {
-    let (_, source) = fennec_syntax::prelude_files().find(|(file, _)| *file == module)?;
-    let parsed = fennec_syntax::parse(source).ok()?;
-    let def = parsed.items.iter().find_map(|item| match item {
-        Item::Function(def) if def.name == name => Some(def),
+    let (_, module) = library().modules.iter().find(|(file, _)| *file == module)?;
+    module.items.iter().find_map(|item| match item {
+        Item::Function(def) if def.name == name => in_library(def),
         _ => None,
-    })?;
-    let written = |span: Span| {
-        let text = source.get(usize::try_from(span.start).ok()?..usize::try_from(span.end).ok()?)?;
-        Some(text.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches([',', ':']).to_owned())
-    };
-    let params = def
-        .params
-        .iter()
-        .filter(|param| !param.is_self)
-        .map(|param| (param.name.clone(), written(param.span).unwrap_or_else(|| param.name.clone())))
-        .collect();
-    let tail = def
-        .ret
-        .as_ref()
-        .and_then(|ret| written(ret.span))
-        .map_or_else(String::new, |ret| format!(" -> {ret}"));
-    // Its doc is the `##` lines right above it.
-    let start = usize::try_from(def.span.start).ok()?;
-    let above = source.get(..start)?.trim_end_matches(|ch: char| ch != '\n');
-    let doc: Vec<&str> = above
-        .lines()
-        .rev()
-        .skip_while(|line| line.trim().is_empty())
-        // An annotation between the doc and the declaration, as `@intrinsic`, is passed over.
-        .skip_while(|line| line.trim_start().starts_with('@'))
-        .take_while(|line| line.trim_start().starts_with("##"))
-        .map(|line| line.trim_start().trim_start_matches("##").trim())
-        .collect();
-    let doc = (!doc.is_empty()).then(|| doc.into_iter().rev().collect::<Vec<_>>().join("\n"));
-    Some(Shape::new(name, params, &tail, doc))
+    })
+}
+
+/// The signature of a function or method one of the library's files declares.
+fn in_library(def: &FnDef) -> Option<Shape> {
+    let (_, text, base) = library().sources.file_at(def.span)?;
+    let at = |place: u32| usize::try_from(place.checked_sub(base)?).ok();
+    let written = |span: Span| Some(on_one_line(text.get(at(span.start)?..at(span.end)?)?));
+    let (_, doc) = described_at(text, at(def.span.start)?);
+    Some(signature(&def.name, def, written, doc))
 }
 
 /// What `.Case(` can be: each enum's case of that name.
@@ -386,13 +394,13 @@ fn active(text: &str, offset: usize, call: &Call, shape: &Shape) -> usize {
     named.unwrap_or(call.commas)
 }
 
-/// The signature help for byte `offset` of `text`, the open document `file` of `program`.
 /// Of a builtin's several ways to be called, as `range`'s, the first that takes as many
 /// arguments as the call has so far; the first, when none does.
 fn chosen(shapes: &[Shape], call: &Call) -> usize {
     shapes.iter().position(|shape| shape.names.len() > call.commas).unwrap_or(0)
 }
 
+/// The signature help for byte `offset` of `text`, the open document `file` of `program`.
 pub(crate) fn help(program: &Path, file: &Path, text: &str, offset: usize, overlay: Overlay) -> Json {
     let Some(call) = open_call(text, offset) else { return Json::Null };
     let shapes = shapes(program, file, text, (offset, &call), overlay);
@@ -449,7 +457,37 @@ pub(crate) fn unwritten(
         .filter(|name| name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_'))
         .collect();
     let in_place = given.iter().take_while(|argument| !argument.contains('=')).count();
-    shape.names.into_iter().skip(in_place).filter(|name| !named.contains(&name.as_str())).collect()
+    let unwritten = shape.names.into_iter().skip(in_place);
+    unwritten.filter(|name| !name.is_empty() && !named.contains(&name.as_str())).collect()
+}
+
+/// The first argument of `call`, once there's a comma after it.
+fn first_argument<'a>(text: &'a str, call: &Call) -> Option<&'a str> {
+    let inside = text.get(call.open + 1..call.argument)?;
+    let (mut end, mut depth) = (None, 0_usize);
+    scan(inside, |at, ch| {
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => end = Some(at),
+            _ => {}
+        }
+        end.is_none()
+    });
+    inside.get(..end?).map(str::trim)
+}
+
+/// What `copy(value, ` takes: the fields of the struct `value` is, which ends at `at`. `None` where
+/// that isn't known, or the program has a `copy` of its own.
+fn copy(known: &Known<'_>, at: u32, value: &str) -> Option<Shape> {
+    let own = known.module.items.iter().any(|item| matches!(item, Item::Function(def) if def.name == "copy"));
+    let Some(Object::Value(ty)) = object(known, at).filter(|_| !own) else { return None };
+    let owner = owner(&ty)?;
+    let (def, place) = known.types().find(|(def, _)| def.name == owner)?;
+    let mut params = vec![(String::new(), value.to_owned())];
+    params.extend(field_params(known, &def.fields, place));
+    let doc = fennec_check::builtin("copy").map(|builtin| builtin.doc.to_owned());
+    Some(Shape::new("copy", params, &format!(" -> {owner}"), doc))
 }
 
 /// The signatures of what the call open at `offset` calls.
@@ -461,31 +499,46 @@ fn shapes(
     mut overlay: Overlay,
 ) -> Vec<Shape> {
     let Some(callee) = callee(text, call.open) else { return Vec::new() };
-    let cut = match &callee {
-        Callee::Member { dot, .. } => *dot,
-        Callee::Name(_) | Callee::Case(_) => call.open,
+    // `copy(unit, hp=3)` takes the fields of its first argument, which is left in its place.
+    let copied = match &callee {
+        Callee::Name(name) if name == "copy" => first_argument(text, call),
+        _ => None,
     };
+    let cut = match (&callee, copied) {
+        (Callee::Member { dot, .. }, _) => *dot,
+        (Callee::Name(name), Some(_)) => call.open - name.len(),
+        (Callee::Name(_) | Callee::Case(_), _) => call.open,
+    };
+    let kept = copied.unwrap_or("");
     // A call that isn't closed yet may seem to end at the `)` of the call around it. Cutting it
-    // only up to the cursor mends that one.
-    let ends = [call_end(text, call.open, offset), offset];
-    let Some(loaded) = ends.into_iter().find_map(|end| {
-        let mended = format!("{}{}", text.get(..cut)?, text.get(end..)?);
+    // only up to the cursor mends that one. And a line still being written is finished: the brackets
+    // around the call are closed, and a block's head gets its `:` and a body.
+    let line = text.get(..cut).and_then(|before| before.rfind('\n')).map_or(0, |newline| newline + 1);
+    let closers = text.get(line..cut).map(left_open).unwrap_or_default();
+    let line_end = text.get(offset..).and_then(|rest| rest.find('\n')).map_or(text.len(), |at| offset + at);
+    let finished = ["", ":", ": pass"].map(|body| (line_end, format!("{closers}{body}")));
+    let as_written = [call_end(text, call.open, offset), offset].map(|end| (end, String::new()));
+    let Some(loaded) = as_written.into_iter().chain(finished).find_map(|(end, added)| {
+        let mended = format!("{}{kept}{added}{}", text.get(..cut)?, text.get(end..)?);
         overlay.insert(file.to_path_buf(), mended);
         fennec_kit::load_with(program, &text::shown(program), Entry::Everything, &overlay).ok()
     }) else {
         return Vec::new();
     };
-    let known = Known { module: &loaded.module, sources: &loaded.sources, checked: None };
+    let known = Known { module: &loaded.module, sources: &loaded.sources, types: None };
     let path = text::shown(file);
+    let in_program = |at: usize| {
+        let (_, base) = loaded.sources.by_path(&path)?;
+        base.checked_add(u32::try_from(at).ok()?)
+    };
     match &callee {
-        Callee::Name(name) => named(&known, name, &path),
+        Callee::Name(name) => {
+            let changed = copied.and_then(|value| copy(&known, in_program(cut + value.len())?, value));
+            changed.map_or_else(|| named(&known, name, &path), |shape| vec![shape])
+        }
         Callee::Case(name) => case(&known, name),
         Callee::Member { dot, name } => {
-            let at = loaded
-                .sources
-                .by_path(&path)
-                .and_then(|(_, base)| base.checked_add(u32::try_from(*dot).ok()?));
-            at.map(|at| method(&known, at, name)).unwrap_or_default()
+            in_program(*dot).map(|at| method(&known, at, name)).unwrap_or_default()
         }
     }
 }

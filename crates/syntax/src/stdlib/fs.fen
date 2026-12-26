@@ -238,6 +238,72 @@ export struct File:
     @handle
     _handle: int
 
+    ## Writes `data`: `bytes` as they are, or a `str` as its UTF-8.
+    ##
+    ## ```fennec
+    ## with fs.create("note.txt")? as file:
+    ##     file.write("hi")?
+    ##     file.write(bytes([33]))?
+    ## assert fs.read_text("note.txt")? == "hi!"
+    ## ```
+    @intrinsic
+    def write(self, data: bytes | str) fails IoError
+
+    ## Sends on what's held back, so another program reading the file sees it.
+    ##
+    ## ```fennec
+    ## with fs.create("note.txt")? as file:
+    ##     file.write("hi")?
+    ##     file.flush()?
+    ## ```
+    @intrinsic
+    def flush(self) fails IoError
+
+    ## Puts what's been written on the disk now, where it outlasts the power going out. It waits for
+    ## the disk, which can take milliseconds.
+    ##
+    ## ```fennec
+    ## with fs.create("save.txt")? as file:
+    ##     file.write("level 3")?
+    ##     file.sync()?
+    ## ```
+    @intrinsic
+    def sync(self) fails IoError
+
+    ## What's left in it, as bytes.
+    ##
+    ## ```fennec
+    ## fs.write_text("note.txt", "hi")?
+    ## with fs.open("note.txt")? as file:
+    ##     assert file.read()? == "hi".encode()
+    ## ```
+    @intrinsic
+    def read(self) -> bytes fails IoError
+
+    ## Up to `size` bytes, or empty bytes at the end.
+    ##
+    ## ```fennec
+    ## fs.write_text("note.txt", "abc")?
+    ## with fs.open("note.txt")? as file:
+    ##     assert file.read_chunk(2)? == "ab".encode()
+    ##     assert file.read_chunk(2)? == "c".encode()
+    ##     assert file.read_chunk(2)? == bytes()
+    ## ```
+    @intrinsic
+    def read_chunk(self, size: int) -> bytes fails IoError
+
+    ## The next line without its ending, or `None` at the end.
+    ##
+    ## ```fennec
+    ## fs.write_text("note.txt", "one\ntwo")?
+    ## with fs.open("note.txt")? as file:
+    ##     assert file.read_line()? == "one"
+    ##     assert file.read_line()? == "two"
+    ##     assert file.read_line()? is None
+    ## ```
+    @intrinsic
+    def read_line(self) -> str? fails IoError
+
     ## Writes `text` as UTF-8.
     ## ```fennec
     ## with fs.create("note.txt")? as file:

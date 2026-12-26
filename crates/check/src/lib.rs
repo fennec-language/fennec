@@ -102,9 +102,11 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Item, Module, Span};
 
-pub use builtins::{Builtin, builtin, builtins, engine_methods};
+pub use builtins::{Builtin, builtin, builtins, only_in_tests};
+pub use call::FAILURE_METHODS;
 pub use messages::missing_method;
 pub use old_forms::reserved_name;
+pub use program::BUILT_IN_TYPES;
 pub use saving::rule_value_shown;
 pub use tuple_lowering::saving_function;
 
@@ -303,6 +305,18 @@ pub fn check_typed_reached(module: &Module) -> Result<Checked, Vec<Diagnostic>> 
     checked_typed_in(module, checker::Scope::ReachedWithFields)
 }
 
+/// The types of what a program with mistakes still tells, as `check_typed_reached` works them out,
+/// for an editor to answer from while it's being written: a mistake in one function leaves the rest
+/// typed, and most of its own.
+#[must_use]
+pub fn types_despite_mistakes(module: &Module) -> Types {
+    if library_parses().is_err() {
+        return Types::default();
+    }
+    let renamed = ready_to_check(module, &own_type_names(module), false);
+    checker::Checker::new(&renamed).types_despite_mistakes()
+}
+
 fn checked_typed_in(module: &Module, scope: checker::Scope) -> Result<Checked, Vec<Diagnostic>> {
     checked_typed_as(module, scope, false)
 }
@@ -311,17 +325,24 @@ fn checked_typed_in(module: &Module, scope: checker::Scope) -> Result<Checked, V
 fn checked_typed_as(module: &Module, scope: checker::Scope, again: bool) -> Result<Checked, Vec<Diagnostic>> {
     library_parses()?;
     let names = own_type_names(module);
+    let renamed = ready_to_check(module, &names, again);
+    let mut checker = checker::Checker::new(&renamed);
+    checker.again = again;
+    checker.run(scope).map_err(|problems| as_written(problems, &names, &renamed))
+}
+
+/// A copy of the module with the names the check tells apart written apart: `names` are its types
+/// that share the standard library's names.
+fn ready_to_check(module: &Module, names: &BTreeMap<String, String>, again: bool) -> Module {
     let mut renamed = module.clone();
     type_params_apart(&mut renamed);
-    fennec_syntax::rename::rename_types(&mut renamed, &names);
+    fennec_syntax::rename::rename_types(&mut renamed, names);
     hide_interface_params(&mut renamed);
     // What lowering wrote in has names of its own, which nothing has to tell apart again.
     if !again {
         fennec_syntax::reused::reused_apart(&mut renamed);
     }
-    let mut checker = checker::Checker::new(&renamed);
-    checker.again = again;
-    checker.run(scope).map_err(|problems| as_written(problems, &names, &renamed))
+    renamed
 }
 
 /// What checking the standard library would find were it a program's own code: everything a

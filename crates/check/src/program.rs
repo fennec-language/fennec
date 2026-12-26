@@ -906,7 +906,9 @@ impl Program {
 
 pub(crate) use fennec_syntax::visit::BUILT_IN_INTERFACES;
 
-pub(crate) const BUILT_IN_TYPES: [&str; 29] = [
+/// The types the language itself has, by the names messages give them: a program writes neither
+/// `nothing`, `tuple` nor `->`.
+pub const BUILT_IN_TYPES: [&str; 29] = [
     "int",
     "float",
     "i8",

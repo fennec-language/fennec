@@ -695,14 +695,14 @@ fn a_type_named_like_one_of_stds_is_the_programs_own() {
     assert_eq!(signatures(&help).0, ["grown() -> Deque fails InvalidValue"]);
 }
 
-/// A method of std's written in Rust that std doesn't declare yet, as `Process`'s `run`, shows the
-/// signature the checker knows, with what can fail said as a signature says it. A built-in
+/// A method of std's written in Rust that std can't declare, as `Regex`'s `match`, whose name is a
+/// keyword, shows the signature the checker knows. A built-in
 /// type's own method shows its declaration in std, and a `Table`'s is its own, not every type's
 /// of the same name. One std declares for a capability, as `Stdout`'s `print`, shows it too.
 #[test]
 fn hovers_on_methods_written_in_rust_show_their_signatures() {
     let mut editor = Editor::new("hovers-built-in").unwrap();
-    let text = "from std.collections import Table\n\nstruct Spot:\n    x = 0\n\nstruct Counter:\n    count = 0\n\n    def add(ref self, more: int):\n        self.count += more\n\ndef main(stdout: Stdout, process: Process):\n    parts = \"a,b\".split(\",\")\n    mut spots = Table[Spot]()\n    _ = spots.add(Spot())\n    saved = process.run(\"git\", [\"status\"]) except why:\n        stdout.print(f\"couldn't run it: {why}\")\n        return\n    stdout.print(parts, saved)\n";
+    let text = "from std.collections import Table\nfrom std.re import Regex\n\nstruct Spot:\n    x = 0\n\nstruct Counter:\n    count = 0\n\n    def add(ref self, more: int):\n        self.count += more\n\ndef main(stdout: Stdout, process: Process):\n    parts = \"a,b\".split(\",\")\n    mut spots = Table[Spot]()\n    _ = spots.add(Spot())\n    saved = process.run(\"git\", [\"status\"]) except why:\n        stdout.print(f\"couldn't run it: {why}\")\n        return\n    stdout.print(parts, saved, Regex(\"a\").match(\"a\"))\n";
     editor.open("src/main.fen", text);
     let shown = |editor: &mut Editor, needle: &str| {
         let hover = editor.at("textDocument/hover", "src/main.fen", text, needle, 1);
@@ -715,8 +715,11 @@ fn hovers_on_methods_written_in_rust_show_their_signatures() {
         shown(&mut editor, "split")
     );
     assert_eq!(
-        shown(&mut editor, "run(\"git"),
-        "```fennec\ndef run(self, value, [list[str]]) -> Output fails ProcessError\n```\n\nbuilt into `Process`"
+        shown(&mut editor, "match(\"a"),
+        "```fennec\ndef match(self, str) -> Match?\n```\n\nbuilt into `Regex`"
+    );
+    assert!(
+        shown(&mut editor, "run(\"git").contains(") -> Output fails ProcessError\n```\n\nRuns `program`")
     );
     assert_eq!(
         shown(&mut editor, "print(parts").split("\n\n").take(2).collect::<Vec<_>>().join("\n\n"),
@@ -1435,6 +1438,73 @@ fn completion_after_a_dot_works_however_the_line_is_written() {
     assert!(!offered.contains(&"len".to_owned()), "`x.len()` is refused: {offered:?}");
 }
 
+/// What's offered at `|` in each line, and what isn't, in a program with a mistake in another function,
+/// which emptied most of these. The methods the compiler has weren't offered, as `print`, nor what a
+/// type of the language's reaches, an error's cases, what a failure has, or a name given with `as`,
+/// and a line still being written had none of its own names.
+#[test]
+fn completion_offers_what_can_be_written_there() {
+    const PROGRAM: &str = "from std import json as data\nfrom std.json import loads as read\nfrom std.log import Log\n\n\
+        error Lost:\n    Gone(name: str)\n    Late\n\n\
+        struct Unit:\n    name: str\n    hp = 10\n\n    def hurt(ref self, by: int): self.hp -= by\n\n\
+        def broken() -> int:\n    return \"not an int\"\n\n\
+        def find(units: list[Unit], name: str) -> Unit fails Lost:\n    for unit in units:\n        \
+        if unit.name == name: return unit\n    fail .Gone(name)\n\n\
+        def main(stdout: Stdout, net: Net):\n    units = [Unit(name=\"ash\")]\n    LINE\n    stdout.print(units)\n\n\
+        test \"it prints\"(stdout: Stdout):\n    IN_A_TEST\n    assert stdout.captured() == \"\"\n";
+    let lines: [(&str, &[&str], &[&str]); 22] = [
+        ("stdout.|", &["print", "writer"], &["captured", "_given"]),
+        ("shown = [unit.name for unit in units if unit.|", &["name", "hp", "hurt"], &["print"]),
+        ("shown = [unit.name for unit in units if un|", &["unit", "units", "stdout"], &["hp"]),
+        (
+            "if units == un|",
+            &["units", "Unit", "find", "str", "dict", "int", "bool"],
+            &["unit", "nothing", "tuple"],
+        ),
+        ("while units[0].|", &["hp"], &["units"]),
+        ("stdout.print(units[0].name.|", &["upper", "startswith"], &["len", "str"]),
+        ("stdout.print(len(units), \"#\", un|", &["units"], &[]),
+        ("parsed = int.|", &["parse"], &["abs"]),
+        ("shown = data.|", &["loads", "dumps"], &["units"]),
+        ("shown = re|", &["read", "data"], &["loads"]),
+        ("log = Log(out=stdout, format=.|", &["Json"], &[]),
+        ("_ = 1 if units == [] else fail .|", &["Gone", "Late"], &[]),
+        ("shown = find(units, name=\"a\") except why: fail why.|", &["with_note", "message"], &["hp"]),
+        ("shown = str(Unit(name=\"a\", h|", &["hp="], &["name="]),
+        ("if str(Unit(h|", &["hp=", "name="], &[]),
+        ("shown = find(units, name=\"a\")?.|", &["name", "hp", "hurt"], &["with_note"]),
+        ("shown = (units[0].name + \"!\").|", &["upper"], &["hp"]),
+        ("shown = net.get(\"/\")?.|", &["text", "status", "ok"], &["hp"]),
+        ("shown = units.|", &["append", "sort", "pop"], &["len"]),
+        ("shown = 1  # units.|", &[], &["append"]),
+        ("shown = Lost.|", &["Gone", "Late"], &["hp"]),
+        ("match un|", &["units"], &[]),
+    ];
+    let mut editor = Editor::new("complete-anywhere").unwrap();
+    let mut wrong = Vec::new();
+    let mut check = |marked: &str, line: &str, wanted: &[&str], unwanted: &[&str]| {
+        let text = marked.replacen('|', "", 1);
+        let needle = line.replacen('|', "", 1);
+        editor.change("src/main.fen", &text);
+        let into = line.find('|').unwrap();
+        let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &text, &needle, into));
+        let has = |name: &&&str| offered.iter().any(|label| label == **name);
+        let missing: Vec<&&str> = wanted.iter().filter(|name| !has(name)).collect();
+        let extra: Vec<&&str> = unwanted.iter().filter(has).collect();
+        if !missing.is_empty() || !extra.is_empty() {
+            wrong.push(format!("`{line}`: without {missing:?}, and with {extra:?}"));
+        }
+    };
+    for (line, wanted, unwanted) in lines {
+        let marked = PROGRAM.replace("IN_A_TEST", "pass").replace("LINE", line);
+        check(&marked, line, wanted, unwanted);
+    }
+    // What reads a fake is offered in a test, the one place it's called.
+    let marked = PROGRAM.replace("LINE", "pass").replace("IN_A_TEST", "shown = stdout.|");
+    check(&marked, "shown = stdout.|", &["captured", "print"], &[]);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// `serialize` and `deserialize` are hooks the compiler's own code calls, so after a dot they wait
 /// until three letters of one are typed, and the editor is told to ask again until then.
 #[test]
@@ -1576,6 +1646,51 @@ fn a_calls_unwritten_parameters_are_offered_and_its_signature_shown() {
     assert!(doc.is_some(), "{help:?}");
 }
 
+/// A call's parameters are offered and shown whatever it calls: a method the compiler has, as a
+/// list's `sort`; a function imported `as` another name; `copy`, which takes the fields of what it
+/// copies; and a builtin, only those of whose parameters that go by name are offered. The first
+/// three showed nothing, and `copy` offered `field=` and `...=`.
+#[test]
+fn what_a_call_takes_is_shown_whatever_it_calls() {
+    let start = "from std.math import lerp as blend\n\nstruct Unit:\n    name: str\n    hp = 100\n\ndef main(stdout: Stdout):\n    mut units = [Unit(name=\"a\"), Unit(name=\"b\")]\n";
+    let calls: [(&str, &str, &[&str]); 9] = [
+        ("units.sort(", "sort(key: ((T) -> K)? = None, reverse = False)", &["key=", "reverse="]),
+        (
+            "units.sort(key=(unit) => unit.hp, re",
+            "sort(key: ((T) -> K)? = None, reverse = False)",
+            &["reverse="],
+        ),
+        ("parts = \"a,b\".split(", "split(separator: str) -> list[str]", &["separator="]),
+        ("x = blend(0.0, ", "blend(start: float, end: float, amount: float) -> float", &["end=", "amount="]),
+        ("stdout.print(copy(units[0], h", "copy(units[0], name: str, hp = 100) -> Unit", &["name=", "hp="]),
+        ("unit = copy(units[0], hp=3, ", "copy(units[0], name: str, hp = 100) -> Unit", &["name="]),
+        ("low = max(units, ke", "max(items, key=f) -> T", &["key="]),
+        (
+            "some = sorted(units, key=(unit) => unit.hp, ",
+            "sorted(items, key=f, reverse=False) -> list[T]",
+            &["reverse="],
+        ),
+        ("spots = range(3, ", "range(stop: int) -> list[int]", &[]),
+    ];
+    let mut editor = Editor::new("whatever-it-calls").unwrap();
+    editor.open("src/main.fen", start);
+    let mut wrong = Vec::new();
+    for (line, signature, named) in calls {
+        let typing = format!("{start}    {line}\n");
+        editor.change("src/main.fen", &typing);
+        let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typing, line, line.len());
+        let shown = signatures(&help).0.into_iter().next().unwrap_or_default();
+        let offered =
+            labels(&editor.at("textDocument/completion", "src/main.fen", &typing, line, line.len()));
+        let offered: Vec<&str> =
+            offered.iter().map(String::as_str).filter(|label| label.ends_with('=')).collect();
+        if shown != signature || offered != named {
+            wrong.push(format!("`{line}`: {shown}, offering {offered:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A builtin function, which no file declares, is described from the checker's table (#3002):
 /// its hover is each way it's called and what it does, signature help shows those ways and marks
 /// the one that takes as many arguments as are written, and completion offers each, `len` among
@@ -1591,7 +1706,9 @@ fn builtin_functions_have_hover_signature_help_and_completion() {
     };
     let sorted = shown("sorted(");
     assert!(
-        sorted.starts_with("```fennec\nsorted(items, key=f) -> list[T]\n```\n\nThe items in a new list"),
+        sorted.starts_with(
+            "```fennec\nsorted(items, key=f, reverse=False) -> list[T]\n```\n\nThe items in a new list"
+        ),
         "{sorted}"
     );
     let len = shown("len(");

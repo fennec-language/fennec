@@ -381,7 +381,7 @@ impl Session {
         let Some((found, analysis)) = self.at_position(params, false, true) else { return Json::Null };
         let Some(module) = &analysis.module else { return Json::Null };
         let locations: Vec<(String, Json)> =
-            declarations(&found, module, &analysis.sources, analysis.checked.as_ref())
+            declarations(&found, module, &analysis.sources, analysis.types())
                 .iter()
                 .filter_map(|declaration| {
                     let (file, text, start, end) = if declaration.library {
@@ -409,7 +409,7 @@ impl Session {
             !matches!(params.at(&["context", "includeDeclaration"]), Some(Json::Bool(false)));
         let Some((found, analysis)) = self.at_position(params, true, true) else { return Json::Null };
         let declared: Vec<Span> = match &analysis.module {
-            Some(module) => declarations(&found, module, &analysis.sources, analysis.checked.as_ref())
+            Some(module) => declarations(&found, module, &analysis.sources, analysis.types())
                 .iter()
                 .map(|declaration| declaration.name_at)
                 .collect(),
@@ -574,11 +574,10 @@ impl Session {
             overlay.insert(file.clone(), mend.text.clone());
             let mut analysis = edited_bodies(self.clean.as_ref()?, &program, &overlay)?;
             analysis.typed();
-            let checked = analysis.checked.as_ref()?;
             let known = completion::Known {
                 module: analysis.module.as_ref()?,
                 sources: &analysis.sources,
-                checked: Some(checked),
+                types: Some(&analysis.checked.as_ref()?.types),
             };
             Some(completion::offer(&mend, &text::shown(&file), &known))
         });
@@ -624,7 +623,7 @@ impl Session {
         let Some((found, analysis)) = self.at_position(params, false, true) else { return Json::Null };
         let Some(module) = &analysis.module else { return Json::Null };
         let name = found.name().to_owned();
-        let shown: Vec<String> = declarations(&found, module, &analysis.sources, analysis.checked.as_ref())
+        let shown: Vec<String> = declarations(&found, module, &analysis.sources, analysis.types())
             .iter()
             .filter_map(|declaration| {
                 let sources =
@@ -635,7 +634,7 @@ impl Session {
         let shown = if shown.is_empty() {
             // A method written in Rust has no declaration: what the checker knows of it. Nor
             // has a builtin function: the checker's table describes it.
-            match builtin_signature(&found, analysis.checked.as_ref()).or_else(|| builtin_function(&found)) {
+            match builtin_signature(&found, analysis.types()).or_else(|| builtin_function(&found)) {
                 Some(signature) => vec![signature],
                 None => return Json::Null,
             }
@@ -787,9 +786,9 @@ fn builtin_function(target: &Target) -> Option<String> {
 /// The signature of a method written in Rust, of a built-in type or the standard library's, that
 /// `target` calls, for a hover, since it has no declaration to show: `def split(self, str) ->
 /// list[str]`, and which type it's built into.
-fn builtin_signature(target: &Target, checked: Option<&fennec_check::Checked>) -> Option<String> {
+fn builtin_signature(target: &Target, types: Option<&fennec_check::Types>) -> Option<String> {
     let Target::Member { object, name, function } = target else { return None };
-    let ty = match crate::typed::expr(checked?, function, *object)? {
+    let ty = match crate::typed::expr(types?, function, *object)? {
         fennec_check::Type::Optional(inner) => *inner,
         other => other,
     };

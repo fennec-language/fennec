@@ -92,7 +92,8 @@ pub extern "C" fn channel_new_every(size: i64) -> i64 {
         number,
         size,
         replay: crate::replay::place("c"),
-        queue: Mutex::new(queue),
+        queue: super::Apart(Mutex::new(queue)),
+        ahead: super::Apart::default(),
         changed: Condvar::new(),
         freed: AtomicBool::new(false),
         #[cfg(test)]

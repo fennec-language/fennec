@@ -4,6 +4,8 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **Tasks that send each other many messages take 12 to 14% less time.** A task that receives takes all the messages waiting in its inbox at once, where it and the sender took turns with the inbox for each one. An inbox still holds no more than its `inbox_size`, messages in hand included.
+- **Tasks that run many short `parallel` loops go faster on macOS and Windows.** A worker looked for new messages after each piece of such a loop, which takes some 25 microseconds on a Mac. Now it looks every 50 microseconds. A game server that moves its units in two such loops a tick takes about half the time on a Mac, and 6% less on Windows.
 - **A timeout covers a whole read.** In a program without tasks, `conn.read_line(timeout=500ms)` began the time again with each byte that came, so the other side could hold it as long as it liked, and so could a request or a connection over TLS, or a big upload taken slowly.
 - **A program stopped with Ctrl-Z goes on waiting after `fg`.** On Linux a request, `conn.read` or `udp.receive` that was waiting then failed with "Interrupted system call".
 - **`process.run` fails where the system won't start another thread,** as in a container at its limit, and says so. It ended the whole program.

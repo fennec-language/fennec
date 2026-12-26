@@ -406,10 +406,7 @@ mod tests {
     #[test]
     fn a_way_on_that_looks_no_more_lets_go() -> Result<(), String> {
         let body = "def go(n: int, some: bool) -> int:\n    got = fresh(n)\n    more = n + 1\n    if some: return len(got.items)\n    more_yet = more + n\n    return more_yet\n";
-        assert_eq!(
-            let_go(body)?,
-            ["got, before: an empty block", "got: if some: return len(got.items)"]
-        );
+        assert_eq!(let_go(body)?, ["got, before: an empty block", "got: if some: return len(got.items)"]);
         Ok(())
     }
 

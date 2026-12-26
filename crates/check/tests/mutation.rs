@@ -986,6 +986,44 @@ fn a_ref_case_s_place_changes_only_through_its_names() {
     assert_eq!(program(""), Vec::<String>::new());
 }
 
+/// What a function changes with a `ref` case is changed for its caller too: a loop over the place, or
+/// a `ref` case on it, lost one of the two changes without a word.
+#[test]
+fn a_ref_case_changes_what_its_match_is_over() {
+    let program = |body: &str| {
+        problems(&format!(
+            "enum Kind:\n    Button(clicks: int, label: str)\n    Empty\n\n\
+             def click(ref kind: Kind):\n    match kind:\n        case .Button(ref clicks, _): clicks += 1\n        case .Empty: pass\n\n\
+             def main(stdout: Stdout):\n    mut kinds: list[Kind] = [.Button(clicks=0, label=\"a\")]\n{body}    stdout.print(kinds)\n"
+        ))
+    };
+    let looping = |at: &str| vec![format!("you can't change `kinds` while looping over it @ {at}")];
+    assert_eq!(
+        program("    for ref kind in kinds:\n        click(ref kinds[0])\n        click(ref kind)\n"),
+        looping("kinds[0]")
+    );
+    assert_eq!(
+        program("    for kind in kinds:\n        click(ref kinds[0])\n        stdout.print(kind)\n"),
+        looping("kinds[0]")
+    );
+    assert_eq!(
+        program(
+            "    for ref kind in kinds:\n        match kinds[0]:\n            case .Button(ref clicks, _): clicks += 1\n            case .Empty: pass\n        click(ref kind)\n"
+        ),
+        looping("kinds[0]")
+    );
+    let in_a_case = |line: &str| {
+        program(&format!(
+            "    match kinds[0]:\n        case .Button(ref clicks, label):\n            {line}\n            clicks += len(label)\n        case .Empty: pass\n"
+        ))
+    };
+    assert_eq!(
+        in_a_case("click(ref kinds[0])"),
+        ["you can't change `kinds` while a `ref` case changes `kinds[0]` @ kinds[0]"]
+    );
+    assert_eq!(in_a_case("mut other = kinds[0]\n            click(ref other)"), Vec::<String>::new());
+}
+
 /// `case .Button(ref clicks):` names the field itself: the `match` is a statement over a place
 /// in a mut name, giving back nothing, and the `ref` is right inside a case's parentheses, beside
 /// names, `_`s and literals.

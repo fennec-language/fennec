@@ -1233,8 +1233,18 @@ impl FnCx<'_> {
             ));
         }
         let info = declared(left)?;
-        if op == BinOp::Div && number(right) && has(left, BinOp::Mul) {
-            return Some("multiply it instead, as `value * (1.0 / by)`".to_owned());
+        // Whether it can be multiplied by a part of a number: a `Duration` takes whole numbers only.
+        let by_a_part = || {
+            let (_, times) = program.method(left.method_owner()?, BinOp::Mul.method_name()?)?;
+            Some(times.def.params.get(1)?.ty.as_ref()?.name != "int")
+        };
+        if op == BinOp::Div && number(right) {
+            if left.type_name() == Some("Duration") {
+                return Some("divide its seconds, as `Duration.seconds(value.as_seconds() / by)`".to_owned());
+            }
+            if by_a_part() == Some(true) {
+                return Some("multiply it instead, as `value * (1.0 / by)`".to_owned());
+            }
         }
         if !info.def.span.in_prelude() {
             return Some(format!(

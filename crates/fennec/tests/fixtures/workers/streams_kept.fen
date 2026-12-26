@@ -54,3 +54,10 @@ def main(stdout: Stdout) fails Crashed:
     stdout.print(sum(count for count in (inner(each) for each in parallel(names))))
     for best in (longest(each) for each in parallel(names[:9])):
         stdout.print(best)
+    # A list made for the stream alone, which nothing else holds while it's read.
+    for at in range(2):
+        spread = (len(each) * at for each in parallel(names[at * 7:at * 7 + 5]))
+        for i, count in enumerate(spread):
+            stdout.print(i, count)
+    for line in (f"{text}, again" for text in parallel([f"made here {n}" for n in range(3)])):
+        stdout.print(line)

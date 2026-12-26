@@ -1,0 +1,102 @@
+# Generators that keep a value across a `yield` and change it after: a list in a name, a field, a
+# dict, a list's item or a union's case, one they were given, and a search's queue. Each change is
+# made where the value is, whether the generator runs to its end or is left partway.
+
+struct Bag:
+    items: list[int]
+    name = "a name long enough to need a block of its own"
+
+struct Cell:
+    x: int
+    y: int
+
+enum Rope:
+    Leaf(text: str)
+    Node(left: Rope, right: Rope)
+
+def rope(depth: int) -> Rope:
+    if depth == 0: return .Leaf(f"piece {depth} of a rope, long enough to need a block")
+    return .Node(rope(depth - 1), right=rope(depth - 1))
+
+def pieces(whole: Rope) -> Iterator[int]:
+    mut waiting = [whole]
+    while True:
+        match waiting.pop():
+            case None: return
+            case .Leaf(text): yield len(text)
+            case .Node(left, right):
+                waiting.append(right)
+                waiting.append(left)
+
+def evens(given: list[int]) -> Iterator[int]:
+    mut held = given
+    while True:
+        got = held.pop() else return
+        if got % 2 == 0:
+            yield got
+        else:
+            held.append(got + 1)
+
+def bagged() -> Iterator[int]:
+    mut bag = Bag(list(range(200)))
+    while True:
+        got = bag.items.pop() else return
+        if got % 2 == 0:
+            yield got
+        else:
+            bag.items.append(got + 1)
+
+def counted() -> Iterator[int]:
+    mut seen = {k: 0 for k in range(200)}
+    mut lists = [[k] for k in range(20)]
+    for k in range(300):
+        seen[k % 200] += k
+        lists[k % 20].append(k)
+        if k % 3 == 0:
+            yield seen[k % 200] + len(lists[k % 20])
+
+# Every cell of a square, nearest first.
+def visited(side: int) -> Iterator[Cell]:
+    mut seen = [False for _ in range(side * side)]
+    mut waiting = [Cell(0, y=0)]
+    mut next = 0
+    while next < len(waiting):
+        cell = waiting[next]
+        next += 1
+        if cell.x >= side or cell.y >= side: continue
+        at = cell.y * side + cell.x
+        if seen[at]: continue
+        seen[at] = True
+        waiting.append(Cell(cell.x + 1, y=cell.y))
+        waiting.append(Cell(cell.x, y=cell.y + 1))
+        yield cell
+
+# A place's own item, changed on both sides of a `yield` and read by the loop in between.
+def stepped() -> Iterator[list[int]]:
+    mut bags = [Bag([k]) for k in range(4)]
+    for turn in range(8):
+        ref bag = bags[turn % 4]
+        bag.items.append(turn)
+        yield bag.items
+        bag.items.append(-turn)
+        bag.name = "short"
+    yield [len(bag.items) + len(bag.name) for bag in bags]
+
+def main(stdout: Stdout):
+    stdout.print(sum(pieces(rope(6))), sum(evens(list(range(200)))), sum(bagged()), sum(counted()))
+    mut far = 0
+    for cell in visited(30):
+        far = max(far, cell.x * 100 + cell.y)
+    stdout.print(far, len(list(visited(9))))
+    # Left partway, it lets go of what it kept.
+    for cell in visited(30):
+        if cell.x + cell.y > 5:
+            stdout.print(cell)
+            break
+    for got in evens([7, 9, 12, 15]):
+        if got == 12: break
+        stdout.print(got)
+    # One held and gone on with by hand beside another of the same.
+    for one, other in zip(evens([5, 6, 7]), bagged()):
+        stdout.print(one, other)
+    stdout.print(list(stepped()))

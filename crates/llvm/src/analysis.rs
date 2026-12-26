@@ -44,6 +44,9 @@ pub(crate) struct Analysis {
     /// How many instructions read and write each local.
     reads: Vec<u32>,
     writes: Vec<u32>,
+    /// Locals of a generator that only its going on gives a value, each time out of the slot that
+    /// keeps it: one place the generator goes on from runs in a call, so it's one value there.
+    given_back: HashSet<usize>,
     /// Locals whose value something else can come to hold: copied from, or passed to a call.
     shared: HashSet<usize>,
     /// Lists changed here, by an index or an append.
@@ -200,6 +203,7 @@ impl Analysis {
             length_of,
             reads,
             writes,
+            given_back,
             shared,
             changed,
             maybe_marked,
@@ -256,6 +260,7 @@ impl Analysis {
         hash_map(length_of, state);
         reads.hash(state);
         writes.hash(state);
+        hash_set(given_back, state);
         hash_set(shared, state);
         hash_set(changed, state);
         hash_set(maybe_marked, state);
@@ -632,9 +637,15 @@ fn count_uses(
     known: &mut Analysis,
 ) -> HashSet<usize> {
     let mut grown = HashSet::new();
+    let mut given_back: HashMap<usize, u32> = HashMap::new();
     for block in &function.blocks {
         for inst in &block.insts {
             let (mut reads, mut writes) = (Vec::new(), Vec::new());
+            if let InstKind::GetSlot { dest, generator: Operand::Local(LocalId(0)), slot } = &inst.kind
+                && *slot >= fennec_ir::slot::LOCALS
+            {
+                *given_back.entry(dest.0).or_default() += 1;
+            }
             visit(&inst.kind, |operand| reads.push(operand.clone()), |local| writes.push(local));
             // Letting go of what a local holds at a lock's edge (`shared.drop`) isn't a use of it:
             // a local that only borrows owns nothing to let go of, so it can still borrow.
@@ -688,6 +699,12 @@ fn count_uses(
             && let Some(held) = known.reads.get_mut(local.0)
         {
             *held += 1;
+        }
+    }
+    #[expect(clippy::iter_over_hash_type, reason = "each goes in a set of its own")]
+    for (local, times) in given_back {
+        if known.writes.get(local) == Some(&times) {
+            known.given_back.insert(local);
         }
     }
     grown
@@ -874,7 +891,7 @@ fn analyze(
     find_guarded_reads(function, (&facts, &multi), &mut known);
     find_ranged_reads(function, &mut known);
     known.below.retain(|local, _| facts.range_in(LocalId(*local), 0).is_some_and(|range| range.0 >= 0));
-    find_reservations(function, &stepped, &mut known);
+    find_reservations(function, changes, &stepped, &mut known);
     find_slice_keys(function, in_entries, &mut known);
     find_slice_ranges(function, &mut known);
     find_unmade_enumerates(function, &mut known);
@@ -2242,8 +2259,11 @@ fn find_slice_ranges(function: &Function, known: &mut Analysis) {
     }
 }
 
-/// Whether a block can get back to itself without going through another.
-fn comes_back(function: &Function, block: usize, without: usize) -> bool {
+/// Whether a block can get back to itself without going through another. Every block on the way
+/// is in a loop with it, so only `looped` ones are looked at, each with its loop: blocks that can
+/// all get to each other share a number (`loops_together`).
+fn comes_back(function: &Function, looped: &HashMap<usize, usize>, block: usize, without: usize) -> bool {
+    let Some(own) = looped.get(&block) else { return false };
     let mut seen = HashSet::new();
     let mut waiting: Vec<usize> = function
         .blocks
@@ -2255,6 +2275,7 @@ fn comes_back(function: &Function, block: usize, without: usize) -> bool {
             return true;
         }
         if at != without
+            && looped.get(&at) == Some(own)
             && seen.insert(at)
             && let Some(held) = function.blocks.get(at)
         {
@@ -2262,6 +2283,47 @@ fn comes_back(function: &Function, block: usize, without: usize) -> bool {
         }
     }
     false
+}
+
+/// The blocks in loops, each with a number that blocks able to get to each other share: a loop's
+/// and those of every loop inside it.
+fn loops_together(function: &Function) -> HashMap<usize, usize> {
+    let targets = |at: usize| -> Vec<usize> {
+        let block = function.blocks.get(at);
+        block.map(|held| held.end.targets().iter().map(|target| target.0).collect()).unwrap_or_default()
+    };
+    let mut coming_from: HashMap<usize, Vec<usize>> = HashMap::new();
+    for at in 0..function.blocks.len() {
+        for target in targets(at) {
+            coming_from.entry(target).or_default().push(at);
+        }
+    }
+    // Every block after all it can go to, but for a way back.
+    let (mut left, mut seen) = (Vec::new(), HashSet::new());
+    for start in 0..function.blocks.len() {
+        let mut waiting = vec![(start, false)];
+        while let Some((at, done)) = waiting.pop() {
+            if done {
+                left.push(at);
+            } else if seen.insert(at) {
+                waiting.push((at, true));
+                waiting.extend(targets(at).into_iter().map(|target| (target, false)));
+            }
+        }
+    }
+    let (mut together, mut sizes): (HashMap<usize, usize>, HashMap<usize, usize>) = Default::default();
+    for start in left.into_iter().rev() {
+        let mut waiting = vec![start];
+        while let Some(at) = waiting.pop() {
+            if let std::collections::hash_map::Entry::Vacant(free) = together.entry(at) {
+                free.insert(start);
+                *sizes.entry(start).or_default() += 1;
+                waiting.extend(coming_from.get(&at).into_iter().flatten().copied());
+            }
+        }
+    }
+    together.retain(|at, own| sizes.get(own).is_some_and(|size| *size > 1) || targets(*at).contains(at));
+    together
 }
 
 /// Finds the locals written once with a read that can happen more times than their write.
@@ -2293,10 +2355,12 @@ fn find_reads_again(function: &Function, known: &mut Analysis) {
             read_in.entry(local.0).or_default().insert(at);
         }
     }
+    // Only a block in a loop is ever come back to.
+    let looped = loops_together(function);
     for (local, reads) in read_in {
         let written = written_in.get(&local).copied().unwrap_or(usize::MAX);
         if known.writes.get(local) == Some(&1)
-            && reads.into_iter().any(|read| read != written && comes_back(function, read, written))
+            && reads.into_iter().any(|read| read != written && comes_back(function, &looped, read, written))
         {
             known.read_again.insert(local);
         }
@@ -2379,6 +2443,9 @@ struct Candidate {
 fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known: &mut Analysis) {
     let is_param = |local: LocalId| local.0 < function.params;
     let roots = roots(function, known);
+    let locals = (0..function.locals.len()).map(LocalId);
+    let aliases: Vec<(LocalId, LocalId)> =
+        locals.filter_map(|local| Some((local, known.alias(local)?))).collect();
     let mut candidates: HashMap<usize, Candidate> = HashMap::new();
     let mut copies: HashSet<usize> = HashSet::new();
     for (at, block) in function.blocks.iter().enumerate() {
@@ -2405,7 +2472,7 @@ fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, 
             let id_map = matches!(source_ty, Some(Type::Table(_)));
             // A string's character is a string of its own, made by the indexing, not one held
             // inside what it came from, so there's nothing to borrow.
-            let text = matches!(source_ty, Some(Type::Str));
+            let text = matches!(source_ty, Some(Type::Str)) || makes_its_items(function, source);
             if known.writes.get(dest.0) != Some(&1)
                 || dest == source
                 || known.borrowed.contains(&dest.0)
@@ -2440,10 +2507,8 @@ fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, 
                 }
             }
             // Anything that is one of them changes them too.
-            let aliased: Vec<LocalId> = (0..function.locals.len())
-                .map(LocalId)
-                .filter(|local| known.alias(*local).is_some_and(|of| lenders.contains(&of)))
-                .collect();
+            let aliased: Vec<LocalId> =
+                aliases.iter().filter(|(_, of)| lenders.contains(of)).map(|(local, _)| *local).collect();
             lenders.extend(aliased);
             if lasting {
                 candidates.insert(dest.0, Candidate { defined: (at, index), source, lenders, root });
@@ -2468,34 +2533,49 @@ fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, 
             }
             _ => {}
         }
+        // The candidates among those, still to be read after here.
+        let mut in_use: BTreeSet<usize> =
+            live.iter().copied().filter(|local| candidates.contains_key(local)).collect();
         for (index, inst) in block.insts.iter().enumerate().rev() {
             let (mut reads, mut writes) = (Vec::new(), Vec::new());
             visit(&inst.kind, |operand| reads.extend(local_of(operand)), |local| writes.push(local.0));
-            candidates.retain(|dest, Candidate { defined, lenders, root, .. }| {
-                // Borrowed from a local, which has to be read again after anywhere this is in
-                // use: until then it's neither given away nor let go.
-                if let Some(root) = root
-                    && (live.contains(dest) || reads.contains(dest))
-                    && !live.contains(&root.0)
-                {
-                    return false;
-                }
-                // Copied to a local borrowing it in turn, like the list a loop goes over.
-                let copied = matches!(&inst.kind, InstKind::Copy { dest: to, value: Operand::Local(from) }
-                    if from.0 == *dest && copies.contains(&to.0));
-                if reads.contains(dest)
-                    && !copied
-                    && !reads_without_owning(&inst.kind, LocalId(*dest), changes)
-                {
-                    return false;
-                }
-                // Nor changed by what reads it last, like a call given both it and the place it
-                // was read from to change.
-                let changing = *defined != (at, index) && may_change(&inst.kind, lenders, changes, &roots);
-                !(changing && (live.contains(dest) || reads.contains(dest)))
-            });
+            // Only one in use here can be lost here.
+            in_use.extend(reads.iter().filter(|local| candidates.contains_key(local)));
+            let lost: Vec<usize> = in_use
+                .iter()
+                .filter(|dest| {
+                    let Some(Candidate { defined, lenders, root, .. }) = candidates.get(dest) else {
+                        return false;
+                    };
+                    // Borrowed from a local, which has to be read again after anywhere this is in
+                    // use: until then it's neither given away nor let go.
+                    if root.is_some_and(|root| !live.contains(&root.0)) {
+                        return true;
+                    }
+                    // Copied to a local borrowing it in turn, like the list a loop goes over.
+                    let copied = matches!(&inst.kind, InstKind::Copy { dest: to, value: Operand::Local(from) }
+                        if from.0 == **dest && copies.contains(&to.0));
+                    if reads.contains(dest)
+                        && !copied
+                        && !reads_without_owning(&inst.kind, LocalId(**dest), changes)
+                    {
+                        return true;
+                    }
+                    // Nor changed by what reads it last, like a call given both it and the place it
+                    // was read from to change.
+                    *defined != (at, index) && may_change(&inst.kind, lenders, changes, &roots)
+                })
+                .copied()
+                .collect();
+            for dest in lost {
+                candidates.remove(&dest);
+                in_use.remove(&dest);
+            }
             for write in writes {
                 live.remove(&write);
+                if !reads.contains(&write) {
+                    in_use.remove(&write);
+                }
             }
             live.extend(reads);
         }
@@ -2573,6 +2653,13 @@ fn roots(function: &Function, known: &Analysis) -> Roots {
     from
 }
 
+/// Whether each read of an item makes a new value, which nothing else holds, so it's let go of like
+/// any other: a program's arguments are the runtime's, and `args[0]` is a new string. Taken as
+/// borrowed from `args`, one past 23 bytes was never let go of.
+fn makes_its_items(function: &Function, held: LocalId) -> bool {
+    matches!(function.locals.get(held.0).map(|local| &local.ty), Some(Type::Named(name)) if name == "Args")
+}
+
 /// The local `local` was read out of at the start, following `roots` back.
 fn root_of(roots: &Roots, local: usize) -> usize {
     let mut at = local;
@@ -2634,7 +2721,9 @@ fn find_only_looked_for(function: &Function, known: &mut Analysis) {
             | InstKind::GetIndex { dest, object: Operand::Local(from), .. }
             | InstKind::GetSome { dest, value: Operand::Local(from) }
             | InstKind::GetMember { dest, value: Operand::Local(from), .. }
-                if known.writes.get(dest.0) == Some(&1) && dest != from =>
+                if known.writes.get(dest.0) == Some(&1)
+                    && dest != from
+                    && !makes_its_items(function, *from) =>
             {
                 Some((*dest, *from))
             }
@@ -2718,7 +2807,7 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
             if known.writes.get(dest.0) != Some(&1) || dest == source {
                 continue;
             }
-            if known.borrowed.contains(&dest.0) {
+            if known.borrowed.contains(&dest.0) || makes_its_items(function, source) {
                 continue;
             }
             let later = block.insts.get(at + 1..).unwrap_or_default();
@@ -3207,7 +3296,9 @@ fn find_path_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
     let steady = |operand: &Operand, known: &Analysis| match operand {
         // A number or a string written out: a list's position, or a dict's key.
         Operand::Int(_) | Operand::Str(_) => true,
-        Operand::Local(local) => known.writes.get(local.0).copied().unwrap_or(0) <= 1,
+        Operand::Local(local) => {
+            known.writes.get(local.0).copied().unwrap_or(0) <= 1 || known.given_back.contains(&local.0)
+        }
         _ => false,
     };
     // A lock's handle is a root only when the lock saves what it changes: the take asks its log.
@@ -4245,6 +4336,7 @@ fn gives_no_owner(function: &Function, inside: &[&Block], known: &Analysis, held
 /// Whether anything in a loop does more to a list than change the item at the loop's count.
 fn loop_touches(body: &[&InstKind], list: LocalId, at_count: &dyn Fn(&Operand) -> bool) -> bool {
     body.iter().any(|inst| match inst {
+        _ if inst.dest() == Some(list) => true,
         InstKind::SetIndex { object, path, index, .. } => {
             *object == list && (!path.is_empty() || !at_count(index))
         }
@@ -4252,9 +4344,6 @@ fn loop_touches(body: &[&InstKind], list: LocalId, at_count: &dyn Fn(&Operand) -
             (*changes || name == "list.append") && args.first() == Some(&Operand::Local(list))
         }
         InstKind::Call { args, .. } => args.contains(&Operand::Local(list)),
-        InstKind::Copy { dest, .. } | InstKind::GetIndex { dest, .. } | InstKind::GetField { dest, .. } => {
-            *dest == list
-        }
         _ => false,
     })
 }
@@ -4263,7 +4352,18 @@ fn loop_touches(body: &[&InstKind], list: LocalId, at_count: &dyn Fn(&Operand) -
 /// over a list that changes only the item it's on can't tell the copy from the list. So the copy
 /// can be the list, as long as nothing in the loop does anything else to it.
 fn find_aliases(function: &Function, changes: Changes<'_>, known: &mut Analysis) {
-    let insts = || function.blocks.iter().flat_map(|held| &held.insts);
+    let candidates = copies_gone_through(function, known);
+    if candidates.is_empty() {
+        return;
+    }
+    // Each local's copies of other locals, for a count's.
+    let mut copied_from: HashMap<usize, Vec<usize>> = HashMap::new();
+    for inst in function.blocks.iter().flat_map(|held| &held.insts) {
+        if let InstKind::Copy { dest, value: Operand::Local(from) } = &inst.kind {
+            copied_from.entry(dest.0).or_default().push(from.0);
+        }
+    }
+    let writes = known.writes.clone();
     for (header, block) in function.blocks.iter().enumerate() {
         let Terminator::Branch { cond: Operand::Local(cond), then, .. } = &block.end else { continue };
         let test = block.insts.iter().find_map(|inst| match &inst.kind {
@@ -4285,41 +4385,18 @@ fn find_aliases(function: &Function, changes: Changes<'_>, known: &mut Analysis)
             .map(|inst| &inst.kind)
             .collect();
         // The count, or a local that only ever holds a copy of it.
-        let writes = known.writes.clone();
         let at_count = |index: &Operand| match index {
             Operand::Local(local) => {
                 *local == count
                     || (writes.get(local.0) == Some(&1)
-                        && insts().any(|inst| {
-                            matches!(&inst.kind, InstKind::Copy { dest, value: Operand::Local(from) }
-                                if dest == local && *from == count)
-                        }))
+                        && copied_from.get(&local.0).is_some_and(|from| from.contains(&count.0)))
             }
             _ => false,
         };
-        for inst in insts() {
-            let InstKind::Copy { dest: copy, value: Operand::Local(list) } = &inst.kind else { continue };
-            let unnamed = function.locals.get(copy.0).is_some_and(|local| local.name.is_none());
-            if !unnamed || known.writes.get(copy.0) != Some(&1) {
-                continue;
-            }
+        for GoneThrough { copy, list, lengths, items } in &candidates {
             // Everything that reads the copy: its length, and items at the count in the loop.
-            let mut reads = 0;
-            for read in insts() {
-                match &read.kind {
-                    InstKind::Builtin { name, args, .. }
-                        if name == "list.len" && args.first() == Some(&Operand::Local(*copy)) =>
-                    {
-                        reads += 1;
-                    }
-                    InstKind::GetIndex { object: Operand::Local(from), index, .. }
-                        if from == copy && body.contains(&&read.kind) && at_count(index) =>
-                    {
-                        reads += 1;
-                    }
-                    _ => {}
-                }
-            }
+            let at_the_count = items.iter().filter(|(at, index)| inside.contains(at) && at_count(index));
+            let reads = at_the_count.fold(*lengths, |reads, _| reads + 1);
             // A copy standing for the list owns nothing, so what it stands for has to hold the
             // list all through the loop. A list borrowed out of a variable's field or item holds
             // it only while that variable does: a loop that gives the variable anew, or hands it
@@ -4341,6 +4418,60 @@ fn find_aliases(function: &Function, changes: Changes<'_>, known: &mut Analysis)
             }
         }
     }
+}
+
+/// A copy of a list that a loop may go through, and what reads it.
+struct GoneThrough<'f> {
+    copy: LocalId,
+    list: LocalId,
+    /// How many times its length is asked.
+    lengths: u32,
+    /// The reads of its items: each one's block and index.
+    items: Vec<(usize, &'f Operand)>,
+}
+
+/// The unnamed copies of a list that nothing but `list.len` and reads of items read, in the order
+/// they're made: what `find_aliases` chooses among for each loop.
+fn copies_gone_through<'f>(function: &'f Function, known: &Analysis) -> Vec<GoneThrough<'f>> {
+    let (mut found, mut at_place): (Vec<GoneThrough<'f>>, HashMap<usize, usize>) = Default::default();
+    for block in &function.blocks {
+        for (index, inst) in block.insts.iter().enumerate() {
+            let InstKind::Copy { dest: copy, value: Operand::Local(list) } = &inst.kind else { continue };
+            let unnamed = function.locals.get(copy.0).is_some_and(|local| local.name.is_none());
+            // Changed on the way to the loop, the list isn't what was copied.
+            let on_the_way: Vec<&InstKind> =
+                block.insts.iter().skip(index + 1).map(|inst| &inst.kind).collect();
+            if unnamed
+                && known.writes.get(copy.0) == Some(&1)
+                && !loop_touches(&on_the_way, *list, &|_| false)
+            {
+                at_place.insert(copy.0, found.len());
+                found.push(GoneThrough { copy: *copy, list: *list, lengths: 0, items: Vec::new() });
+            }
+        }
+    }
+    for (at, block) in function.blocks.iter().enumerate() {
+        for inst in &block.insts {
+            let (read, index) = match &inst.kind {
+                InstKind::Builtin { name, args, .. } if name == "list.len" => match args.first() {
+                    Some(Operand::Local(read)) => (read, None),
+                    _ => continue,
+                },
+                InstKind::GetIndex { object: Operand::Local(read), index, .. } => (read, Some(index)),
+                _ => continue,
+            };
+            let Some(gone) = at_place.get(&read.0).and_then(|place| found.get_mut(*place)) else { continue };
+            match index {
+                Some(index) => gone.items.push((at, index)),
+                None => gone.lengths += 1,
+            }
+        }
+    }
+    found.retain(|gone| {
+        let items = gone.items.iter().fold(0, |reads, _| reads + 1);
+        gone.lengths + items > 0 && known.reads.get(gone.copy.0) == Some(&(gone.lengths + items))
+    });
+    found
 }
 
 /// What a loop's body writes inside what the list it goes over is borrowed from.
@@ -4436,7 +4567,12 @@ pub(crate) struct Reserved {
 }
 
 /// `[f(x) for x in range(n)]` is an empty list and a loop of appends.
-fn find_reservations(function: &Function, stepped: &HashSet<usize>, known: &mut Analysis) {
+fn find_reservations(
+    function: &Function,
+    changes: Changes<'_>,
+    stepped: &HashSet<usize>,
+    known: &mut Analysis,
+) {
     for (at, block) in function.blocks.iter().enumerate() {
         let Terminator::Jump(header_at) = &block.end else { continue };
         let Some(header) = function.blocks.get(header_at.0) else { continue };
@@ -4473,6 +4609,7 @@ fn find_reservations(function: &Function, stepped: &HashSet<usize>, known: &mut 
             // loop or once on its own.
             if !appended_only_in(function, &looped, list)
                 || !appended_every_turn(function, (header_at.0, then.0), &looped, list)
+                || !only_grows_in(function, changes, &looped, list)
             {
                 continue;
             }
@@ -4563,6 +4700,25 @@ fn appends_to(inst: &InstKind, list: usize) -> bool {
 fn appended_only_in(function: &Function, looped: &[usize], list: usize) -> bool {
     function.blocks.iter().enumerate().all(|(at, block)| {
         looped.contains(&at) || !block.insts.iter().any(|inst| appends_to(&inst.kind, list))
+    })
+}
+
+/// Whether nothing in the loop's blocks does more to `list` than append to it and set its items.
+/// One cleared, taken from or made anew on the way, as a batch is once it's full, never holds an item
+/// for every turn: room for them all took 160 MB for a list of five.
+fn only_grows_in(function: &Function, changes: Changes<'_>, looped: &[usize], list: usize) -> bool {
+    let held = Operand::Local(LocalId(list));
+    let in_the_loop = looped.iter().filter_map(|at| function.blocks.get(*at)).flat_map(|block| &block.insts);
+    in_the_loop.map(|inst| &inst.kind).all(|inst| match inst {
+        InstKind::Builtin { name, args, changes: true, .. } if args.first() == Some(&held) => {
+            name == "list.append"
+        }
+        InstKind::Call { function: callee, args, .. }
+            if changes(callee).iter().any(|at| args.get(*at) == Some(&held)) =>
+        {
+            false
+        }
+        _ => inst.dest() != Some(LocalId(list)),
     })
 }
 
@@ -4849,6 +5005,7 @@ impl Analysis {
             length_of: HashMap::new(),
             reads: vec![0; count],
             writes: vec![0; count],
+            given_back: HashSet::new(),
             shared: HashSet::new(),
             changed: HashSet::new(),
             maybe_marked: HashSet::new(),
@@ -4944,7 +5101,8 @@ impl Analysis {
         measured == list.0 || self.aliases.get(&measured) == Some(&list)
     }
 
-    /// Whether a local holds the one value it was given wherever it's read: written at most once,
+    /// Whether a local holds the one value it was given wherever it's read: written at most once (or
+    /// only as a generator goes on, see `given_back`),
     /// and never given by `ref` to a call, which changes it where it lies with no write of its own
     /// to count. "Nothing writes it again" alone isn't that: a slice read where it lies then read
     /// the text a call had changed, or past an end a call had moved (#2776). A `ref` parameter arrives
@@ -4953,7 +5111,7 @@ impl Analysis {
     pub(crate) fn stays_as_given(&self, function: &Function, local: LocalId) -> bool {
         let writes = self.writes.get(local.0).copied().unwrap_or(2);
         let given = u32::from(function.mut_params.contains(&local.0));
-        writes + given <= 1 && !self.given_mut.contains(&local.0)
+        (writes + given <= 1 || self.given_back.contains(&local.0)) && !self.given_mut.contains(&local.0)
     }
 
     /// Whether reading `from` is the only thing that ever reads what it holds, so a copy can
@@ -5178,51 +5336,28 @@ impl Analysis {
     }
 }
 
-/// Which locals each block's end, and each block's start, may still read before writing:
-/// worked out back from where they're read, round loops until nothing changes.
+/// Which locals each block's end may still read before writing.
 fn live_after_blocks(function: &Function) -> Vec<HashSet<usize>> {
-    let reads_of_end = |end: &Terminator| -> Vec<usize> {
-        match end {
-            Terminator::Return(Some(Operand::Local(local)))
-            | Terminator::Branch { cond: Operand::Local(local), .. }
-            | Terminator::NoMatch { value: Operand::Local(local), .. } => vec![local.0],
-            _ => Vec::new(),
+    fennec_ir::read_after(function, |block| {
+        let mut read = HashSet::new();
+        if let Terminator::Return(Some(Operand::Local(local)))
+        | Terminator::Branch { cond: Operand::Local(local), .. }
+        | Terminator::NoMatch { value: Operand::Local(local), .. } = &block.end
+        {
+            read.insert(local.0);
         }
-    };
-    let count = function.blocks.len();
-    let mut live_in: Vec<HashSet<usize>> = vec![HashSet::new(); count];
-    let mut live_out: Vec<HashSet<usize>> = vec![HashSet::new(); count];
-    loop {
-        let mut changed = false;
-        for (at, block) in function.blocks.iter().enumerate().rev() {
-            let mut out = HashSet::new();
-            for next in block.end.targets() {
-                out.extend(live_in.get(next.0).into_iter().flatten().copied());
+        let mut written = HashSet::new();
+        for inst in block.insts.iter().rev() {
+            let (mut reads, mut writes) = (Vec::new(), Vec::new());
+            visit(&inst.kind, |operand| reads.extend(local_of(operand)), |local| writes.push(local.0));
+            for write in writes {
+                read.remove(&write);
+                written.insert(write);
             }
-            let mut live = out.clone();
-            live.extend(reads_of_end(&block.end));
-            for inst in block.insts.iter().rev() {
-                let (mut reads, mut writes) = (Vec::new(), Vec::new());
-                visit(&inst.kind, |operand| reads.extend(local_of(operand)), |local| writes.push(local.0));
-                for write in writes {
-                    live.remove(&write);
-                }
-                live.extend(reads);
-            }
-            if live_out.get(at) != Some(&out) || live_in.get(at) != Some(&live) {
-                changed = true;
-                if let Some(slot) = live_out.get_mut(at) {
-                    *slot = out;
-                }
-                if let Some(slot) = live_in.get_mut(at) {
-                    *slot = live;
-                }
-            }
+            read.extend(reads);
         }
-        if !changed {
-            return live_out;
-        }
-    }
+        (read, written)
+    })
 }
 
 fn local_of(operand: &Operand) -> Option<usize> {
@@ -5672,6 +5807,7 @@ pub(crate) fn builtin_fails(function: &Function, name: &str, args: &[Operand]) -
                     | "parallel.peer"
                     | "parallel.label"
                     | "parallel.map"
+                    | "parallel.keep"
                     | "parallel.stream_next"
                     | "parallel.sum"
         )
@@ -6489,6 +6625,48 @@ mod tests {
         Ok(known.alone_in_loops.iter().any(|alone| alone.locals.contains(&held)))
     }
 
+    /// Only the blocks of a block's own loops are looked at on the way back to it, which finds the
+    /// same as looking at them all, whatever the blocks go to: 400 made up at random.
+    #[test]
+    fn a_block_comes_back_through_its_own_loops_alone() -> Result<(), String> {
+        let module =
+            fennec_syntax::parse("def go() -> int:\n    return 1\n").map_err(|err| format!("{err:?}"))?;
+        let checked = fennec_check::check(&module).map_err(|err| format!("{err:?}"))?;
+        let mut function = fennec_ir::lower(&module, &checked).functions.pop().ok_or("no function")?;
+        let block = function.blocks.pop().ok_or("no block")?;
+        let count = 7;
+        let mut state = 1_u64;
+        let mut next = |below: usize| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(state >> 40).unwrap_or(0) % below
+        };
+        let mut back = 0;
+        for round in 0..400 {
+            function.blocks = vec![block.clone(); count];
+            for held in &mut function.blocks {
+                held.end = match next(4) {
+                    0 => Terminator::Unreachable,
+                    1 => Terminator::Jump(fennec_ir::BlockId(next(count))),
+                    _ => Terminator::Branch {
+                        cond: Operand::Bool(true),
+                        then: fennec_ir::BlockId(next(count)),
+                        otherwise: fennec_ir::BlockId(next(count)),
+                    },
+                };
+            }
+            let everywhere: HashMap<usize, usize> = (0..count).map(|at| (at, 0)).collect();
+            let looped = loops_together(&function);
+            for (at, without) in (0..count).flat_map(|at| (0..=count).map(move |without| (at, without))) {
+                let found = comes_back(&function, &looped, at, without);
+                let there = comes_back(&function, &everywhere, at, without);
+                assert_eq!(found, there, "round {round}, block {at} without {without}: {function:?}");
+                back += u32::from(found);
+            }
+        }
+        assert!(back > 1_000, "only {back} came back");
+        Ok(())
+    }
+
     /// A list or a `Table` a loop changes is made alone on the way in, once, when nothing in the
     /// loop can give it another owner, however it's shared before or after. Copied in the loop,
     /// given to a call or a closure, put inside another value, written anew, held by a task, or
@@ -7201,6 +7379,7 @@ fennec_syntax::codec_fields!(Analysis {
     length_of,
     reads,
     writes,
+    given_back,
     shared,
     changed,
     maybe_marked,

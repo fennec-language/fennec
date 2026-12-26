@@ -1,0 +1,75 @@
+# A task a generator launched fails or crashes while the generator waits: its `with launch` line takes
+# that, as in any function, and the generator ends with it. What it kept across its pauses goes, and
+# the cleanups on the way out run once each.
+from std.concurrent import Crashed
+
+error Refused:
+    code: int
+
+error Other:
+    why: str
+
+def refusing(clock: Clock, code: int) fails Refused:
+    clock.sleep(20ms)
+    fail Refused(code=code)
+
+def crashing(clock: Clock, stdout: Stdout, items: list[int]):
+    clock.sleep(20ms)
+    stdout.print(items[len(items)])
+
+def pausing(clock: Clock, stdout: Stdout, words: list[str]) -> Iterator[
+    str
+] fails Crashed | Refused:
+    mut kept = words
+    note = f"kept across a pause, with {len(words)} words"
+    yield note
+    kept.append(note)
+    with launch(() => refusing(clock, code=len(kept)))?:
+        stdout.print(kept)
+        clock.sleep(10s)
+    yield "never"
+
+def crashes(clock: Clock, stdout: Stdout) -> Iterator[int] fails Crashed:
+    items = [1, 2, 3]
+    yield 1
+    with launch(() => crashing(clock, stdout, items=items))?:
+        clock.sleep(10s)
+    yield 2
+
+def wider(clock: Clock, stdout: Stdout) -> Iterator[int] fails Crashed | Refused | Other:
+    yield 1
+    with cleanup("outer", stdout):
+        with launch(() => refusing(clock, code=7))?:
+            with cleanup("inner", stdout):
+                clock.sleep(10s)
+    fail Other(why="too late")
+
+def cleanup(name: str, stdout: Stdout) -> with int:
+    stdout.print(f"{name} begins")
+    lend 1 except:
+        stdout.print(f"{name} cut short")
+    stdout.print(f"{name} ends")
+
+def went(clock: Clock, stdout: Stdout) fails Crashed | Refused | Other:
+    for item in pausing(clock, stdout, words=["a", "b"])?:
+        stdout.print(item)
+
+def main(clock: Clock, stdout: Stdout):
+    went(clock, stdout) except why:
+        stdout.print(f"failed: {why}")
+    ended(clock, stdout) except why:
+        stdout.print(f"failed: {why}")
+    nested(clock, stdout) except why:
+        stdout.print(f"failed: {why}")
+
+# Passed on by a generator that goes over it.
+def over(clock: Clock, stdout: Stdout) -> Iterator[int] fails Crashed:
+    for item in crashes(clock, stdout)?:
+        yield item * 10
+
+def ended(clock: Clock, stdout: Stdout) fails Crashed:
+    for item in over(clock, stdout)?:
+        stdout.print(item)
+
+def nested(clock: Clock, stdout: Stdout) fails Crashed | Refused | Other:
+    stdout.print([item for item in wider(clock, stdout)?])

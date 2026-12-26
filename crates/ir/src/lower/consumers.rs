@@ -5,7 +5,7 @@ use fennec_check::Type;
 use fennec_syntax::{Arg, BinOp, CompKind, Expr, ExprKind, Span, Stmt, StmtKind};
 
 use super::{Lowered, Lowering, Tail};
-use crate::{InstKind, Operand};
+use crate::{InstKind, LocalId, Operand};
 
 /// A generator written in place, in its parts.
 struct Written<'e> {
@@ -119,9 +119,8 @@ impl Lowering<'_> {
         // Over `parallel(xs)`, when the backend runs it on threads.
         if summed {
             let start = super::parallel::Gives::Sum(args.get(1).map(|start| &start.value));
-            if let Some(outlined) =
-                self.parallel_value(expr, (parts.elem, parts.names, parts.iter, parts.cond), start)
-            {
+            let made = super::collections::Parts { elem: parts.elem, value: None, cond: parts.cond };
+            if let Some(outlined) = self.parallel_value(expr, (made, parts.names, parts.iter), start) {
                 return outlined.map(Some);
             }
         }
@@ -274,6 +273,31 @@ impl Lowering<'_> {
         self.looping_for_value(&total, first, parts, body, expr.span).map(Some)
     }
 
+    /// A list of floats made here, added up as a `sum` of it written out adds them.
+    pub(super) fn floats_added_up(
+        &mut self,
+        list: LocalId,
+        start: Option<&Expr>,
+        at: Span,
+    ) -> Lowered<Operand> {
+        // What's written here is typed from places of its own, inside `sum` itself, past those
+        // `summing_unrolled` writes at.
+        let place = |by: u32| Span { start: at.start + by, end: at.start + by };
+        let (listed, item) = (format!("\0summed{}", at.start), format!("\0item{}", at.start));
+        let start = start.cloned().unwrap_or(Expr { kind: ExprKind::Float(0.0), span: place(0) });
+        let (over, each, names) = (name_at(&listed, place(3)), name_at(&item, place(2)), [item.clone()]);
+        let held = Type::List(Box::new(Type::Float));
+        let before = self.retyped.len();
+        self.retyped.push((over.span, held.clone()));
+        self.retyped.push((each.span, Type::Float));
+        let dest = self.declare(&listed, held);
+        self.emit(InstKind::Copy { dest, value: Operand::Local(list) }, at);
+        let parts = Written { elem: &each, names: &names, iter: &over, cond: None };
+        let added = self.summing_floats(&format!("\0sum{}", at.start), start, &parts, at);
+        self.retyped.truncate(before);
+        added
+    }
+
     /// A sum of floats, in the fixed order `fennec_syntax::fixed_sum` writes, so it's the same
     /// whatever the items are and wherever it runs.
     fn summing_floats(
@@ -405,7 +429,7 @@ impl Lowering<'_> {
         item: Type,
         keep: Option<&Type>,
         span: Span,
-    ) -> Lowered<Option<crate::LocalId>> {
+    ) -> Lowered<Option<LocalId>> {
         let algorithm = if hash.starts_with("crypto.blake3") { "blake3" } else { "sha256" };
         let (end, hashed) = if hash.ends_with("_digest") {
             ("crypto._end_digest", Type::Bytes)

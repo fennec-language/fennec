@@ -30,6 +30,57 @@ fn a_dicts_string_read_only_to_look_at_is_let_go_of() -> std::io::Result<()> {
     )
 }
 
+/// Each read of a program's argument makes a new string, which is let go of like any other. It was
+/// taken as one held inside `args`, so a long one was kept for good: 902 blocks here.
+#[test]
+fn an_argument_read_again_and_again_leaves_nothing_behind() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Said:
+    word: str
+    at: int
+
+def longest(args: Args) -> str:
+    mut best = ""
+    for i in range(len(args)):
+        if len(args[i]) > len(best): best = args[i]
+    return best
+
+def main(args: Args, stdout: Stdout):
+    mut said: list[Said] = []
+    for n in range(300):
+        first = args[0]
+        said.append(Said(args[0], n))
+        if args[0] == first: said[0].word = args[len(args) - 1]
+        for word in args: said[0].at += len(word)
+        match args[0]:
+            case "no": stdout.print("no")
+            case other: said[0].at += len(other)
+    stdout.print(len(longest(args)), len(said), said[0].at, len(args.program) > 0, args[0][:3])
+"#;
+    let dir = folder("arguments_let_go")?;
+    let program = dir.join("arguments_let_go.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("arguments_let_go"));
+    let output = executable.to_string_lossy().into_owned();
+    for how in [&[][..], &["--release"][..]] {
+        let args: Vec<&str> =
+            ["build"].iter().chain(how).copied().chain([program.as_str(), "-o", &output]).collect();
+        let built = fennec(&args, &dir)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&executable)
+            .args(["a".repeat(100), "short".to_owned(), "b".repeat(200)])
+            .env("FENNEC_COUNTS", "1")
+            .output_within()?;
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "200 300 121500 True aaa\n", "{how:?}: {said}");
+        assert!(said.lines().any(|line| line.ends_with(" live 0")), "{how:?}: {said}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// `repr` of a string gives it quoted and lets go of what it made to show it: an inline string's
 /// block, made for the call, and nothing of a long one's, which it only reads. Short, long and
 /// optional strings, shown 200 times each, leave nothing behind. Each call left a block before.

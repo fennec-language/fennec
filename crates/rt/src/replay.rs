@@ -808,6 +808,22 @@ pub(crate) fn logged_numbers(task: &str, what: &str) -> Option<Vec<u64>> {
     Some(payload.as_chunks::<8>().0.iter().map(|word| u64::from_le_bytes(*word)).collect())
 }
 
+/// In a replay, whether `numbers` were logged under `task` as `what`, taking them if so.
+pub(crate) fn logged_as(task: &str, what: &str, numbers: &[u64]) -> bool {
+    let Mode::Replay(player) = mode() else { return false };
+    let mut player = player.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(stream) = player.streams.get_mut(task) else { return false };
+    let logged =
+        |payload: &[u8]| payload.iter().copied().eq(numbers.iter().flat_map(|one| one.to_le_bytes()));
+    let at = stream.iter().position(|(call, payload)| call == what && logged(payload));
+    at.is_some_and(|at| stream.remove(at).is_some())
+}
+
+/// The name of the task running on this thread, in a recording or a replay.
+pub(crate) fn running_name() -> Option<Arc<str>> {
+    active().then(running)
+}
+
 /// A `parallel` call's range, named by its call and where it starts.
 pub(crate) fn range(call: Option<&Task>, from: usize) -> Option<Task> {
     call.map(|call| Task::named(Arc::from(format!("{}.{from}", call.name))))

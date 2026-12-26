@@ -2086,6 +2086,27 @@ fn dev_copies_lists_what_may_cost_hot_code_first() {
     assert!(printed.ends_with("of them in loops\n"), "{printed}");
 }
 
+/// A function that starts from what it's given copies it only for a caller that reads it again.
+#[test]
+fn dev_copies_names_a_function_that_copies_what_a_caller_still_reads() {
+    let copied = |name: &str, printed: &str| {
+        let dir = scratch(name).unwrap();
+        let program = dir.join("game.fen");
+        let source = format!(
+            "def grown(items: list[int], item: int) -> list[int]:\n    mut out = items\n    out.append(item)\n    \
+             return out\n\ndef main(stdout: Stdout):\n    mut items = [1]\n    more = grown(items, 2)\n    \
+             stdout.print({printed})\n    items = grown(more, 3)\n    stdout.print(items)\n"
+        );
+        std::fs::write(&program, source).unwrap();
+        let output = fennec(&["dev", "copies", &program.to_string_lossy()], "").unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout).contains("`out` is copied here, since the caller still holds it")
+    };
+    assert!(copied("copies_what_is_read_again", "items, more"));
+    assert!(!copied("copies_what_is_not_read_again", "1"));
+}
+
 /// The last lines of `fennec dev copies --run` on a program that does nothing else.
 fn counted_in_a_run(name: &str, body: &str) -> String {
     let dir = match scratch(name) {
@@ -2147,12 +2168,32 @@ fn dev_copies_names_the_copies_the_native_code_makes() {
     };
     let put_back = report("put_back", PUT_BACK);
     assert!(!put_back.contains("copied"), "{put_back}");
+    // A field's list let go of there before it's changed copies nothing, and one read there again
+    // first does.
+    let let_go = report("let_go", LET_GO);
+    assert!(!let_go.contains("copied"), "{let_go}");
+    let shown = "    stdout.print(world)\n    world.nums = nums";
+    let read_again = report("read_again", &LET_GO.replace("    world.nums = nums", shown));
+    assert!(read_again.contains("in `main`: `nums` is copied here"), "{read_again}");
     let sends = report("sends", SENDS);
     assert!(sends.contains("sends.fen:11:13 in `main`: what this sends is copied as it's sent"), "{sends}");
     let numbers = report("numbers", NUMBERS_SENT);
     assert!(!numbers.contains("copied"), "{numbers}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+const LET_GO: &str = "struct World:
+    nums: list[int]
+    count: int
+
+def main(stdout: Stdout):
+    mut world = World([1], 2)
+    mut nums = world.nums
+    if world.count > 1:
+        nums.append(2)
+    world.nums = nums
+    stdout.print(world)
+";
 
 const PUT_BACK: &str = r#"from std.collections import Id, Table
 

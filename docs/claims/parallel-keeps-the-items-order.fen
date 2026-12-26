@@ -1,0 +1,15 @@
+# What a `parallel` comprehension keeps comes in the items' order, whichever round ends first, and a
+# key given twice holds the later item's value: each is what the same line gives without `parallel`.
+
+# Something to work out, longer for some items than for others.
+def worked(n: int) -> int:
+    return sum(i % 3 for i in range(n * 7919 % 1000))
+
+def main(stdout: Stdout):
+    items = [n for n in range(700)]
+    kept = [n for n in parallel(items) if worked(n) % 2 == 0]
+    stdout.print(kept == [n for n in items if worked(n) % 2 == 0])
+    by_digit = {n % 10: worked(n) for n in parallel(items)}
+    stdout.print(by_digit == {n % 10: worked(n) for n in items}, by_digit[9] == worked(699))
+    stdout.print({worked(n) for n in parallel(items)} == {worked(n) for n in items})
+    stdout.print([n for n in parallel(items) if n % 100 == 7], list(by_digit))

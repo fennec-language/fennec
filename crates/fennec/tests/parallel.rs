@@ -1928,11 +1928,12 @@ macro_rules! workers_fixture {
 }
 
 /// The fixtures `a_task_s_failure_stops_its_block_and_comes_out_of_its_line` runs.
-const STOPPED_FIXTURES: [(&str, &str, &str); 8] = [
+const STOPPED_FIXTURES: [(&str, &str, &str); 9] = [
     workers_fixture!("stop_cuts_a_sleep"),
     workers_fixture!("stop_computes_to_its_next_wait"),
     workers_fixture!("stop_passes_an_outer_task"),
     workers_fixture!("failed_inside_a_task"),
+    workers_fixture!("launched_in_a_generator"),
     workers_fixture!("stop_reaches_the_block_s_other_tasks"),
     workers_fixture!("stop_gives_cleanups_a_grace"),
     workers_fixture!("stop_waits_for_a_computing_task"),
@@ -1968,7 +1969,8 @@ fn each_runs_as_pinned(named: &str, fixtures: &[(&str, &str, &str)]) -> std::io:
 /// failure passing out through an outer block stops that block's task; the block's other tasks stop
 /// though its code's computing; a cleanup after the stop may wait for a second, and is cut short
 /// after; the block's end still waits for a task that's computing; and one server round's task
-/// crashing stops only that round (#3238). `docs/language.md` says so, and each output is worked
+/// crashing stops only that round (#3238). In a generator it ends the generator, and was said to be
+/// a bug in Fennec. `docs/language.md` says so, and each output is worked
 /// out from it.
 #[test]
 fn a_task_s_failure_stops_its_block_and_comes_out_of_its_line() -> std::io::Result<()> {
@@ -2371,6 +2373,12 @@ const THROUGH_LISTS: &str = include_str!("fixtures/workers/through_lists.fen");
 /// changed and walked by a `for mut` body, which has a copy of its own.
 const WALKS: &str = include_str!("fixtures/workers/walks.fen");
 
+/// Rounds that `continue`, `break` and a failure end, changing their items or not.
+const ROUNDS_LEFT_EARLY: &str = include_str!("fixtures/workers/rounds_left_early.fen");
+
+/// Lists, sets, dicts and sums of what an `if` keeps, and of what can fail.
+const WHAT_RANGES_KEEP: &str = include_str!("fixtures/workers/what_ranges_keep.fen");
+
 /// Generators over `parallel` whose items read the text and lists that the reader made, which only its
 /// own thread can find unless they're lent.
 const STREAMS_OF_TEXT: &str = include_str!("fixtures/workers/streams_of_text.fen");
@@ -2612,6 +2620,8 @@ fn every_parallel_program_prints_what_it_should_on_real_threads() -> std::io::Re
         ("places_lent", LENT_PLACES),
         ("through_lists", THROUGH_LISTS),
         ("walks", WALKS),
+        ("rounds_left_early", ROUNDS_LEFT_EARLY),
+        ("what_ranges_keep", WHAT_RANGES_KEEP),
         ("streams_of_text", STREAMS_OF_TEXT),
         ("streams_kept", STREAMS_KEPT),
         ("streams_read_while_changed", STREAMS_READ_WHILE_CHANGED),

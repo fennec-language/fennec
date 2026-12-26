@@ -13,6 +13,7 @@ use super::{Lowered, Lowering, Tail};
 use crate::{InstKind, LocalId, Operand, Terminator};
 
 /// The expressions of a comprehension.
+#[derive(Clone, Copy)]
 pub(super) struct Parts<'a> {
     pub(super) elem: &'a Expr,
     pub(super) value: Option<&'a Expr>,
@@ -463,15 +464,20 @@ impl Lowering<'_> {
         self.yielded.iter().rev().find(|(names, _)| names.iter().any(|each| each == name))?.1.as_ref()
     }
 
+    /// Goes on to the next time around a comprehension's loop unless its `if` holds.
+    pub(super) fn only_if(&mut self, cond: Option<&Expr>) -> Lowered<()> {
+        let Some(cond) = cond else { return Ok(()) };
+        let cond = self.expr(cond)?;
+        let next = self.loops.last().ok_or("a comprehension outside its loop")?.next;
+        let then = self.new_block();
+        self.finish(Terminator::Branch { cond, then, otherwise: next });
+        self.current = then;
+        Ok(())
+    }
+
     /// One time around a comprehension's loop.
     fn fill(&mut self, dest: LocalId, kind: CompKind, parts: &Parts<'_>, span: Span) -> Lowered<()> {
-        if let Some(cond) = parts.cond {
-            let cond = self.expr(cond)?;
-            let next = self.loops.last().ok_or("a comprehension outside its loop")?.next;
-            let then = self.new_block();
-            self.finish(Terminator::Branch { cond, then, otherwise: next });
-            self.current = then;
-        }
+        self.only_if(parts.cond)?;
         let elem = self.expr(parts.elem)?;
         // Held as the collection's items are: what a check left of a union is tagged as the whole.
         let (item, held) = match self.local_type(dest) {

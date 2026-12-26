@@ -208,6 +208,90 @@ def main(stdout: Stdout):
     assert_eq!(builtins(function_named(&program, "odd").unwrap()).last().unwrap(), "parallel.for");
 }
 
+/// A round that `break`s tells the others, and each asks before it starts; `continue` ends only its
+/// own. A `for ref` that can fail puts its item back however its round ends.
+#[test]
+fn rounds_that_end_early_are_lifted_too() {
+    let source = "\
+error Late:
+    at: int
+
+def odd(xs: list[int], stdout: Stdout):
+    for x in parallel(xs):
+        if x % 2 == 0: continue
+        stdout.print(x)
+
+def first(xs: list[int], stdout: Stdout):
+    for x in parallel(xs):
+        for y in xs:
+            if y > x: break
+        if x == 3: break
+        stdout.print(x)
+
+def halve(ref xs: list[int]) fails Late:
+    for ref x in parallel(xs):
+        if x % 2 == 1: fail Late(x)
+        x //= 2
+
+def main(stdout: Stdout) fails Late:
+    mut xs = [2, 4]
+    odd(xs, stdout)
+    first(xs, stdout)
+    halve(ref xs)?
+";
+    let program = lowered(source, OUTLINED).unwrap();
+    // One that can fail has a second function round it, which hands a failure over.
+    assert_eq!(lifted(&program).len(), 4, "{:?}", program.functions);
+    let range = |of: &str| {
+        let start = format!("{of}.");
+        let ranges = lifted(&program).into_iter().filter(|range| range.name.starts_with(&start));
+        ranges.flat_map(builtins).collect::<Vec<_>>()
+    };
+    let hidden =
+        |of: &str| range(of).into_iter().filter(|name| name.starts_with("parallel.")).collect::<Vec<_>>();
+    assert_eq!(hidden("odd"), Vec::<String>::new());
+    assert_eq!(hidden("first"), ["parallel.stopped", "parallel.stop"]);
+    assert!(range("halve").contains(&"list.put_back".to_owned()), "{:?}", range("halve"));
+}
+
+/// What an `if` keeps, a set's items and a dict's go in a list a range, put together after: a list
+/// by moving its items, and a set or a dict an item at a time. An int sum adds only what's kept.
+#[test]
+fn what_ranges_keep_is_put_together_after_them() {
+    let source = "\
+def odd(xs: list[int]) -> list[int]:
+    return [x for x in parallel(xs) if x % 2 == 1]
+
+def digits(xs: list[int]) -> set[int]:
+    return {x % 10 for x in parallel(xs)}
+
+def named(xs: list[int]) -> dict[str, int]:
+    return {f\"{x}\": x for x in parallel(xs)}
+
+def total(xs: list[int]) -> int:
+    return sum(x for x in parallel(xs) if x % 2 == 1)
+
+def halves(xs: list[int]) -> float:
+    return sum(x / 2 for x in parallel(xs) if x % 2 == 1)
+
+def main(stdout: Stdout):
+    xs = [1, 2]
+    stdout.print(odd(xs), digits(xs), named(xs), total(xs), halves(xs))
+";
+    let program = lowered(source, OUTLINED).unwrap();
+    assert_eq!(lifted(&program).len(), 5, "{:?}", program.functions);
+    let within = |name: &str| {
+        let made = builtins(function_named(&program, name).unwrap());
+        made.into_iter().filter(|name| name.starts_with("parallel.")).collect::<Vec<_>>()
+    };
+    assert_eq!(within("odd"), ["parallel.keep", "parallel.joined"]);
+    assert_eq!(within("digits"), ["parallel.keep"]);
+    assert_eq!(within("named"), ["parallel.keep"]);
+    assert_eq!(within("total"), ["parallel.sum"]);
+    // A float's sum hangs on what's added to what, so what's kept is added in order after.
+    assert_eq!(within("halves"), ["parallel.keep", "parallel.joined"]);
+}
+
 #[test]
 fn a_for_mut_body_changes_its_item_and_the_loop_changes_the_list() {
     let source = "\
@@ -262,22 +346,6 @@ def main(stdout: Stdout):
 }
 
 #[test]
-fn a_body_that_leaves_early_or_can_fail_stays_an_ordinary_loop() {
-    for body in [
-        "if x > 1.0:\n            break\n        stdout.print(x)",
-        "if x > 1.0:\n            continue\n        stdout.print(x)",
-    ] {
-        let source = format!(
-            "def scale(stdout: Stdout, xs: list[float]):\n    for x in parallel(xs):\n        {body}\n\n\
-             def main(stdout: Stdout):\n    scale(stdout, [1.0])\n"
-        );
-        let program = lowered(&source, OUTLINED).unwrap();
-        assert_eq!(lifted(&program).len(), 0, "{body}");
-        assert_eq!(parallel_calls(function_named(&program, "scale").unwrap()).len(), 0, "{body}");
-    }
-}
-
-#[test]
 fn without_the_option_nothing_is_lifted_and_lowering_is_unchanged() {
     let mut module = fennec_syntax::parse(SCALE).unwrap();
     let checked = fennec_check::check_and_resolve(&mut module).unwrap();
@@ -285,22 +353,6 @@ fn without_the_option_nothing_is_lifted_and_lowering_is_unchanged() {
     assert_eq!(plain, lower_with(&module, &checked, Options::default()));
     assert_eq!(lifted(&plain).len(), 0);
     assert_eq!(parallel_calls(function_named(&plain, "scale").unwrap()).len(), 0);
-}
-
-#[test]
-fn a_sum_with_an_if_adds_into_a_name_of_its_own_and_stays_an_ordinary_loop() {
-    // Lowered as a loop adding into a name from outside it, which a range would only change a
-    // copy of.
-    let source = "\
-def left(xs: list[int], above: int) -> int:
-    return sum(x for x in parallel(xs) if x > above)
-
-def main(stdout: Stdout):
-    stdout.print(left([1, 5, 9], 4))
-";
-    let program = lowered(source, OUTLINED).unwrap();
-    assert_eq!(lifted(&program).len(), 0);
-    assert_eq!(parallel_calls(function_named(&program, "left").unwrap()).len(), 0);
 }
 
 #[test]
@@ -345,8 +397,8 @@ def main(stdout: Stdout):
 
 /// `(f(x) for x in parallel(xs))` read by a loop is a stream: a generator of its own that starts
 /// the runtime's stream, takes its chunks and ends it, rather than fused into the loop, which
-/// would run it in order. Its range puts each item at its place in the chunk. With an `if` it
-/// runs in order as before, and so does all of it when the backend doesn't lift `parallel`.
+/// would run it in order. Its range puts each item at its place in the chunk. Where the backend
+/// doesn't lift `parallel`, it runs in order.
 #[test]
 fn a_parallel_generator_expression_is_read_as_a_stream() {
     let program = lowered(STREAMS, OUTLINED).unwrap();
@@ -362,7 +414,10 @@ fn a_parallel_generator_expression_is_read_as_a_stream() {
     }
     let range = lifted(&program).into_iter().find(|range| range.name.starts_with("total.")).unwrap();
     assert_eq!(builtins(range), ["parallel.put"]);
-    assert!(!names.iter().any(|name| name.starts_with("kept.stream#")), "{names:?}");
+    // With an `if`, each range puts a list of what it kept.
+    assert!(names.iter().any(|name| name.starts_with("kept.stream#")), "{names:?}");
+    let range = lifted(&program).into_iter().find(|range| range.name.starts_with("kept.")).unwrap();
+    assert_eq!(builtins(range), ["parallel.put", "list.append"]);
     let unlifted = Options { outline_parallel: false, ..OUTLINED };
     let plain = lowered(STREAMS, unlifted).unwrap();
     assert!(!plain.functions.iter().any(|function| function.name.contains(".stream#")));

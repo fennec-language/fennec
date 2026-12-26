@@ -160,6 +160,20 @@ fn an_optional_is_written_as_none_or_what_it_holds_and_u64s_order_unsigned() -> 
     Ok(())
 }
 
+/// `repr` of a value of one of several types gives text in quotes, as it does where the type is
+/// known: it gave a `str | int`'s text bare, and a failed `assert` showed it so.
+#[test]
+fn repr_of_one_of_several_types_is_as_its_written() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) =
+        ("one_of_several_as_written", include_str!("../fixtures/one_of_several_as_written.fen"));
+    prints_in_both_builds(name, source, include_str!("../fixtures/one_of_several_as_written.out"))?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
 /// An optional union, as a `(Circle | str)?`, is written in an f-string and by `str()` as `print`
 /// writes it: what it holds, a string with no quotes, or `None`. It was written with its string in
 /// quotes, `"text"`, as inside a list, where `print` and the reference evaluator gave `text`

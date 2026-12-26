@@ -294,6 +294,9 @@ const READY: &str = "entry:\n  %known = load ptr, ptr @fennec_failed\n  %fresh =
 enum Shape {
     /// `(from, to) -> ()`: a loop's range.
     Each,
+    /// `(from, to) -> int`: a loop's range that can fail, giving back 0, or 2 when it handed a
+    /// failure over.
+    EachFailing,
     /// `(from, to, out) -> ()`: a comprehension's range, putting items into `out`.
     Into,
     /// `(from, to, out) -> int`: a comprehension's range whose items can fail, giving back 0, or
@@ -311,6 +314,7 @@ impl Shape {
     fn name(self) -> &'static str {
         match self {
             Shape::Each => "@fen_parallel_range",
+            Shape::EachFailing => "@fen_parallel_range_failing",
             Shape::Into => "@fen_parallel_range_into",
             Shape::IntoFailing => "@fen_parallel_range_into_failing",
             Shape::Partial { float: false } => "@fen_parallel_partial_int",
@@ -331,6 +335,7 @@ impl Shape {
         let name = self.name();
         let (extra, args, call, keep) = match self {
             Shape::Each | Shape::Task | Shape::Launch => ("", "", "call swiftcc void", String::new()),
+            Shape::EachFailing => ("", "", "%ended = call swiftcc i64", String::new()),
             Shape::Into => (", i64 %out", ", ptr %into", "call swiftcc void", String::new()),
             Shape::IntoFailing => (", i64 %out", ", ptr %into", "%ended = call swiftcc i64", String::new()),
             Shape::Partial { float: false } => (
@@ -352,7 +357,7 @@ impl Shape {
             ""
         };
         // A crash is 1, with the failure flag set; otherwise what the range gave back, if it says.
-        let result = if matches!(self, Shape::IntoFailing) {
+        let result = if matches!(self, Shape::EachFailing | Shape::IntoFailing) {
             "%result = select i1 %bad, i64 1, i64 %ended"
         } else {
             "%result = zext i1 %bad to i64"
@@ -613,7 +618,42 @@ impl Emit<'_, '_, '_> {
                 self.unshared(*list);
                 Ok(())
             }
-            ("parallel.for", [list, range]) => self.parallel_for(list, range, changes),
+            ("parallel.for", [list, range]) => self.parallel_for(dest, (list, range), changes),
+            // Other threads read it while it's written, so both are atomic. Nothing else hangs on when
+            // they see it: a round that has started runs on.
+            ("parallel.stop", [broke]) => {
+                let slot = self.broke_at(broke)?;
+                self.line(&format!("store atomic i64 1, ptr {slot} monotonic, align 8"));
+                Ok(())
+            }
+            ("parallel.stopped", [broke, at]) => {
+                let slot = self.broke_at(broke)?;
+                let (at, _) = self.operand(at)?;
+                let (said, maybe) = (self.temp(), self.temp());
+                self.line(&format!("{said} = load atomic i64, ptr {slot} monotonic, align 8"));
+                self.line(&format!("{maybe} = icmp ne i64 {said}, 0"));
+                let (checked, ask, asked) =
+                    (self.label("round_checked"), self.label("round_ask"), self.label("round_asked"));
+                self.line(&format!("br label %{checked}"));
+                self.start_block(&checked);
+                self.line(&format!("br i1 {maybe}, label %{ask}, label %{asked}"));
+                self.start_block(&ask);
+                self.declare("declare i64 @fennec_round_kept_back(i64) cold nounwind");
+                let (kept, answer) = (self.temp(), self.temp());
+                self.line(&format!("{kept} = call i64 @fennec_round_kept_back(i64 {at})"));
+                self.line(&format!("{answer} = icmp ne i64 {kept}, 0"));
+                self.line(&format!("br label %{asked}"));
+                self.start_block(&asked);
+                let stopped = self.temp();
+                self.line(&format!("{stopped} = phi i1 [ false, %{checked} ], [ {answer}, %{ask} ]"));
+                self.assign(dest.ok_or("a test no one keeps")?, &stopped)
+            }
+            ("parallel.unbroken", []) => {
+                self.declare("declare i64 @fennec_unbroken() nounwind");
+                let none = self.temp();
+                self.line(&format!("{none} = call i64 @fennec_unbroken()"));
+                self.assign(dest.ok_or("a loop's `break` said nowhere")?, &none)
+            }
             ("parallel.serve", [server, task]) => self.parallel_serve(dest, server, task),
             // A comprehension whose items can fail made no list when one failed with a value.
             ("parallel.map_failed", [list]) => {
@@ -644,8 +684,9 @@ impl Emit<'_, '_, '_> {
                 let (handle, _) = self.operand(&Operand::Local(*conn))?;
                 self.socket_method(dest, &handle, "Connection._label", &[], span)
             }
-            ("parallel.map", [list, range]) => {
-                self.parallel_map(dest.ok_or("a map keeps nothing")?, list, range)
+            ("parallel.joined", [kept]) => self.parallel_joined(dest.ok_or("joined lists go nowhere")?, kept),
+            ("parallel.map" | "parallel.keep", [list, range]) => {
+                self.parallel_map(dest.ok_or("a map keeps nothing")?, name, (list, range))
             }
             ("parallel.stream", [list, range, Operand::Str(runs)]) => {
                 self.parallel_stream(dest.ok_or("a stream keeps nothing")?, (list, range), runs)
@@ -688,11 +729,6 @@ impl Emit<'_, '_, '_> {
         name
     }
 
-    /// The list's address and the closure's, as the words the runtime takes.
-    /// The ending of the runtime's entry point for a `parallel` call whose ranges run `range`:
-    /// `_waiting` when that body may wait, so the scheduler can park a range rather than its
-    /// thread, and nothing for one that only computes. A body made here is known; one passed
-    /// in may be any closure, and waits if any the program makes may.
     /// Which of a `for`, `map` or `stream` call over a range: one that may wait (`_waiting`), one whose body
     /// has a loop or a call of its own (`_heavy`), which the runtime cuts into more pieces so every
     /// core has some, or the plain one. It's worked out from the program alone, so the cut, and
@@ -739,6 +775,9 @@ impl Emit<'_, '_, '_> {
         writes.into_iter().flatten().cloned().collect()
     }
 
+    /// `_waiting` when a `parallel` call's body, `range`, may wait, so the scheduler can park a range
+    /// rather than its thread, and nothing for one that only computes. A body made here is known; one
+    /// passed in may be any closure, and waits if any the program makes may.
     fn waiting(&self, range: &Operand) -> &'static str {
         let reads = self.module.reads;
         let any_closure = reads.waiting_closures();
@@ -763,6 +802,7 @@ impl Emit<'_, '_, '_> {
         if waits { "_waiting" } else { "" }
     }
 
+    /// The list's address and the closure's, as the words the runtime takes.
     fn list_and_env(&mut self, list: &Operand, range: &Operand) -> Result<(String, String), String> {
         let ((list, _), (closure, _)) = (self.operand(list)?, self.operand(range)?);
         let env = self.temp();
@@ -837,28 +877,45 @@ impl Emit<'_, '_, '_> {
         }
     }
 
-    /// `parallel.for(list, range)`: each range of the list's positions, as the runtime splits
+    /// Where a loop's list of one number is that says a round broke out of it.
+    fn broke_at(&mut self, broke: &Operand) -> Result<String, String> {
+        let (held, _) = self.operand(broke)?;
+        Ok(self.item_address(&held, "i64", "0"))
+    }
+
+    /// `dest = parallel.for(list, range)`: each range of the list's positions, as the runtime splits
     /// them. A `for ref` loop writes each item back where it is, so it calls the runtime's
     /// `_in_place` entries: a plain `for` gives nothing back through its list, and a launched
     /// task's ranges may read a copy of it. A `for ref`'s ranges write into a copy of the list,
     /// which the task's list takes the items of when they've finished.
-    fn parallel_for(&mut self, list: &Operand, range: &Operand, in_place: bool) -> Result<(), String> {
+    /// One that can fail gives back how it ended.
+    fn parallel_for(
+        &mut self,
+        dest: Option<LocalId>,
+        (list, range): (&Operand, &Operand),
+        in_place: bool,
+    ) -> Result<(), String> {
         let call =
             format!("fennec_parallel_for{}{}", if in_place { "_in_place" } else { "" }, self.weighed(range));
         let (list, env) = self.list_and_env(list, range)?;
-        let shim = self.shim(Shape::Each);
+        let shim = self.shim(if dest.is_some() { Shape::EachFailing } else { Shape::Each });
         self.declare(&format!("declare i64 @{call}(ptr, ptr, i64) nounwind"));
         let done = self.temp();
         self.line(&format!("{done} = call i64 @{call}(ptr {list}, ptr {shim}, i64 {env})"));
         self.leave_if_failed();
-        Ok(())
+        dest.map_or(Ok(()), |dest| self.assign(dest, &done))
     }
 
     /// `dest = parallel.map(list, range)`: a new list, each range putting its items' results
-    /// in it.
-    fn parallel_map(&mut self, dest: LocalId, list: &Operand, range: &Operand) -> Result<(), String> {
+    /// in it. `parallel.keep` has each range put one thing there, all that it kept.
+    fn parallel_map(
+        &mut self,
+        dest: LocalId,
+        name: &str,
+        (list, range): (&Operand, &Operand),
+    ) -> Result<(), String> {
         let item = list_item(&self.kind_of(dest)?.clone())?;
-        let call = format!("fennec_parallel_map{}", self.weighed(range));
+        let call = format!("fennec_{}{}", name.replace('.', "_"), self.weighed(range));
         let (list, env) = self.list_and_env(list, range)?;
         let symbol = element_symbol(self.module.layouts, item);
         self.module.add_element(&symbol, item);
@@ -872,6 +929,20 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("{element} = load i64, ptr @\"{symbol}\", !invariant.load !1"));
         self.line(&format!("{made} = call ptr @{call}(ptr {list}, ptr {shim}, i64 {env}, i64 {element})"));
         self.leave_if_failed();
+        self.assign(dest, &made)
+    }
+
+    /// `dest = parallel.joined(kept)`: the items of the lists that a `parallel.keep` made, in one.
+    fn parallel_joined(&mut self, dest: LocalId, kept: &Operand) -> Result<(), String> {
+        let item = list_item(&self.kind_of(dest)?.clone())?;
+        let (kept, _) = self.operand(kept)?;
+        let symbol = element_symbol(self.module.layouts, item);
+        self.module.add_element(&symbol, item);
+        self.declare(&format!("@\"{symbol}\" = external dso_local global i64"));
+        self.declare("declare ptr @fennec_list_joined(ptr, i64) nounwind");
+        let (element, made) = (self.temp(), self.temp());
+        self.line(&format!("{element} = load i64, ptr @\"{symbol}\", !invariant.load !1"));
+        self.line(&format!("{made} = call ptr @fennec_list_joined(ptr {kept}, i64 {element})"));
         self.assign(dest, &made)
     }
 
@@ -939,7 +1010,7 @@ impl Emit<'_, '_, '_> {
             other => return Err(format!("it sums {other}s, which the compiler can't build yet")),
         };
         let (start, _) = self.operand(start)?;
-        let call = format!("fennec_parallel_reduce{}", self.waiting(range));
+        let call = format!("fennec_parallel_reduce{}", self.weighed(range));
         let (held, env) = self.list_and_env(list, range)?;
         let shim = self.shim(Shape::Partial { float });
         let combine = self.combine(float, span);
@@ -1260,6 +1331,27 @@ def main(stdout: Stdout, net: Net) fails NetError:
         Ok(())
     }
 
+    /// A body with an `if`, whose blocks come together again, has no loop of its own: taken as having
+    /// one, a sum of a few numbers was cut into as many pieces as slow work is.
+    #[test]
+    fn only_a_loop_or_a_call_in_a_body_makes_it_heavy() -> Result<(), String> {
+        let bodies = [
+            ("sum(x for x in parallel(xs))", "fennec_parallel_reduce", ""),
+            ("len([x for x in parallel(xs) if x > 1])", "fennec_parallel_keep", ""),
+            ("len([x if x > 1 else 0 for x in parallel(xs)])", "fennec_parallel_map", ""),
+            ("sum(sum([y * x for y in xs]) for x in parallel(xs))", "fennec_parallel_reduce", "_heavy"),
+            ("len([x for x in parallel(xs) if odd(x)])", "fennec_parallel_keep", "_heavy"),
+        ];
+        for (body, call, weight) in bodies {
+            let source = format!(
+                "def odd(x: int) -> bool:\n    return x % 2 == 1\n\ndef main(stdout: Stdout):\n    xs = [1, 2, 3]\n    stdout.print({body})\n"
+            );
+            let text = texts(&source)?;
+            assert!(text.contains(&format!("@{call}{weight}(ptr")), "{body}: {text}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_for_mut_over_parallel_makes_the_list_its_own_and_puts_items_back_in_place() -> Result<(), String> {
         let source = "\
@@ -1291,11 +1383,5 @@ fn heavy_body(function: &Function) -> bool {
         .iter()
         .flat_map(|block| &block.insts)
         .any(|inst| matches!(inst.kind, InstKind::Call { .. } | InstKind::CallClosure { .. }));
-    let back_edges = function
-        .blocks
-        .iter()
-        .enumerate()
-        .flat_map(|(at, block)| block.end.targets().into_iter().filter(move |target| target.0 <= at))
-        .count();
-    calls || back_edges > 1
+    calls || crate::emit::back_edges(function).len() > 1
 }

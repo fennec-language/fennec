@@ -518,6 +518,7 @@ export! {
     fennec_regex_find(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: i64, a7: i64, a8: i64, a9: i64) -> i64 => regex::find(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9);
     fennec_regex_split(a0: i64, a1: i64, a2: i64, a3: i64, a4: i64) -> i64 => regex::split(a0, a1, a2, a3, a4);
     fennec_list_with_room(a0: i64, a1: i64) -> i64 => lists::with_room(a0, a1);
+    fennec_list_joined(a0: i64, a1: i64) -> i64 => lists::joined(a0, a1);
     fennec_float_spec_text(a0: f64, a1: i64, a2: i64, a3: i64) -> i64 => strings::float_spec_text(a0, a1, a2, a3);
     fennec_int_spec_text(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => strings::int_spec_text(a0, a1, a2, a3);
     fennec_str_strip(a0: i64, a1: i64) -> i64 => strings::strip(a0, a1);
@@ -560,6 +561,8 @@ export! {
     fennec_release_shared(a0: i64, a1: i64) => threads::release_shared(a0, a1);
     fennec_parallel_for(a0: i64, a1: parallel::Body, a2: i64) -> i64 => parallel::parallel_for(a0, a1, a2);
     fennec_parallel_failure() -> i64 => parallel::parallel_failure();
+    fennec_round_kept_back(at: i64) -> i64 => parallel::round_kept_back(at);
+    fennec_unbroken() -> i64 => parallel::unbroken();
     fennec_parallel_map(a0: i64, a1: parallel::MapBody, a2: i64, a3: i64) -> i64 => parallel::parallel_map(a0, a1, a2, a3);
     fennec_parallel_reduce(a0: i64, a1: parallel::ReduceBody, a2: parallel::Combine, a3: i64, a4: &mut i64) -> i64 => parallel::parallel_reduce(a0, a1, a2, a3, a4);
     fennec_parallel_for_heavy(a0: i64, a1: parallel::Body, a2: i64) -> i64 => parallel::parallel_for_heavy(a0, a1, a2);
@@ -569,6 +572,10 @@ export! {
     fennec_parallel_for_in_place_heavy(a0: i64, a1: parallel::Body, a2: i64) -> i64 => parallel::parallel_for_in_place_heavy(a0, a1, a2);
     fennec_parallel_for_in_place_waiting(a0: i64, a1: parallel::Body, a2: i64) -> i64 => parallel::parallel_for_in_place_waiting(a0, a1, a2);
     fennec_parallel_map_waiting(a0: i64, a1: parallel::MapBody, a2: i64, a3: i64) -> i64 => parallel::parallel_map_waiting(a0, a1, a2, a3);
+    fennec_parallel_keep(a0: i64, a1: parallel::MapBody, a2: i64, a3: i64) -> i64 => parallel::parallel_keep(a0, a1, a2, a3);
+    fennec_parallel_keep_heavy(a0: i64, a1: parallel::MapBody, a2: i64, a3: i64) -> i64 => parallel::parallel_keep_heavy(a0, a1, a2, a3);
+    fennec_parallel_keep_waiting(a0: i64, a1: parallel::MapBody, a2: i64, a3: i64) -> i64 => parallel::parallel_keep_waiting(a0, a1, a2, a3);
+    fennec_parallel_reduce_heavy(a0: i64, a1: parallel::ReduceBody, a2: parallel::Combine, a3: i64, a4: &mut i64) -> i64 => parallel::parallel_reduce_heavy(a0, a1, a2, a3, a4);
     fennec_parallel_reduce_waiting(a0: i64, a1: parallel::ReduceBody, a2: parallel::Combine, a3: i64, a4: &mut i64) -> i64 => parallel::parallel_reduce_waiting(a0, a1, a2, a3, a4);
     fennec_parallel_stream(a0: i64, a1: parallel::MapBody, a2: i64, a3: i64) -> i64 => parallel::parallel_stream(a0, a1, a2, a3);
     fennec_parallel_stream_heavy(a0: i64, a1: parallel::MapBody, a2: i64, a3: i64) -> i64 => parallel::parallel_stream_heavy(a0, a1, a2, a3);

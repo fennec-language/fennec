@@ -1778,7 +1778,7 @@ Nothing here exists yet. Where `language.md` says what isn't built, it's the aut
 
 **`abs(x)` works on the sized numbers.**
 
-**Every `parallel` call runs its rounds at once (#3210),** a list loop with `break` or `continue`, a `for ref` one whose body can fail, and a comprehension or sum with an `if` included.
+**Every `parallel` call runs its rounds at once (#3210),** a generator whose items wait or can fail included, which works them out one after another today.
 
 **`cases(T)`, `*Cs` and `if T is int:` join `fields(T)`.** `fields(T)` gives each field's type and annotations too, `cases(T)` gives an enum's cases, `*Cs` is a list of types, as in `world.query(Position, Velocity)`, and `if T is int:` is decided at compile time. Formats get their fields through it, not from the compiler.
 

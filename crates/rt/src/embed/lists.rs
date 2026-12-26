@@ -602,6 +602,44 @@ pub extern "C" fn with_room(element: i64, room: i64) -> i64 {
     })
 }
 
+/// The items of the lists in `kept`, a `list[list[T]?]`, in order in a new list owned once, whose
+/// kind of item is numbered `element`: what the ranges of a `[x for x in parallel(xs) if x > 0]`
+/// each kept. The items of a list only `kept` holds move, which leaves it empty.
+pub extern "C" fn joined(kept: i64, element: i64) -> i64 {
+    super::made_with("fennec_list_joined", |state| {
+        let Some((at, stride)) = item_words(state, element) else { return 0 };
+        // A position with nothing holds a 0, and one with a list a 1 and then the list.
+        let kept = u64::try_from(kept).ok().and_then(|kept| state.heap.block(kept)).unwrap_or_default();
+        let kept: Vec<u64> = items(kept, 2)
+            .as_chunks()
+            .0
+            .iter()
+            .filter(|[some, _]| *some != 0)
+            .map(|[_, list]| *list)
+            .collect();
+        let total = kept.iter().map(|list| state.heap.block(*list).map_or(0, count_of)).sum();
+        let mut joined = build(state, at, stride, (&[], 0), total);
+        let mut to = LIST_HEADER_WORDS;
+        for list in kept {
+            let Some(block) = state.heap.block(list) else { continue };
+            let (from, alone) = (items(block, stride), state.heap.is_alone(list, block));
+            let Some(into) = joined.get_mut(to..to + from.len()) else { continue };
+            into.copy_from_slice(from);
+            to += into.len();
+            if !alone {
+                let Some(element) = element_of(state, block) else { continue };
+                retain_items(state, &element, into);
+            } else if let Some(length) = state.heap.block_mut(list).and_then(|block| block.get_mut(2)) {
+                *length = 0;
+            }
+        }
+        if let Some(length) = joined.get_mut(2) {
+            *length = u64::try_from(total).unwrap_or(0);
+        }
+        state.heap.insert(joined)
+    })
+}
+
 /// Takes over a list's owner and gives back one with a zeroed item more on the end, for
 /// native code to fill: the same block when it had one owner and room, or else a copy
 /// with room to double.

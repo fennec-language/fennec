@@ -569,6 +569,7 @@ fn lowered(files: &Files, folder: &Path) -> Option<fennec_ir::Program> {
     if fennec_llvm::uses_parallel(&lowered) {
         fennec_ir::guard_shared(&mut lowered);
     }
+    fennec_ir::change_in_place(&mut lowered);
     let main_at = reached.items.iter().find_map(|item| match item {
         fennec_syntax::Item::Function(def) if def.name == "main" => Some(def.span),
         _ => None,

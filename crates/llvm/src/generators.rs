@@ -3,7 +3,7 @@
 //! Every generator's block starts the same way, so a loop reads one without knowing which it is.
 
 use fennec_check::Type;
-use fennec_ir::{GeneratorDef, LocalId, Operand, slot};
+use fennec_ir::{GeneratorDef, InstKind, LocalId, Operand, slot};
 use fennec_rt::embed::layout::{FIELDS, GEN_FAILURE, GEN_ITEM, GEN_PC, GEN_RESUME, GEN_STARTED};
 use fennec_syntax::Span;
 
@@ -103,7 +103,39 @@ impl<'p> Emit<'_, '_, 'p> {
         if number == slot::FAILURE {
             return self.read_failure(dest, &at);
         }
+        if number >= slot::LOCALS {
+            return self.take_kept(dest, &kind, &at);
+        }
         self.read_into(dest, &kind, &at, "")
+    }
+
+    /// Takes a local a generator kept across a `yield` out of its slot, as it goes on: every one
+    /// that's needed again is kept again at the next. Read with an owner more, a list had two while
+    /// the generator ran, so the first change to it after each `yield` copied it all.
+    fn take_kept(&mut self, dest: LocalId, kind: &Kind, at: &str) -> Result<(), String> {
+        let as_held = self.kind_of(dest)? == kind;
+        // The workers of a `parallel` stream read its list and its function from here until it ends.
+        let streams =
+            self.function.blocks.iter().flat_map(|block| &block.insts).any(
+                |inst| matches!(&inst.kind, InstKind::Builtin { name, .. } if name == "parallel.stream"),
+            );
+        if !as_held || streams || self.known.is_borrowed(dest) || self.known.is_taken(dest) {
+            return self.read_into(dest, kind, at, "");
+        }
+        if kind.in_memory() {
+            if self.inline_parts(kind).is_empty() {
+                return self.read_into(dest, kind, at, "");
+            }
+            self.assign_memory_owned(dest, at)?;
+        } else if kind.counted() {
+            let value = self.load_field(kind, at, "");
+            self.assign(dest, &value)?;
+        } else {
+            return self.read_into(dest, kind, at, "");
+        }
+        let zero = self.zero_line(kind, at);
+        self.line(&zero);
+        Ok(())
     }
 
     /// Lets go of a generator made for a loop as the loop ends, which closes what it's holding if
@@ -150,6 +182,18 @@ impl<'p> Emit<'_, '_, 'p> {
             }
         };
         self.line(&format!("store ptr {block}, ptr {at}"));
+        Ok(())
+    }
+
+    /// Ends this generator, from the function that runs it on, with `failure`, a block it owns: the
+    /// slot takes it, as `write_failure` leaves it, and no item comes.
+    pub(crate) fn end_generator_failed(&mut self, failure: &str) -> Result<(), String> {
+        let (generator, _) = self.operand(&Operand::Local(LocalId(0)))?;
+        let at = self.offset(&generator, header(GEN_FAILURE));
+        self.line(&format!("store ptr {failure}, ptr {at}"));
+        let at = self.offset(&generator, header(GEN_PC));
+        self.line(&format!("store i64 {}, ptr {at}", slot::FAILED));
+        self.line("ret i1 false");
         Ok(())
     }
 

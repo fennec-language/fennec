@@ -1,0 +1,27 @@
+# `repr` of a value of one of several types shows it as it's written in code, as it does where the
+# type is known: text in quotes, alone, where it may be None, and in a generic function.
+type Answer = str | int | list[str]
+
+struct Named:
+    answer: Answer
+
+def answer(which: int) -> Answer:
+    match which:
+        case 0: return "yes"
+        case 1: return ""
+        case 2: return 7
+        case 3: return "it's \"so\", in a text too long for its header\n"
+        case _: return ["a", "b"]
+
+def maybe_answer(which: int) -> Answer?:
+    return None if which == 5 else answer(which)
+
+def written[T](value: T) -> str:
+    return repr(value)
+
+def main(stdout: Stdout):
+    for which in range(6):
+        said = answer(which)
+        maybe = maybe_answer(which)
+        stdout.print(repr(said), repr(maybe), written(said), len(repr(said)))
+        stdout.print(str(said), [said], repr(Named(said)), f"{said}")

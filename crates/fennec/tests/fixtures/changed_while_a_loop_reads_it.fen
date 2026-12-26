@@ -1,0 +1,57 @@
+# An item taken out of a list to change, while a loop goes over that list: the loop sees each item
+# as it was, the one that's out among them, until it's put back.
+struct Enemy:
+    hp: int
+    bag: dict[str, int]
+
+struct World:
+    enemies: list[Enemy]
+    rows: list[list[int]]
+
+def gather(ref enemies: list[Enemy]):
+    for i in range(len(enemies)):
+        mut enemy = enemies[i]
+        for other in enemies:
+            enemy.hp -= other.hp
+            enemy.bag["a"] = (other.bag["a"] + enemy.bag["a"]) % 1000
+        enemy.bag["b"] += 1
+        enemies[i] = enemy
+
+def lengths(ref rows: list[list[int]]):
+    for i in range(len(rows)):
+        mut row = rows[i]
+        for at, other in enumerate(rows):
+            row.append(len(other) * at)
+        rows[i] = row
+
+def doubled(nums: list[int]) -> list[int]:
+    mut all_nums = nums
+    mut more = all_nums
+    for num in all_nums:
+        more.append(num * 2)
+    all_nums = more
+    return all_nums
+
+extend World:
+    def turn(ref self):
+        mut row = self.rows[0]
+        for other in self.rows:
+            row.extend(other)
+        self.rows[0] = row
+        mut enemy = self.enemies[1]
+        for i in range(len(self.enemies)):
+            for other in self.enemies[i:]:
+                enemy.bag[f"{i}"] = other.hp
+        self.enemies[1] = enemy
+
+def main(stdout: Stdout):
+    mut enemies = [Enemy(hp=i, bag={"a": i, "b": 2}) for i in range(5)]
+    gather(ref enemies)
+    stdout.print(enemies)
+    mut rows = [[1], [2, 3], []]
+    lengths(ref rows)
+    stdout.print(rows)
+    stdout.print(doubled([1, 2, 3]))
+    mut world = World(enemies, rows)
+    world.turn()
+    stdout.print(world)

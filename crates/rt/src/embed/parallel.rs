@@ -22,7 +22,7 @@
 //! a test's does, the ranges' text is handed to it whole, by where each range starts.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use fennec_syntax::{Diagnostic, Trace};
@@ -245,6 +245,29 @@ thread_local! {
     static PASSED_UP: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// What a recording logs under a range: the round a `break` in another kept from starting.
+const KEPT_BACK: &str = "kept back";
+
+/// `fennec_unbroken()`: what a loop's rounds find where a `break` says so, before one has: 0, and in
+/// a replay something else, so each round asks `round_kept_back` before it starts.
+pub extern "C" fn unbroken() -> i64 {
+    i64::from(crate::replay::replaying()) * 2
+}
+
+/// `fennec_round_kept_back(at)`: whether the round at `at` doesn't start, as another has ended the
+/// loop with `break`, and 1 if so. Which rounds had started by then hangs on timing, so a
+/// recording logs each range's first that hadn't, under the range, and a replay keeps back those.
+#[cold]
+pub extern "C" fn round_kept_back(at: i64) -> i64 {
+    let at = at.cast_unsigned();
+    let Some(range) = crate::replay::running_name() else { return 1 };
+    if !crate::replay::replaying() {
+        crate::replay::log_numbers(&range, KEPT_BACK, &[at]);
+        return 1;
+    }
+    i64::from(crate::replay::logged_as(&range, KEPT_BACK, &[at]))
+}
+
 /// `fennec_parallel_failure()`: the value of the failure the last `parallel` call on this thread
 /// gave back 2 for, the caller's own.
 pub extern "C" fn parallel_failure() -> i64 {
@@ -252,18 +275,31 @@ pub extern "C" fn parallel_failure() -> i64 {
 }
 
 /// What a loop's or a comprehension's range runs: copied into each job, so it owns what it uses.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Leaf {
     For(Body, i64),
+    /// A reduction's body and its `env`, run an item at a time, and where each item's value goes.
+    Values(ReduceBody, i64, Arc<Vec<AtomicI64>>),
     /// A comprehension's body, its `env`, and the list it writes into.
     Map(MapBody, i64, i64),
 }
 
 impl Leaf {
-    fn run(self, from: usize, to: usize, thread: i64) -> i64 {
+    fn run(&self, from: usize, to: usize, thread: i64) -> i64 {
         match self {
-            Leaf::For(body, env) => body(env, number(from), number(to), thread),
-            Leaf::Map(body, env, out) => body(env, number(from), number(to), thread, out),
+            Leaf::Values(body, env, values) => {
+                for (at, value) in values.iter().enumerate().take(to).skip(from) {
+                    let mut made = 0;
+                    let code = body(*env, number(at), number(at + 1), thread, &mut made);
+                    if code != 0 {
+                        return code;
+                    }
+                    value.store(made, Ordering::Relaxed);
+                }
+                0
+            }
+            Leaf::For(body, env) => body(*env, number(from), number(to), thread),
+            Leaf::Map(body, env, out) => body(*env, number(from), number(to), thread, *out),
         }
     }
 }
@@ -279,7 +315,6 @@ struct Node {
     up: Option<(Arc<Node>, usize)>,
 }
 
-/// Where one half of a split reduction is.
 /// A range that's started on a thread: where what it makes starts, what was running before it, in a
 /// recording or a replay, and where it starts.
 struct Started {
@@ -294,6 +329,7 @@ struct Started {
     before: Option<pool::BeforeRange>,
 }
 
+/// Where one half of a split reduction is.
 #[derive(Clone, Copy)]
 enum Half {
     Running,
@@ -332,7 +368,7 @@ impl Run {
     }
 
     /// The same call, for a body that may wait or not. A loop's or a comprehension's ranges are
-    /// then an item each; a reduction's leaves stay as its length gives them.
+    /// then an item each.
     fn waiting(mut self, waiting: bool) -> Run {
         self.waiting = waiting;
         self
@@ -628,7 +664,7 @@ impl Run {
         while to - from > self.chunk && !self.skips((from, to)) {
             let middle = from + (to - from) / 2;
             self.done.more();
-            let run = Arc::clone(self);
+            let (run, leaf) = (Arc::clone(self), leaf.clone());
             pool.push(Box::new(move || run.each_on(pool, (middle, to), leaf)));
             to = middle;
         }
@@ -637,19 +673,19 @@ impl Run {
             let run = Arc::clone(self);
             pool::as_task(move || {
                 let before = pool::name_range(run.range_named(from));
-                run.leaf_on((from, to), leaf);
+                run.leaf_on((from, to), &leaf);
                 pool::name_range(before);
                 run.done.finished();
                 0
             });
             return;
         }
-        self.leaf_on((from, to), leaf);
+        self.leaf_on((from, to), &leaf);
         self.done.finished();
     }
 
     /// Runs one range of a loop or a comprehension on this thread, as it was split.
-    fn leaf_on(&self, (from, to): (usize, usize), leaf: Leaf) {
+    fn leaf_on(&self, (from, to): (usize, usize), leaf: &Leaf) {
         if from < to && !self.skips((from, to)) {
             let code = self.ran((from, to), || leaf.run(from, to, i64::from(super::threads::index())));
             if code != 0 {
@@ -676,17 +712,6 @@ impl Run {
             pool.push(Box::new(move || run.reduce_on(pool, (middle, to), right, steps)));
             up = Some((node, 0));
             to = middle;
-        }
-        if self.waiting {
-            let run = Arc::clone(self);
-            pool::as_task(move || {
-                let before = pool::name_range(run.range_named(from));
-                let partial = run.reduce((from, to), steps);
-                pool::name_range(before);
-                run.reduced_up(up, partial, steps);
-                0
-            });
-            return;
         }
         let partial = self.reduce((from, to), steps);
         self.reduced_up(up, partial, steps);
@@ -856,22 +881,61 @@ fn reduce_on_pool(
 /// The result is a new list owned once of the element numbered `element`, with each item
 /// at its position. On a failure it's 0.
 pub extern "C" fn parallel_map(list: i64, body: MapBody, env: i64, element: i64) -> i64 {
-    run_map(list, body, env, element, Weight::Light)
+    run_map(list, body, env, element, (Weight::Light, Room::Items))
 }
 
 /// `fennec_parallel_map_heavy`: `parallel_map`, for a body with a loop or a call in it.
 pub extern "C" fn parallel_map_heavy(list: i64, body: MapBody, env: i64, element: i64) -> i64 {
-    run_map(list, body, env, element, Weight::Heavy)
+    run_map(list, body, env, element, (Weight::Heavy, Room::Items))
 }
 
-fn run_map(list: i64, body: MapBody, env: i64, element: i64, weight: Weight) -> i64 {
+/// `fennec_parallel_keep(list, body, env, element) -> list`: `parallel_map`, for ranges that each put
+/// one thing in the result, all that they kept, as `[x for x in parallel(xs) if x > 0]`'s do. The
+/// result has at least a position a range, and few more (see `Room::Ranges`).
+pub extern "C" fn parallel_keep(list: i64, body: MapBody, env: i64, element: i64) -> i64 {
+    run_map(list, body, env, element, (Weight::Light, Room::Ranges))
+}
+
+/// `fennec_parallel_keep_heavy`: `parallel_keep`, for a body with a loop or a call in it.
+pub extern "C" fn parallel_keep_heavy(list: i64, body: MapBody, env: i64, element: i64) -> i64 {
+    run_map(list, body, env, element, (Weight::Heavy, Room::Ranges))
+}
+
+/// `fennec_parallel_keep_waiting`: `parallel_keep`, for a body that may wait.
+pub extern "C" fn parallel_keep_waiting(list: i64, body: MapBody, env: i64, element: i64) -> i64 {
+    run_map(list, body, env, element, (Weight::Waiting, Room::Ranges))
+}
+
+/// What the list a comprehension's ranges write into has room for.
+#[derive(Clone, Copy)]
+enum Room {
+    /// Every item, at its own position.
+    Items,
+    /// One thing a range. No range but the whole is shorter than half a chunk, as halving goes, so
+    /// with a position for every half chunk, each range has one of its own, in the ranges' order:
+    /// a range works it out from where it starts and how long this list and its own are.
+    Ranges,
+}
+
+impl Room {
+    /// How many positions the list has, for ranges of `length` items cut down to `chunk`.
+    fn of(self, length: usize, chunk: usize) -> i64 {
+        number(match self {
+            Room::Items => length,
+            Room::Ranges => length.div_ceil(chunk.div_ceil(2).max(1)),
+        })
+    }
+}
+
+fn run_map(list: i64, body: MapBody, env: i64, element: i64, (weight, room): (Weight, Room)) -> i64 {
     counted();
     let Some((length, words)) = with(|state| extent(state, list)) else { return 0 };
-    if let Some(made) = map_of_task((length, words), body, env, element, weight) {
+    if let Some(made) = map_of_task((length, words), body, env, element, (weight, room)) {
         return made;
     }
-    let out = super::lists::new(element, number(length));
-    let run = Run::new(weight.chunk(length, words)).waiting(weight == Weight::Waiting);
+    let chunk = weight.chunk(length, words);
+    let out = super::lists::new(element, room.of(length, chunk));
+    let run = Run::new(chunk).waiting(weight == Weight::Waiting);
     if run_each(run, length, words, Leaf::Map(body, env, out), weight) != 0 {
         super::heap::free(out);
         return 0;
@@ -893,7 +957,7 @@ fn map_of_task(
     body: MapBody,
     env: i64,
     element: i64,
-    weight: Weight,
+    (weight, room): (Weight, Room),
 ) -> Option<i64> {
     // A light body stays here, as copying what it captures costs about what running it does: but
     // not under `FENNEC_PARALLEL_STRESS`, which sends every call to the pool, a task's too.
@@ -903,11 +967,11 @@ fn map_of_task(
     let (here, stop) = pool::for_task()?;
     let (copy, table) = copied_to_lend(env)?;
     with(|state| state.heap.enter_table(table, super::guarded::LENT_OWNER << super::heap::OWNER_SHIFT));
-    let out = super::lists::new(element, number(length));
+    let chunk = weight.chunk(length, words);
+    let out = super::lists::new(element, room.of(length, chunk));
     let lent = Arc::new(*with(|state| state.heap.leave_table()));
-    let run = Run::new(weight.chunk(length, words))
-        .waiting(weight == Weight::Waiting)
-        .of_task(Arc::clone(&stop), Arc::clone(&lent));
+    let run =
+        Run::new(chunk).waiting(weight == Weight::Waiting).of_task(Arc::clone(&stop), Arc::clone(&lent));
     let run = Arc::new(run);
     pool::install_for_task(
         here,
@@ -1032,31 +1096,44 @@ pub extern "C" fn parallel_reduce(
     env: i64,
     result: &mut i64,
 ) -> i64 {
-    run_reduce(list, (body, combine, env), result, false)
+    run_reduce(list, (body, combine, env), result, Weight::Light)
+}
+
+/// `fennec_parallel_reduce_heavy`: `parallel_reduce`, for a body with a loop or a call in it.
+pub extern "C" fn parallel_reduce_heavy(
+    list: i64,
+    body: ReduceBody,
+    combine: Combine,
+    env: i64,
+    result: &mut i64,
+) -> i64 {
+    run_reduce(list, (body, combine, env), result, Weight::Heavy)
 }
 
 fn run_reduce(
     list: i64,
     (body, combine, env): (ReduceBody, Combine, i64),
     result: &mut i64,
-    waiting: bool,
+    weight: Weight,
 ) -> i64 {
     counted();
     let Some((length, words)) = with(|state| extent(state, list)) else { return 0 };
     if length == 0 {
         return 0;
     }
+    if let Some(code) = reduce_by_item((length, words), (body, combine, env), result, weight) {
+        return code;
+    }
     // A reduction's leaves depend on the length alone, not on its items' sizes, so it combines
     // in the same order whatever the items are.
-    if (waiting || pool::stressed())
-        && let Some(code) = reduce_of_task(length, (body, combine, env), result, waiting)
+    if pool::stressed()
+        && let Some(code) = reduce_of_task(length, (body, combine, env), result)
     {
         return code;
     }
-    let run = Run::new(crate::builtins::REDUCE_LEAF).waiting(waiting);
+    let run = Run::new(crate::builtins::REDUCE_LEAF);
     let steps = (body, combine, env);
-    let pool = if waiting { pool::for_waiting() } else { pool::for_call(length * words) };
-    let Some(pool) = pool else {
+    let Some(pool) = pool::for_call(length * words) else {
         if let Some(reduced) = run.reduce((0, length), steps) {
             *result = reduced;
         }
@@ -1069,15 +1146,66 @@ fn run_reduce(
     run.finish()
 }
 
-/// A reduction a launched task makes, whose body may wait, of more than one leaf: on the task's
-/// pool, as `map_of_task` runs a comprehension, lending a copy of what the body captures. `None`
-/// anywhere else, and the ranges then run here. Under `FENNEC_PARALLEL_STRESS` it's every
-/// reduction of more than one leaf that a task makes, `waiting` or not.
+/// A reduction whose items each take a while, of two or more: each item's value is made first, cut
+/// and shared as a loop's rounds are, then they're added up here. A reduction's leaves are of
+/// [`REDUCE_LEAF`](crate::builtins::REDUCE_LEAF) items, which one thread runs, so twenty that each
+/// waited a second took twenty. The values are combined in the leaves and the tree that `reduce`
+/// uses, so what they come to is the same bit for bit. `None` where the body is light, or its leaves
+/// are enough to share, or there's no pool to share them on.
+fn reduce_by_item(
+    (length, words): (usize, usize),
+    (body, combine, env): (ReduceBody, Combine, i64),
+    result: &mut i64,
+    weight: Weight,
+) -> Option<i64> {
+    let enough_leaves = weight == Weight::Heavy && length > crate::builtins::REDUCE_LEAF * HEAVY_RANGES;
+    if weight == Weight::Light || length < 2 || enough_leaves {
+        return None;
+    }
+    let values: Arc<Vec<AtomicI64>> = Arc::new((0..length).map(|_| AtomicI64::new(0)).collect());
+    let leaf = |env: i64| Leaf::Values(body, env, Arc::clone(&values));
+    let new_run = || Run::new(weight.chunk(length, words)).waiting(weight == Weight::Waiting);
+    let code = if let Some((here, stop)) = pool::for_task() {
+        let (copy, table) = copied_to_lend(env)?;
+        let lent = Arc::new(*table);
+        let run = Arc::new(new_run().of_task(Arc::clone(&stop), Arc::clone(&lent)));
+        pool::install_for_task(here, || run.each_on_start(here.0, length, leaf(copy)), &run.done, &stop);
+        taken_back(alone(run), lent, copy, None)
+    } else {
+        let pool = weight.pool(length, words)?;
+        each_on_pool(new_run(), pool, length, leaf(env)).finish()
+    };
+    if code != 0 {
+        return Some(code);
+    }
+    let Some(combined) = combined_in_order(&values, combine, env) else { return Some(1) };
+    *result = combined;
+    Some(0)
+}
+
+/// The values combined in the leaves and the tree a reduction over as many items uses. `None` when
+/// combining two failed, as an int's sum past the largest does.
+fn combined_in_order(values: &[AtomicI64], combine: Combine, env: i64) -> Option<i64> {
+    let both = |left: i64, right: i64| {
+        let mut combined = 0;
+        (combine(env, left, right, &mut combined) == 0).then_some(combined)
+    };
+    if values.len() <= crate::builtins::REDUCE_LEAF {
+        let mut values = values.iter().map(|value| value.load(Ordering::Relaxed));
+        let first = values.next()?;
+        return values.try_fold(first, both);
+    }
+    let (left, right) = values.split_at(values.len() / 2);
+    both(combined_in_order(left, combine, env)?, combined_in_order(right, combine, env)?)
+}
+
+/// A reduction a launched task makes, of more than one leaf, under `FENNEC_PARALLEL_STRESS`: on the
+/// task's pool, as `map_of_task` runs a comprehension, lending a copy of what the body captures.
+/// `None` anywhere else, and the ranges then run here.
 fn reduce_of_task(
     length: usize,
     (body, combine, env): (ReduceBody, Combine, i64),
     result: &mut i64,
-    waiting: bool,
 ) -> Option<i64> {
     // A reduction of one leaf runs on one thread wherever it is, so there's nothing to gain from
     // copying what it captures.
@@ -1087,8 +1215,7 @@ fn reduce_of_task(
     let (here, stop) = pool::for_task()?;
     let (copy, table) = copied_to_lend(env)?;
     let lent = Arc::new(*table);
-    let run =
-        Run::new(crate::builtins::REDUCE_LEAF).waiting(waiting).of_task(Arc::clone(&stop), Arc::clone(&lent));
+    let run = Run::new(crate::builtins::REDUCE_LEAF).of_task(Arc::clone(&stop), Arc::clone(&lent));
     let run = Arc::new(run);
     let start = || {
         let (pool, started) = (here.0, Arc::clone(&run));
@@ -1106,7 +1233,7 @@ fn reduce_of_task(
 // blocking read. On the pool, each range runs as a parked task on its worker, with accounts of its
 // own (see `threads::Accounts`), so a wait can park it and let the worker run other ranges.
 // A loop's or a comprehension's ranges are an item each, since waiting is what takes the time.
-// A reduction keeps the leaves its length gives, so it combines as it does anywhere else.
+// A reduction makes each item's value so, then combines them as it does anywhere else.
 
 /// `fennec_parallel_for_waiting`: `parallel_for`, for a body that may wait.
 pub extern "C" fn parallel_for_waiting(list: i64, body: Body, env: i64) -> i64 {
@@ -1115,7 +1242,7 @@ pub extern "C" fn parallel_for_waiting(list: i64, body: Body, env: i64) -> i64 {
 
 /// `fennec_parallel_map_waiting`: `parallel_map`, for a body that may wait.
 pub extern "C" fn parallel_map_waiting(list: i64, body: MapBody, env: i64, element: i64) -> i64 {
-    run_map(list, body, env, element, Weight::Waiting)
+    run_map(list, body, env, element, (Weight::Waiting, Room::Items))
 }
 
 /// `fennec_parallel_reduce_waiting`: `parallel_reduce`, for a body that may wait.
@@ -1126,7 +1253,7 @@ pub extern "C" fn parallel_reduce_waiting(
     env: i64,
     result: &mut i64,
 ) -> i64 {
-    run_reduce(list, (body, combine, env), result, true)
+    run_reduce(list, (body, combine, env), result, Weight::Waiting)
 }
 
 // The `_in_place` entry points are for `for ref x in parallel(list)`, which writes each item back
@@ -2886,6 +3013,50 @@ mod tests {
         assert_eq!(plain, waiting);
         heap::free(list);
         finish();
+    }
+
+    /// Slow items are made one at a time, on as many threads as there are, and then added in the tree
+    /// that a sum of quick ones uses, at every length round a leaf's and past where leaves do.
+    #[test]
+    fn a_reduction_of_slow_items_comes_to_the_same_bits() {
+        begin();
+        for length in [1, 2, 3, 1023, 1024, 1025, 2049, 5000, 1024 * 64, 1024 * 64 + 1] {
+            let list = lists::new(0, length);
+            for slow in [super::parallel_reduce_heavy, super::parallel_reduce_waiting] {
+                let (mut plain, mut by_item) = (0, 0);
+                assert_eq!(super::parallel_reduce(list, harmonic, add, 0, &mut plain), 0);
+                assert_eq!(slow(list, harmonic, add, 0, &mut by_item), 0);
+                assert_eq!(plain, by_item, "{length} items");
+            }
+            heap::free(list);
+        }
+        finish();
+    }
+
+    /// Each range has a position of its own in the list of what they keep, in their order, however
+    /// long the list and wherever halving cuts it.
+    #[test]
+    fn every_range_that_keeps_something_has_a_position_of_its_own() {
+        for chunk in [1, 2, 3, 4, 7, 8, 100, 2048] {
+            for length in (1..400).chain([2047, 2048, 2049, 4095, 4097, 6145, 100_003]) {
+                let starts = Mutex::new(Vec::new());
+                super::Run::new(chunk).each((0, length), &|from, _, _| {
+                    starts.lock().unwrap().push(from);
+                    0
+                });
+                let room = usize::try_from(super::Room::Ranges.of(length, chunk)).unwrap();
+                // As `position_of_range` in `fennec-ir` has a range work it out.
+                let items = (length - 1) / room + 1;
+                let places: Vec<usize> =
+                    starts.into_inner().unwrap().iter().map(|from| from / items).collect();
+                assert!(places.is_sorted_by(|a, b| a < b), "{length} by {chunk}: {places:?}");
+                assert!(
+                    places.iter().all(|place| *place < room),
+                    "{length} by {chunk}: {places:?} of {room}"
+                );
+                assert!(room <= 2 * places.len() + 1, "{length} by {chunk}: {room} for {}", places.len());
+            }
+        }
     }
 
     #[test]

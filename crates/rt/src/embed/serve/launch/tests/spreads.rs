@@ -649,12 +649,12 @@ fn a_stop_reaches_the_ranges_a_parked_task_waits_for() {
 }
 
 static REDUCING_POOL: OnceLock<&'static Pool> = OnceLock::new();
-/// How many positions the reduction is over: four leaves.
-const SUMMED: i64 = 4096;
+/// How many items the reduction is over, each of which waits and so is a range of its own.
+const SUMMED: i64 = LEAVES;
 static SUM: AtomicI64 = AtomicI64::new(0);
 static LEAVES_AT_ONCE: AtomicI64 = AtomicI64::new(0);
 static LEAVES_RUNNING: AtomicI64 = AtomicI64::new(0);
-/// How many leaves the reduction has, and how many have begun.
+/// How many ranges the reduction has, and how many have begun.
 const LEAVES: i64 = 4;
 static LEAVES_BEGUN: AtomicI64 = AtomicI64::new(0);
 

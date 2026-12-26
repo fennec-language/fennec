@@ -1,0 +1,70 @@
+# What ranges keep: past an `if`, in a set or a dict, added up, failing, and read by a loop one at a time.
+error Late:
+    why: str
+
+struct Unit:
+    name: str
+    at: int
+    maybe: int?
+
+def checked(n: int) -> int fails Late:
+    if n % 1000 == 999: fail Late(f"late at {n}")
+    return n * 2
+
+def all_of(xs: list[int]) -> list[int] fails Late:
+    return [checked(x)? for x in parallel(xs) if checked(x)? % 3 == 0]
+
+def summed(xs: list[int]) -> int fails Late:
+    return sum(checked(x)? for x in parallel(xs) if x % 3 == 0)
+
+def by_name(xs: list[int]) -> dict[str, int] fails Late:
+    return {f"n{x % 7}": checked(x)? for x in parallel(xs) if x % 2 == 0}
+
+def main(stdout: Stdout) fails Late:
+    xs = [n for n in range(900)]
+    units = [Unit(f"a unit called {i}", i, None if i % 3 == 0 else i) for i in range(50)]
+    stdout.print([x for x in parallel(xs) if x % 100 == 7])
+    stdout.print([unit.name for unit in parallel(units) if unit.at % 9 == 1])
+    stdout.print([f"{i} {unit.name}" for i, unit in enumerate(parallel(units)) if i % 9 == 1])
+    stdout.print([unit.maybe for unit in parallel(units) if unit.at < 5])
+    stdout.print([unit for unit in parallel(units) if unit.at > 100])
+    stdout.print(
+        {x % 7 for x in parallel(xs)},
+        {unit.name[:15] for unit in parallel(units) if unit.at % 2 == 0},
+    )
+    stdout.print({unit.name: unit.at for unit in parallel(units) if unit.at < 4})
+    stdout.print({unit.at % 5: unit.name for unit in parallel(units)})
+    stdout.print(
+        sum(x for x in parallel(xs) if x % 5 == 0),
+        sum((x for x in parallel(xs) if x > 5000), start=7),
+    )
+    stdout.print(
+        sum(float(x) * 0.1 for x in parallel(xs) if x % 5 == 0),
+        sum(float(x) * 0.1 for x in parallel(xs)),
+    )
+    stdout.print(all_of(xs)?[:5], summed(xs)?, by_name(xs)?)
+    more = [n for n in range(1100)]
+    why = all_of(more) except failed: [0 - len(failed.why)]
+    other = summed(more) except failed: len(failed.why)
+    named = by_name(more) except failed: {failed.why: 2}
+    stdout.print(why, other, named)
+    mut seen = 0
+    for name in (unit.name for unit in parallel(units) if unit.at % 11 == 0):
+        stdout.print(name)
+        seen += 1
+        if seen == 3: break
+    long = [f"text {n} of some length" for n in range(6000)]
+    stdout.print(
+        sum(len(text) for text in (text + "!" for text in parallel(long) if text[5] == "3")),
+    )
+    stdout.print(
+        max(len(text) for text in parallel(long) if text[5] == "3"),
+        any(text == "x" for text in parallel(long) if len(text) > 3),
+    )
+    shorts = [text for text in (text for text in parallel(long) if len(text) < 0)]
+    stdout.print(shorts)
+    pairs = [(i, f"p{i}") for i in range(20)]
+    stdout.print(
+        [b for a, b in parallel(pairs) if a % 5 == 0],
+        {(a, b) for a, b in parallel(pairs) if a % 9 == 0},
+    )

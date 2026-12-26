@@ -663,7 +663,13 @@ impl Loops<'_, '_> {
                 }
             }
         }
-        if let ExprKind::Match { arms, .. } = &expr.kind {
+        if let ExprKind::Match { subject, arms } = &expr.kind {
+            // A `ref` case is put back in what the `match` is over, whatever its body does with it.
+            if arms.iter().any(|arm| arm.pattern.holds_ref())
+                && let Some(matched) = place(subject)
+            {
+                found.push((matched, subject.span));
+            }
             for arm in arms {
                 found.extend(self.changes_in(&arm.body, body));
             }

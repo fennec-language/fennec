@@ -1,0 +1,10 @@
+kept across a pause, with 2 words
+["a", "b", "kept across a pause, with 2 words"]
+failed: Refused(code=3)
+10
+failed: the task crashed
+outer begins
+inner begins
+inner cut short
+outer cut short
+failed: Refused(code=7)

@@ -246,6 +246,69 @@ fn a_list_a_loop_fills_is_made_with_room_for_every_turn() -> std::io::Result<()>
     Ok(())
 }
 
+/// A batch a loop fills, then empties, takes from, makes anew or gives to a call that does, never
+/// comes to hold an item for every turn, so it gets no room for them all: that took 8 MB here for
+/// each list of five.
+#[test]
+fn a_list_a_loop_also_empties_gets_no_room_for_every_turn() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("batches_a_loop_empties")?;
+    std::fs::write(dir.join("batches_a_loop_empties.fen"), BATCHES)?;
+    for how in [&[][..], &["--release"][..]] {
+        let (printed, counts) = printed_and_counts(&dir, "batches_a_loop_empties", how)?;
+        assert_eq!(printed, "499999500000 499999500000 499999500000 5\n", "{how:?}");
+        let held = counts.split(" allocated_bytes ").nth(1).and_then(|rest| rest.split(' ').next());
+        let held: u64 = held.and_then(|held| held.parse().ok()).unwrap_or(u64::MAX);
+        assert!(held < 10_000 && counts.ends_with(" live 0"), "{how:?}: {counts}");
+    }
+    std::fs::remove_dir_all(&dir)
+}
+
+const BATCHES: &str = "\
+def emptied(ref batch: list[int]) -> int:
+    total = sum(batch)
+    batch.clear()
+    return total
+
+def cleared(turns: int) -> int:
+    mut batch = list[int]()
+    mut total = 0
+    for turn in range(turns):
+        batch.append(turn)
+        if len(batch) == 5:
+            total += sum(batch)
+            batch.clear()
+    return total + sum(batch)
+
+def given(turns: int) -> int:
+    mut batch = list[int]()
+    mut total = 0
+    for turn in range(turns):
+        batch.append(turn)
+        if len(batch) == 5: total += emptied(ref batch)
+    return total + sum(batch)
+
+def taken_from(turns: int) -> int:
+    mut batch = list[int]()
+    mut total = 0
+    for turn in range(turns):
+        batch.append(turn)
+        if len(batch) > 5: total += batch.pop(0) else 0
+    return total + sum(batch)
+
+def last_five(turns: int) -> int:
+    mut last = list[int]()
+    for turn in range(turns):
+        last.append(turn)
+        if len(last) > 5: _ = last.pop()
+    return len(last)
+
+def main(stdout: Stdout):
+    stdout.print(cleared(1_000_000), given(1_000_000), taken_from(1_000_000), last_five(1_000_000))
+";
+
 /// `u64`s sort as unsigned numbers natively, those past `int`'s top after the rest: by themselves,
 /// in place, by a key, and as a tuple's first item. `f32`s sort as the floats they are, and both
 /// can be what a key gives.

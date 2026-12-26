@@ -44,7 +44,7 @@ type Place = (i64, crate::BlockId, Vec<(LocalId, usize)>, bool, Vec<LocalId>);
 /// What a generator's `pc` holds when it isn't where to go on from.
 const FINISHED: i64 = -1;
 const RUNNING: i64 = -2;
-const FAILED: i64 = -3;
+const FAILED: i64 = slot::FAILED;
 
 /// The `pc` that has a generator let go at its `yield` numbered `pc` go on there just to leave.
 fn leaving_from(pc: i64) -> i64 {
@@ -171,7 +171,6 @@ impl<'a> Lowering<'a> {
             Type::Result(_, error) => Some((**error).clone()),
             _ => None,
         };
-        let fails = failure.is_some();
         // What each `yield` gives back is read there, so a value read nowhere else, like a name
         // the generator was given, is kept across every stop too.
         let live = self.live_in(&generating.yields);
@@ -196,7 +195,7 @@ impl<'a> Lowering<'a> {
                 .filter_map(|local| slots.get(&local).map(|slot| (local, *slot)))
                 .collect()
         };
-        let abandon = abandon_function(&name, &generating, failure, span);
+        let abandon = abandon_function(&name, &generating, failure.clone(), span);
         let marked = self.marked_at_yields(&generating.yields);
         let mut places = vec![(0, body, saved_at(body), false, Vec::new())];
         for (at, stop) in generating.yields.iter().enumerate() {
@@ -220,7 +219,12 @@ impl<'a> Lowering<'a> {
         self.choose_where_to_go_on(&places, generating.abandoning, span);
         self.returns = Type::Bool;
         self.counts.clear();
-        self.places.clear();
+        // One changed with no `yield` on the way is read out and put back in one go, as in any
+        // function. What's kept across one is in its slot meanwhile, so that isn't.
+        self.places.retain(|place| {
+            let mut on_the_way = place.read.iter().chain(&place.back).chain([&place.value]);
+            !on_the_way.any(|local| slots.contains_key(local))
+        });
         let context = self.context;
         let mut functions = self.finished(1, Vec::new());
         if let Some(resume) = functions.first_mut() {
@@ -233,7 +237,7 @@ impl<'a> Lowering<'a> {
             slots: types,
             resume: resume_name(&name),
             abandon: abandon.as_ref().map(|function| function.name.clone()),
-            fails,
+            failure,
         });
         functions.extend(abandon);
         functions.insert(0, maker);

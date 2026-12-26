@@ -463,7 +463,9 @@ break-stops-new-rounds-from | runs | crates/fennec/tests/llvm/servers.rs::a_serv
 return-in-round-written-as | refused | docs/claims/parallel-return-in-a-round-refused.fen crates/check/tests/mutation.rs::a_parallel_round_cant_do_what_needs_its_rounds_one_at_a_time
 round-cant-change-what-outside | refused | crates/check/tests/mutation.rs::no_parallel_round_changes_what_is_outside_it
 continue-ends-round-other-rounds | runs | docs/claims/parallel-reads-what-it-loops-over.fen
-not-built-yet-loop-over | not built
+every-form-runs-at-once | runs | crates/fennec/tests/claims.rs::every_form_of_parallel_runs_its_rounds_at_once
+what-comprehension-keeps-comes-in | runs | docs/claims/parallel-keeps-the-items-order.fen
+not-built-yet-generator-over | not built
 each-connection-server-lends-closes | runs | crates/fennec/tests/llvm/servers.rs::a_servers_rounds_continue_and_break_natively
 server-serve-handler-turns-handler | runs | crates/fennec/tests/llvm/servers.rs::a_failed_handler_is_answered_500_and_reported_on_standard_error
 failure-with-request-method-path | runs | crates/fennec/tests/llvm/servers.rs::a_failed_handler_is_answered_500_and_reported_on_standard_error

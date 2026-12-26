@@ -868,6 +868,7 @@ fn emitted_as_written(
     if fennec_llvm::uses_parallel(&lowered) {
         fennec_ir::guard_shared(&mut lowered);
     }
+    fennec_ir::change_in_place(&mut lowered);
     if !lowered.not_lowered.is_empty() {
         let skipped: Vec<String> = lowered
             .not_lowered

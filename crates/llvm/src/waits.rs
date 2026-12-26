@@ -92,6 +92,7 @@ fn waits(name: &str) -> Option<bool> {
     let runs = [
         "parallel.for",
         "parallel.map",
+        "parallel.keep",
         "parallel.sum",
         "parallel.serve",
         "parallel.stream",

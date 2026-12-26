@@ -171,12 +171,12 @@ fn and_or_and_conditional_values_branch() {
   local _3: bool
   bb0:
     _3 = _0
-    branch _3 bb1 bb2
+    branch _3 bb2 bb1
   bb1:
-    _3 = _1
-    jump bb2
-  bb2:
     branch _3 bb3 bb4
+  bb2:
+    _3 = _1
+    jump bb1
   bb3:
     _2 = 1
     jump bb5

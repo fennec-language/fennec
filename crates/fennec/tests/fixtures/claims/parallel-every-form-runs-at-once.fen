@@ -1,0 +1,55 @@
+# Every way of writing `parallel` runs its rounds at the same time. In each here, round 0 waits for
+# what round 1 sends, for ten seconds at most, so run one after the other it would come away empty.
+from std.concurrent import Channel, Closed, TimedOut, channel
+
+error Alone:
+    at: int
+
+# Whether this round, one of the first two, met the other.
+def met(at: int, pipe: Channel[int]) -> int fails Alone:
+    if at == 1:
+        pipe.send(1) except Closed():
+            fail Alone(at)
+        return 1
+    if at > 1: return 1
+    heard = pipe.receive_within(10s) except TimedOut():
+        fail Alone(at)
+    return heard else 0
+
+def told(at: int, pipe: Channel[int]) -> int:
+    return met(at, pipe) except Alone(who): 0 - who - 100
+
+struct Unit:
+    at: int
+    met: int
+
+def loops(places: list[int], pipe: Channel[int], stdout: Stdout) fails Alone:
+    # Left by `continue` or `break`, in a list or numbered.
+    for at in parallel(places):
+        if at > 1: continue
+        _ = met(at, pipe)?
+    for i, at in enumerate(parallel(places[:2])):
+        _ = met(i, pipe)?
+        if at == 5: break
+    # Its items changed, by a body that may fail.
+    mut units = [Unit(at, 0) for at in places]
+    for ref unit in parallel(units):
+        unit.met = met(unit.at, pipe)?
+    stdout.print([unit.met for unit in units])
+
+def values(places: list[int], pipe: Channel[int], stdout: Stdout) fails Alone:
+    stdout.print([told(at, pipe) for at in parallel(places) if at != 2])
+    stdout.print([at for at in parallel(places) if told(at, pipe) == 1])
+    stdout.print([met(at, pipe)? for at in parallel(places) if at != 2])
+    stdout.print({told(at, pipe) for at in parallel(places)})
+    stdout.print({at: told(at, pipe) for at in parallel(places)})
+    stdout.print({at: met(at, pipe)? for at in parallel(places) if at < 2})
+    stdout.print(sum(told(at, pipe) for at in parallel(places)))
+    stdout.print(sum(told(at, pipe) for at in parallel(places) if at != 2))
+    stdout.print(sum(float(told(at, pipe)) for at in parallel(places) if at != 2))
+    stdout.print(sum(met(at, pipe)? for at in parallel(places) if at != 2))
+
+def main(stdout: Stdout) fails Alone:
+    with channel[int](size=1) as pipe:
+        loops([0, 1, 2, 3], pipe, stdout)?
+        values([0, 1, 2, 3], pipe, stdout)?

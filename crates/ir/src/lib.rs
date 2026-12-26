@@ -50,7 +50,10 @@ pub mod facts;
 mod guard;
 mod lower;
 mod print;
+mod read_after;
+mod taken;
 mod validate;
+mod written_over;
 
 use fennec_check::Type;
 use fennec_syntax::{BinOp, Span, UnaryOp};
@@ -61,7 +64,10 @@ pub use costs::{
 };
 pub use guard::guard_shared;
 pub use lower::{MAIN_SHOWN, Options, SHARED_IN_STD, lower, lower_some, lower_with};
+pub use read_after::read_after;
+pub use taken::{alone_when_changed, change_in_place, only_taken};
 pub use validate::validate;
+pub use written_over::GONE;
 
 /// A program's functions: those lowered so far, and those that couldn't be yet.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -127,6 +133,8 @@ pub mod slot {
     /// Where it goes on from: 0 to start, a positive number from a `yield`, -1 finished, -2
     /// running, -3 failed.
     pub const PC: usize = 0;
+    /// What `PC` holds once it failed.
+    pub const FAILED: i64 = -3;
     /// Whether anything has started using it.
     pub const STARTED: usize = 1;
     /// What it failed with, when `PC` says it did.
@@ -148,8 +156,8 @@ pub struct GeneratorDef {
     pub resume: String,
     /// Closes what's open when it's abandoned, if it can have anything open.
     pub abandon: Option<String>,
-    /// Whether it can fail.
-    pub fails: bool,
+    /// What it can fail with.
+    pub failure: Option<Type>,
 }
 
 /// An enum of the program, with its cases in the order they're written.

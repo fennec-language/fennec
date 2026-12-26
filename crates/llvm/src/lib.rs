@@ -508,7 +508,10 @@ fn definitions_of(program: &Program, blocks: Option<&Layouts>) -> Vec<(String, W
         let slots: Vec<_> = def.slots.iter().map(|slot| kinds::canon_in(blocks, slot)).collect();
         let item = kinds::canon_in(blocks, &def.item);
         let shown = fennec_syntax::rename::printed_type(&format!("Iterator[{}]", def.item));
-        (def.name.clone(), generator_definition(&shown, &item, def.fails.then_some(&failure), &slots))
+        (
+            def.name.clone(),
+            generator_definition(&shown, &item, def.failure.is_some().then_some(&failure), &slots),
+        )
     });
     let errors = program.errors.iter().map(|def| {
         let mut written = fields(&def.fields);

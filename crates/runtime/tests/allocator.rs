@@ -25,13 +25,11 @@ fn the_allocator_reserves_its_arenas_64_mib_at_a_time() -> std::io::Result<()> {
 /// measures how close its blocks lie measures theirs too.
 #[cfg(not(feature = "sanitize"))]
 fn alone(name: &str) -> std::io::Result<bool> {
-    const ALONE: &str = "FENNEC_TEST_ALONE";
-    if std::env::var_os(ALONE).is_some() {
+    if std::env::args().any(|argument| argument == "--exact") {
         return Ok(true);
     }
     let run = std::process::Command::new(std::env::current_exe()?)
         .args(["--exact", name, "--test-threads=1"])
-        .env(ALONE, "1")
         .output()?;
     let said = String::from_utf8_lossy(&run.stdout);
     assert!(run.status.success() && said.contains("1 passed"), "{said}");

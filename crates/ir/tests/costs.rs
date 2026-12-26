@@ -278,9 +278,10 @@ fn a_name_for_one_field_holds_only_that_field() {
 
 /// The copies a program's source gives, worked out on a thread of its own: a walk that never
 /// settles fails the test, rather than hanging it.
-fn settled_copies(source: &'static str) -> Result<Vec<String>, String> {
+fn settled_copies(source: &str) -> Result<Vec<String>, String> {
     let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || sender.send(copies(source)));
+    let source = source.to_owned();
+    std::thread::spawn(move || sender.send(copies(&source)));
     let settled = receiver.recv_timeout(std::time::Duration::from_secs(30));
     settled.map_err(|_| "the walk didn't settle in 30 seconds".to_owned())?
 }
@@ -312,6 +313,26 @@ fn a_walk_round_a_loop_settles_however_far_its_paths_go() {
         settled_copies(TREE_ROUND).unwrap(),
         ["`other` is copied here, since the caller still holds it"]
     );
+}
+
+/// The time grew with the cube of a function's length: 400 `if`s in a row took 23 seconds with
+/// optimizations, and 225 `with launch` blocks a minute.
+#[test]
+fn a_long_function_is_walked_in_time_that_grows_with_it() {
+    let checks: String = (0..800)
+        .map(|at| format!("    if total == {at}: total += {}\n", at % 5 + 1))
+        .collect::<Vec<_>>()
+        .concat();
+    let branches = format!("def f() -> int:\n    mut total = 0\n{checks}    return total\n");
+    assert_eq!(settled_copies(&branches).unwrap(), Vec::<String>::new());
+    let blocks: String = (0..200)
+        .map(|at| format!("    with launch(() => shown({at}))?:\n        assert len(items) == 1\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    let launches = format!(
+        "def shown(at: int):\n    assert at >= 0\n\ndef main():\n    items = [1]\n{blocks}    assert items[0] == 1\n"
+    );
+    assert_eq!(settled_copies(&launches).unwrap(), Vec::<String>::new());
 }
 
 /// An operator's name can hold the bracket that a copy's types start with.

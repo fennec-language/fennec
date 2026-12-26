@@ -670,17 +670,19 @@ fn each_place_of_from(
 /// How many characters the first `bytes` bytes of a string's words hold: the bytes that don't carry
 /// on a character begun before them, whose top two bits are `10`, counted eight at a time.
 pub(super) fn chars_before(words: &[u64], bytes: usize) -> usize {
-    let mut count = 0;
-    for (at, word) in words.iter().enumerate().take(bytes.div_ceil(8)) {
-        let taken = (bytes - at * 8).min(8);
-        let mask = if taken == 8 { u64::MAX } else { (1 << (taken * 8)) - 1 };
-        let word = u64::from_le(*word);
-        // A byte's top bit set and the one below it clear: shifted up a place, each byte's second
-        // bit lands on its own top bit.
-        let carries_on = word & !(word << 1) & HIGH_BITS & mask;
-        count += taken - usize::try_from(carries_on.count_ones()).unwrap_or(0);
+    let carried = |word: &u64| carried_on(u64::from_le(*word));
+    let (whole, last) = words.split_at_checked(bytes / 8).unwrap_or((words, &[]));
+    let mut carry_on: u64 = whole.iter().map(|word| u64::from(carried(word).count_ones())).sum();
+    if let (Some(last), 1..) = (last.first(), bytes % 8) {
+        carry_on += u64::from((carried(last) & !(u64::MAX << (bytes % 8 * 8))).count_ones());
     }
-    count
+    bytes - usize::try_from(carry_on).unwrap_or(0)
+}
+
+/// The top bit of each of a word's bytes that carries on a character of UTF-8: a byte's top bit set
+/// and the one below it clear. Shifted up a place, each byte's second bit lands on its own top bit.
+pub(super) fn carried_on(word: u64) -> u64 {
+    word & !(word << 1) & HIGH_BITS
 }
 
 /// Whether `part`'s bytes are in `whole`'s, each given where it is. Bytes are the same question as
@@ -1054,28 +1056,36 @@ fn join_headers(state: &mut State, separator: i64, list: i64) -> Option<i64> {
     let headers = super::lists::items(block, 3).as_chunks::<3>().0;
     let between = u64::try_from(separator).ok().and_then(|at| state.heap.block(at));
     let between = between.filter(|block| super::heap::is_text(state, block)).unwrap_or_default();
-    let (between_bytes, between_chars) = lengths(between);
+    let (between_bytes, _) = lengths(between);
     let between_words = between.get(TEXT_HEADER_WORDS..).unwrap_or_default();
     let gaps = headers.len().saturating_sub(1);
-    let (mut bytes, mut chars) = (between_bytes * gaps, between_chars * u64::try_from(gaps).unwrap_or(0));
-    for header in headers {
-        let (_, length, count) = super::text::measured(state, header);
-        (bytes, chars) = (bytes + length, chars + count);
-    }
+    let lengths = headers.iter().map(|header| super::text::bytes_of(state, header).1);
+    let bytes = between_bytes * gaps + lengths.sum::<usize>();
     // Made here rather than taken from the heap, which the parts are borrowed from.
-    let mut joined = vec![0; TEXT_HEADER_WORDS + bytes.div_ceil(8).max(1)].into_boxed_slice();
+    let words = bytes.div_ceil(8).max(1);
+    let mut joined = vec![0; TEXT_HEADER_WORDS + words].into_boxed_slice();
+    if let Some(start) = joined.get_mut(..TEXT_HEADER_WORDS) {
+        start.copy_from_slice(&text_header((1, state.tables.str_shape), (0, 0), words));
+    }
+    let short_between = between_words.first().filter(|_| between_bytes <= 8);
     let mut at = 0;
     for (n, header) in headers.iter().enumerate() {
-        if n > 0 {
-            put_words(&mut joined, at, between_words, between_bytes);
+        if n > 0 && between_bytes > 0 {
+            if !short_between.is_some_and(|word| put_short(&mut joined, at, [*word])) {
+                put_words(&mut joined, at, between_words, between_bytes);
+            }
             at += between_bytes;
         }
         let (words, length) = super::text::bytes_of(state, header);
-        put_words(&mut joined, at, words, length);
+        let short = super::text::inline_words(header);
+        if !short.is_some_and(|short| put_short(&mut joined, at, short)) {
+            put_words(&mut joined, at, words, length);
+        }
         at += length;
     }
+    let chars = chars_before(joined.get(TEXT_HEADER_WORDS..).unwrap_or_default(), bytes);
     // A string of one ASCII character is the one block every such string shares.
-    if at == 1
+    if bytes == 1
         && let Some(address) = joined
             .get(TEXT_HEADER_WORDS)
             .and_then(|word| usize::try_from(word & 0xff).ok())
@@ -1083,13 +1093,25 @@ fn join_headers(state: &mut State, separator: i64, list: i64) -> Option<i64> {
     {
         return i64::try_from(*address).ok();
     }
-    let words = joined.len() - TEXT_HEADER_WORDS;
-    let header = text_header((1, state.tables.str_shape), (0, 0), words);
-    if let Some(start) = joined.get_mut(..TEXT_HEADER_WORDS) {
-        start.copy_from_slice(&header);
-    }
-    set_lengths(&mut joined, at, chars);
+    set_lengths(&mut joined, bytes, u64::try_from(chars).unwrap_or(0));
     Some(state.heap.insert(joined))
+}
+
+/// [`put_words`] for a text of up to `N` words with zeros after its bytes: they all go in at once,
+/// however few hold any, as a test of how many do is one the processor guesses wrong as often as
+/// not. False, with nothing put in, too near the block's end for that.
+fn put_short<const N: usize>(block: &mut [u64], from: usize, words: [u64; N]) -> bool {
+    let at = TEXT_HEADER_WORDS + from / 8;
+    let Some([to @ .., last]) = block.get_mut(at..=at + N) else { return false };
+    let shift = u32::try_from(from % 8 * 8).unwrap_or(0);
+    let mut before = to.first().map_or(0, |word| word & !(u64::MAX << shift));
+    for (to, word) in to.iter_mut().zip(words) {
+        *to = before | word << shift;
+        // What of a word goes on into the next one: none of it when nothing is shifted.
+        before = word >> 1 >> (63 - shift);
+    }
+    *last = before;
+    true
 }
 
 /// `separator.join(list)`, for a list of strings, written straight into the joined block.
@@ -1146,14 +1168,10 @@ thread_local! {
 /// Copies a string block's text into `bytes` a word at a time. False when `address` isn't a
 /// string's block.
 fn copy_out(state: &State, address: i64, bytes: &mut Vec<u8>) -> bool {
-    bytes.clear();
     let block = u64::try_from(address).ok().and_then(|at| state.heap.block(at));
     let Some(block) = block.filter(|block| super::heap::is_text(state, block)) else { return false };
     let (length, _) = lengths(block);
-    for word in block.get(TEXT_HEADER_WORDS..).unwrap_or_default().iter().take(length.div_ceil(8)) {
-        bytes.extend_from_slice(&word.to_le_bytes());
-    }
-    bytes.truncate(length);
+    copy_words((block.get(TEXT_HEADER_WORDS..).unwrap_or_default(), length), bytes);
     true
 }
 
@@ -1300,11 +1318,13 @@ pub(super) fn place_from(
     None
 }
 
-/// Copies `length` bytes, packed in `words`, into `bytes` a word at a time.
+/// Makes `bytes` the `length` bytes packed in `words`. What `bytes` held is written over where it
+/// is, so only the room it grows by is zeroed first.
 pub(super) fn copy_words((words, length): (&[u64], usize), bytes: &mut Vec<u8>) {
-    bytes.clear();
-    for word in words.iter().take(length.div_ceil(8)) {
-        bytes.extend_from_slice(&word.to_le_bytes());
+    let words = words.get(..length.div_ceil(8)).unwrap_or(words);
+    bytes.resize(words.len() * 8, 0);
+    for (to, word) in bytes.as_chunks_mut::<8>().0.iter_mut().zip(words) {
+        *to = word.to_le_bytes();
     }
     bytes.truncate(length);
 }
@@ -1613,6 +1633,78 @@ mod place_tests {
     fn character(text: i64, at: i64) -> String {
         let bytes = inline_bytes(&index_text(text, at, 0, 0).words).unwrap_or_default();
         String::from_utf8(bytes).unwrap_or_default()
+    }
+
+    fn text_in(address: i64) -> String {
+        with(|state| super::text(state, address)).unwrap_or_default()
+    }
+
+    /// Texts of every length to 40 bytes, held inline or in blocks, joined by separators of every
+    /// length to 26: each byte where adding them one by one puts it, counted right, and what's past
+    /// the last one zero, as strings' words are compared whole.
+    #[test]
+    fn a_join_puts_each_text_where_adding_them_does() {
+        begin();
+        let letters =
+            |count: usize| "aé日🦊bcdef".chars().cycle().skip(count % 5).take(count).collect::<String>();
+        let header = |text: &str| {
+            if text.len() <= 23 {
+                return super::super::text::inline(text.as_bytes());
+            }
+            let address = with(|state| heap::text_address(state, text)).unsigned_abs();
+            [address, u64::try_from(text.len()).unwrap(), 0]
+        };
+        for between in 0..=10 {
+            let between = letters(between);
+            for first in 0..=14 {
+                let parts: Vec<String> = (0..5).map(|n| letters((first + n * 4) % 15)).collect();
+                let words: Vec<u64> = parts.iter().flat_map(|part| header(part)).collect();
+                let list = with(|state| super::super::lists::list_of_texts(state, &words));
+                let separator = with(|state| heap::text_address(state, &between));
+                let joined = super::join(separator, list);
+                let wanted = parts.join(&between);
+                assert_eq!(text_in(joined), wanted, "{parts:?} joined by {between:?}");
+                let (length, chars, past) = with(|state| {
+                    let block = state.heap.block(joined.unsigned_abs()).unwrap();
+                    let (length, chars) = super::lengths(block);
+                    let ending = block.get(super::TEXT_HEADER_WORDS + length / 8).copied().unwrap_or(0);
+                    (length, chars, ending & u64::MAX << (length % 8 * 8))
+                });
+                assert_eq!(length, wanted.len());
+                assert_eq!(chars, u64::try_from(wanted.chars().count()).unwrap());
+                assert_eq!(past, 0, "{wanted:?}");
+            }
+        }
+        finish();
+    }
+
+    /// A text of any length made from bytes reads back as it was, and an empty one's word is zero,
+    /// where a freed text's bytes were.
+    #[test]
+    fn a_text_made_where_another_was_holds_only_its_own_bytes() {
+        begin();
+        for length in 0..=40 {
+            let full = with(|state| heap::text_address(state, &"x".repeat(length.max(2))));
+            heap::free(full);
+            let text: String = "héy, wörld ".chars().cycle().take(length).collect();
+            let made = with(|state| heap::text_address(state, &text));
+            assert_eq!(text_in(made), text);
+            let used = text.len().div_ceil(8).max(1);
+            let last = with(|state| {
+                state
+                    .heap
+                    .block(made.unsigned_abs())
+                    .unwrap()
+                    .get(super::TEXT_HEADER_WORDS + used - 1)
+                    .copied()
+            });
+            let bytes = text.as_bytes().chunks(8).last().unwrap_or_default();
+            let mut packed = [0; 8];
+            packed.get_mut(..bytes.len()).unwrap().copy_from_slice(bytes);
+            assert_eq!(last, Some(u64::from_le_bytes(packed)), "{text:?}");
+            heap::free(made);
+        }
+        finish();
     }
 
     fn kept() -> (usize, usize, usize) {

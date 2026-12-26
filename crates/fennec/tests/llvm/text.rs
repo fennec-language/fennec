@@ -2458,3 +2458,45 @@ def main(stdout: Stdout):
     );
     Ok(())
 }
+
+/// `join` puts short texts in several at a time, and `list(text)` makes each character from its
+/// bytes: any lengths, separators and characters give what `+` and `text[at]` do, counted right.
+#[test]
+fn joining_and_listing_characters_agree_with_adding_and_indexing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"def added(parts: list[str], between: str) -> str:
+    mut text = ""
+    for at, part in enumerate(parts):
+        if at > 0: text += between
+        text += part
+    return text
+
+def main(stdout: Stdout):
+    pieces = ["", "a", "é", "seven..", "eight...", "nine chars", "日本", "🦊", "sixteen letters.", "x" * 22, "x" * 23, "x" * 24, "long é " * 9]
+    betweens = ["", ",", ", ", "é", "8 bytes.", "nine bytes", "y" * 23, "z" * 41]
+    mut wrong = 0
+    for between in betweens:
+        for first in range(len(pieces)):
+            for count in range(6):
+                parts = [pieces[(first + n * 5) % len(pieces)] for n in range(count)]
+                (joined, by_hand) = (between.join(parts), added(parts, between))
+                if joined != by_hand or len(joined) != len(by_hand): wrong += 1
+                if joined.upper().lower() != by_hand or joined.replace("e", "e") != by_hand: wrong += 1
+                chars = list(joined)
+                if len(chars) != len(joined) or "".join(chars) != joined: wrong += 1
+                if any(c != joined[at] for at, c in enumerate(chars)): wrong += 1
+                if "".join(list(reversed(chars))) != "".join([c for c in reversed(joined)]): wrong += 1
+                if set(joined) != set(chars) or sorted(joined) != sorted(chars): wrong += 1
+    stdout.print(wrong)
+    stdout.print(list("héy"), sorted("cab"), list(enumerate("é1")), len(set("aéaé")))
+    stdout.print("aéa".replace("é", "--"), "straße".upper(), "x".join(["y"]), "".join(["", "q", ""]))
+"#;
+    let printed = printed_by("joined_and_listed", source)?;
+    assert_eq!(
+        printed,
+        "0\n[\"h\", \"é\", \"y\"] [\"a\", \"b\", \"c\"] [(0, \"é\"), (1, \"1\")] 2\na--a STRASSE y q\n"
+    );
+    Ok(())
+}

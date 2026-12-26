@@ -12,6 +12,139 @@ use crate::kinds::Kind;
 /// Where `int()` stops: a float at or past 2^63 either way isn't an int.
 const INT_LIMIT: f64 = 9_223_372_036_854_775_808.0;
 
+/// `@fen_has_word(items, length, word)`: whether `word` is among `length` words. Eight are compared
+/// at once, the last eight again where they aren't a multiple of eight, and fewer one by one.
+const HAS_WORD: &str =
+    "define internal i1 @fen_has_word(ptr readonly captures(none) %items, i64 %length, i64 %word) #0 {
+entry:
+  %one = insertelement <8 x i64> poison, i64 %word, i64 0
+  %words = shufflevector <8 x i64> %one, <8 x i64> poison, <8 x i32> zeroinitializer
+  %last = add i64 %length, -8
+  %few = icmp slt i64 %last, 0
+  br i1 %few, label %by_one, label %by_eight
+by_eight:
+  %at = phi i64 [ 0, %entry ], [ %onward, %next ]
+  %eight_at = getelementptr inbounds i64, ptr %items, i64 %at
+  %eight = load <8 x i64>, ptr %eight_at, align 8
+  %same = icmp eq <8 x i64> %eight, %words
+  %any = call i1 @llvm.vector.reduce.or.v8i1(<8 x i1> %same)
+  br i1 %any, label %found, label %next
+next:
+  %after = add i64 %at, 8
+  %past = icmp sgt i64 %after, %last
+  %onward = select i1 %past, i64 %last, i64 %after
+  %done = icmp eq i64 %at, %last
+  br i1 %done, label %missing, label %by_eight
+by_one:
+  %place = phi i64 [ 0, %entry ], [ %place_next, %other ]
+  %none = icmp sge i64 %place, %length
+  br i1 %none, label %missing, label %look
+look:
+  %item_at = getelementptr inbounds i64, ptr %items, i64 %place
+  %item = load i64, ptr %item_at, align 8
+  %is_it = icmp eq i64 %item, %word
+  br i1 %is_it, label %found, label %other
+other:
+  %place_next = add i64 %place, 1
+  br label %by_one
+found:
+  ret i1 true
+missing:
+  ret i1 false
+}
+";
+
+/// [`HAS_WORD`] for floats, given the bits of the one to find: equal as numbers, or both NaN.
+const HAS_FLOAT: &str =
+    "define internal i1 @fen_has_float(ptr readonly captures(none) %items, i64 %length, i64 %word) #0 {
+entry:
+  %wanted = bitcast i64 %word to double
+  %nan = fcmp uno double %wanted, %wanted
+  %a_nan = insertelement <8 x i1> poison, i1 %nan, i64 0
+  %nans = shufflevector <8 x i1> %a_nan, <8 x i1> poison, <8 x i32> zeroinitializer
+  %one = insertelement <8 x double> poison, double %wanted, i64 0
+  %wanteds = shufflevector <8 x double> %one, <8 x double> poison, <8 x i32> zeroinitializer
+  %last = add i64 %length, -8
+  %few = icmp slt i64 %last, 0
+  br i1 %few, label %by_one, label %by_eight
+by_eight:
+  %at = phi i64 [ 0, %entry ], [ %onward, %next ]
+  %eight_at = getelementptr inbounds double, ptr %items, i64 %at
+  %eight = load <8 x double>, ptr %eight_at, align 8
+  %equal = fcmp oeq <8 x double> %eight, %wanteds
+  %not_numbers = fcmp uno <8 x double> %eight, %eight
+  %both_nan = and <8 x i1> %not_numbers, %nans
+  %same = or <8 x i1> %equal, %both_nan
+  %any = call i1 @llvm.vector.reduce.or.v8i1(<8 x i1> %same)
+  br i1 %any, label %found, label %next
+next:
+  %after = add i64 %at, 8
+  %past = icmp sgt i64 %after, %last
+  %onward = select i1 %past, i64 %last, i64 %after
+  %done = icmp eq i64 %at, %last
+  br i1 %done, label %missing, label %by_eight
+by_one:
+  %place = phi i64 [ 0, %entry ], [ %place_next, %other ]
+  %none = icmp sge i64 %place, %length
+  br i1 %none, label %missing, label %look
+look:
+  %item_at = getelementptr inbounds double, ptr %items, i64 %place
+  %item = load double, ptr %item_at, align 8
+  %as_number = fcmp oeq double %item, %wanted
+  %no_number = fcmp uno double %item, %item
+  %neither = and i1 %no_number, %nan
+  %is_it = or i1 %as_number, %neither
+  br i1 %is_it, label %found, label %other
+other:
+  %place_next = add i64 %place, 1
+  br label %by_one
+found:
+  ret i1 true
+missing:
+  ret i1 false
+}
+";
+
+/// The most or the least of `length` floats, eight compared at once and the last eight again where
+/// they aren't a multiple of eight, and whether that's sure: not with fewer than eight, any NaN, or
+/// one that ends as a zero or as `START`.
+const EXTREME_OF_FLOATS: &str =
+    "define internal { double, i1 } @NAME(ptr readonly captures(none) %items, i64 %length) #0 {
+entry:
+  %last = add i64 %length, -8
+  %few = icmp slt i64 %last, 0
+  br i1 %few, label %unsure, label %by_eight
+by_eight:
+  %at = phi i64 [ 0, %entry ], [ %onward, %by_eight ]
+  %best = phi <8 x double> [ splat (double START), %entry ], [ %better, %by_eight ]
+  %nans = phi <8 x i1> [ zeroinitializer, %entry ], [ %all_nans, %by_eight ]
+  %eight_at = getelementptr inbounds double, ptr %items, i64 %at
+  %eight = load <8 x double>, ptr %eight_at, align 8
+  %beats = fcmp COMPARED <8 x double> %eight, %best
+  %better = select <8 x i1> %beats, <8 x double> %eight, <8 x double> %best
+  %nan = fcmp uno <8 x double> %eight, %eight
+  %all_nans = or <8 x i1> %nans, %nan
+  %after = add i64 %at, 8
+  %past = icmp sgt i64 %after, %last
+  %onward = select i1 %past, i64 %last, i64 %after
+  %done = icmp eq i64 %at, %last
+  br i1 %done, label %ended, label %by_eight
+ended:
+  %one = call nnan nsz double @llvm.vector.reduce.REDUCE.v8f64(<8 x double> %better)
+  %any_nan = call i1 @llvm.vector.reduce.or.v8i1(<8 x i1> %all_nans)
+  %zero = fcmp oeq double %one, 0.0
+  %none = fcmp oeq double %one, START
+  %either = or i1 %zero, %none
+  %unknown = or i1 %either, %any_nan
+  %sure = xor i1 %unknown, true
+  %with_one = insertvalue { double, i1 } poison, double %one, 0
+  %whole = insertvalue { double, i1 } %with_one, i1 %sure, 1
+  ret { double, i1 } %whole
+unsure:
+  ret { double, i1 } { double 0.0, i1 false }
+}
+";
+
 /// What was made to hand the runtime an item, to let go of after.
 enum Passed {
     Nothing,
@@ -260,12 +393,10 @@ impl Emit<'_, '_, '_> {
             ("main.result", [code], [Some(Kind::Int)]) => self.main_exit(code),
             ("enumerate", [text], [Some(Kind::Str)]) => dest.and_then(|dest| {
                 let (text, _) = self.operand(text)?;
-                self.on_blocks([&text], |emit, [block]| {
-                    let list = emit.chars_list(&block);
-                    emit.enumerated_list(dest, &list, &Kind::Str)?;
-                    emit.release_quietly(&list);
-                    Ok(())
-                })
+                let list = self.chars_list(&text);
+                self.enumerated_list(dest, &list, &Kind::Str)?;
+                self.release_quietly(&list);
+                Ok(())
             }),
             ("main.failed", [error], _) => self.main_failed(error, None, span),
             ("main.failed", [error, shown], _) => self.main_failed(error, Some(shown), span),
@@ -765,26 +896,22 @@ impl Emit<'_, '_, '_> {
     /// `sorted(text)`: a list of its characters, in order.
     fn sorted_chars(&mut self, dest: LocalId, text: &Operand) -> Result<(), String> {
         let (text, _) = self.operand(text)?;
-        self.on_blocks([&text], |emit, [block]| {
-            let list = emit.chars_list(&block);
-            emit.declare("declare ptr @fennec_list_sorted(ptr, i64) nounwind");
-            let sorted = emit.temp();
-            let how = fennec_rt::embed::lists::SORT_STRINGS;
-            emit.line(&format!("{sorted} = call ptr @fennec_list_sorted(ptr {list}, i64 {how})"));
-            emit.release_quietly(&list);
-            emit.assign(dest, &sorted)
-        })
+        let list = self.chars_list(&text);
+        self.declare("declare ptr @fennec_list_sorted(ptr, i64) nounwind");
+        let sorted = self.temp();
+        let how = fennec_rt::embed::lists::SORT_STRINGS;
+        self.line(&format!("{sorted} = call ptr @fennec_list_sorted(ptr {list}, i64 {how})"));
+        self.release_quietly(&list);
+        self.assign(dest, &sorted)
     }
 
     /// `set(text)`: a set of its characters.
     fn set_of_chars(&mut self, dest: LocalId, text: &Operand) -> Result<(), String> {
         let (text, _) = self.operand(text)?;
-        self.on_blocks([&text], |emit, [block]| {
-            let list = emit.chars_list(&block);
-            emit.set_of_list(dest, &list, &Kind::Str)?;
-            emit.release_quietly(&list);
-            Ok(())
-        })
+        let list = self.chars_list(&text);
+        self.set_of_list(dest, &list, &Kind::Str)?;
+        self.release_quietly(&list);
+        Ok(())
     }
 
     /// `math.sin`, `math.atan2` and the other functions of floats but `sqrt`, by the runtime, which
@@ -835,6 +962,15 @@ impl Emit<'_, '_, '_> {
         let message = self.literal(&format!("`{name}` of an empty list"));
         self.stop_with(&message, span);
         self.start_block(&go);
+        if key.is_none() && matches!(held, Kind::Float | Kind::F32) {
+            let done = self.label("extreme_found");
+            let items = self.item_address(&list, "i64", "0");
+            self.quick_extreme(dest, name, (&items, &length), &done)?;
+            self.extreme_one_by_one(dest, name, (&list, &length), (&held, None), span)?;
+            self.line(&format!("br label %{done}"));
+            self.start_block(&done);
+            return Ok(());
+        }
         if let Some(key) = key
             && let Some(best) = self.best_by_number(name, (&list, &length), &held, key, span)?
         {
@@ -842,15 +978,66 @@ impl Emit<'_, '_, '_> {
             let place = self.item_address(&list, &memory, &best);
             return self.read_into(dest, &held, &place, ITEM_ACCESS);
         }
+        self.extreme_one_by_one(dest, name, (&list, &length), (&held, key), span)
+    }
+
+    /// `max` or `min` of a list of floats, eight at a time, going on to `done` with it in `dest`.
+    /// Where that can't tell which it is, as with a NaN, a zero, whose sign says which came first,
+    /// or a list of fewer than eight, it goes on past here, for the items to be compared in turn.
+    fn quick_extreme(
+        &mut self,
+        dest: LocalId,
+        name: &str,
+        (items, length): (&str, &str),
+        done: &str,
+    ) -> Result<(), String> {
+        let is_max = name == "max";
+        let helper = if is_max { "fen_most" } else { "fen_least" };
+        // Beside the furthest float the other way, which a list's own is then told apart from.
+        let (compared, start) =
+            if is_max { ("ogt", "0xFFF0000000000000") } else { ("olt", "0x7FF0000000000000") };
+        let code = EXTREME_OF_FLOATS
+            .replace("NAME", helper)
+            .replace("COMPARED", compared)
+            .replace("START", start)
+            .replace("REDUCE", if is_max { "fmax" } else { "fmin" });
+        self.declare(&format!(
+            "declare double @llvm.vector.reduce.{}.v8f64(<8 x double>)",
+            if is_max { "fmax" } else { "fmin" }
+        ));
+        self.declare("declare i1 @llvm.vector.reduce.or.v8i1(<8 x i1>)");
+        self.module.add_helper(helper, code);
+        let (found, value, sure) = (self.temp(), self.temp(), self.temp());
+        let (quick, each) = (self.label("extreme_quick"), self.label("extreme_each"));
+        self.line(&format!("{found} = call {{ double, i1 }} @{helper}(ptr {items}, i64 {length})"));
+        self.line(&format!("{value} = extractvalue {{ double, i1 }} {found}, 0"));
+        self.line(&format!("{sure} = extractvalue {{ double, i1 }} {found}, 1"));
+        self.line(&format!("br i1 {sure}, label %{quick}, label %{each}"));
+        self.start_block(&quick);
+        self.assign(dest, &value)?;
+        self.line(&format!("br label %{done}"));
+        self.start_block(&each);
+        Ok(())
+    }
+
+    /// [`Self::extreme_of_list`] of a list with items, each compared in turn with the best before.
+    fn extreme_one_by_one(
+        &mut self,
+        dest: LocalId,
+        name: &str,
+        (list, length): (&str, &str),
+        (held, key): (&Kind, Option<&Operand>),
+        span: Span,
+    ) -> Result<(), String> {
         // The keys are made once the list is known to have items: an empty one stops above with
         // none made. A comparison that fails leaves the function, and they go on its way out.
-        let keys = key.map(|key| self.keys_of(&list, &held, key, span)).transpose()?;
+        let keys = key.map(|key| self.keys_of(list, held, key, span)).transpose()?;
         if let Some((keys, _)) = &keys {
             self.made_for_body.push(vec![(keys.clone(), "true".to_owned())]);
         }
-        let (scores, score_kind) = keys.clone().unwrap_or_else(|| (list.clone(), held.clone()));
+        let (scores, score_kind) = keys.clone().unwrap_or_else(|| (list.to_owned(), held.clone()));
         let best_slot = self.counter();
-        let (at, end) = self.loop_begin(&length);
+        let (at, end) = self.loop_begin(length);
         let best = self.temp();
         self.line(&format!("{best} = load i64, ptr {best_slot}"));
         let (score, best_score) =
@@ -867,8 +1054,8 @@ impl Emit<'_, '_, '_> {
         let winner = self.temp();
         self.line(&format!("{winner} = load i64, ptr {best_slot}"));
         let memory = held.memory(self.module.layouts);
-        let place = self.item_address(&list, &memory, &winner);
-        self.read_into(dest, &held, &place, ITEM_ACCESS)
+        let place = self.item_address(list, &memory, &winner);
+        self.read_into(dest, held, &place, ITEM_ACCESS)
     }
 
     /// The index of the item whose key is the most or the least, for keys that are numbers: only
@@ -1135,16 +1322,89 @@ impl Emit<'_, '_, '_> {
         Ok(length_order)
     }
 
-    /// `item in list`, by the runtime, which compares as `==` does.
+    /// `item in list`: by a search written here where items are equal when their words are, or are
+    /// floats, strings, or structs of these, and otherwise by the runtime, which compares as `==`
+    /// does.
     fn list_contains(&mut self, dest: LocalId, list: &Operand, item: &Operand) -> Result<(), String> {
         let (list, _, held) = self.list_operand(list)?;
+        if self.told_by_its_fields(&held)? {
+            return self.search_items(dest, &list, item, &held);
+        }
         let (word, passed) = self.item_word(item, &held)?;
+        let search = match &held {
+            Kind::Float | Kind::F32 => Some(("fen_has_float", HAS_FLOAT)),
+            _ if self.told_by_a_word(&held) => Some(("fen_has_word", HAS_WORD)),
+            _ => None,
+        };
+        if let Some((name, code)) = search {
+            let (length, items) = (self.list_length(&list), self.item_address(&list, "i64", "0"));
+            self.declare("declare i1 @llvm.vector.reduce.or.v8i1(<8 x i1>)");
+            self.module.add_helper(name, code.to_owned());
+            let found = self.temp();
+            self.line(&format!("{found} = call i1 @{name}(ptr {items}, i64 {length}, i64 {word})"));
+            return self.assign(dest, &found);
+        }
         self.declare("declare i8 @fennec_list_contains(ptr, i64) nounwind");
         let (found, bit) = (self.temp(), self.temp());
         self.line(&format!("{found} = call i8 @fennec_list_contains(ptr {list}, i64 {word})"));
         self.line(&format!("{bit} = icmp ne i8 {found}, 0"));
         self.let_go_of_passed(passed);
         self.assign(dest, &bit)
+    }
+
+    /// Whether an item is a string, or a struct with only numbers, bools, strings and such structs
+    /// in it, which `==` compares with no call for each.
+    fn told_by_its_fields(&self, held: &Kind) -> Result<bool, String> {
+        let Kind::Struct(id) = held else { return Ok(*held == Kind::Str) };
+        if self.array_shape(held).is_some() {
+            return Ok(false);
+        }
+        let fields = self.struct_fields(*id)?;
+        for (_, kind) in &fields {
+            let plain = matches!(kind, Kind::Int | Kind::U64 | Kind::Bool | Kind::Float | Kind::F32);
+            if !plain && !self.told_by_its_fields(kind)? {
+                return Ok(false);
+            }
+        }
+        // One with no fields takes no room in a list, which has no item to look at.
+        Ok(!fields.is_empty())
+    }
+
+    /// `item in list`, by comparing it with each item as `==` does, up to the first that's equal.
+    fn search_items(&mut self, dest: LocalId, list: &str, item: &Operand, held: &Kind) -> Result<(), String> {
+        let (wanted, fresh) = self.value_for(item, held)?;
+        let length = self.list_length(list);
+        let (at, end) = self.loop_begin(&length);
+        let this = self.item_value(list, held, &at);
+        let same = match held {
+            Kind::Struct(id) => self.same_structs(*id, (&this, &wanted))?,
+            _ => self.same_headers(&this, &wanted),
+        };
+        let (found, other, joined) = (self.label("found"), self.label("other"), self.label("searched"));
+        self.line(&format!("br i1 {same}, label %{found}, label %{other}"));
+        self.start_block(&other);
+        self.loop_end(&end);
+        let missing = self.current.clone();
+        self.line(&format!("br label %{joined}"));
+        self.start_block(&found);
+        self.line(&format!("br label %{joined}"));
+        self.start_block(&joined);
+        let is_there = self.temp();
+        self.line(&format!("{is_there} = phi i1 [ true, %{found} ], [ false, %{missing} ]"));
+        if fresh && self.holds_inline(held) {
+            self.release_inline(held, &wanted);
+        }
+        self.assign(dest, &is_there)
+    }
+
+    /// Whether two items of this kind are equal just when the one word each takes in a list is: whole
+    /// numbers, bools, and an enum whose cases hold nothing. Not a float's: `-0.0` equals `0.0`.
+    fn told_by_a_word(&self, held: &Kind) -> bool {
+        match held {
+            Kind::Int | Kind::U64 | Kind::Bool => true,
+            Kind::Enum(id) => self.module.layouts.words_held(*id) == 1 && !self.holds_inline(held),
+            _ => false,
+        }
     }
 
     /// An item as the runtime's `in` takes it: its one word, the block of a string,

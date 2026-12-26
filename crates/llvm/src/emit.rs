@@ -5627,9 +5627,59 @@ def main(stdout: Stdout):
             }
         }
         let text = text_of(source, "kept")?;
-        assert!(text.contains("@fennec_list_contains("), "a list kept is made and looked in: {text}");
+        assert!(text.contains("call ptr @fennec_list_new("), "a list kept is made: {text}");
         let text = text_of(source, "kept_set")?;
         assert!(text.contains("call ptr @fennec_dict_new("), "a set kept is made: {text}");
+        Ok(())
+    }
+
+    /// `in` on a list whose items are told apart by the word each takes looks for that word, and one
+    /// on floats, strings or a struct of these compares them, neither asking the runtime. A float's
+    /// word doesn't say what's equal to it, in a struct of its own either. What holds a list does ask.
+    #[test]
+    fn a_word_is_looked_for_in_a_list_without_the_runtime() -> Result<(), String> {
+        let source = "\
+struct Wrap:
+    x: float
+
+enum Phase:
+    Wait
+    Fight
+
+def ints(items: list[int], n: int) -> bool:
+    return n in items
+
+def phases(items: list[Phase], n: Phase) -> bool:
+    return n in items
+
+def floats(items: list[float], n: float) -> bool:
+    return n in items
+
+def wraps(items: list[Wrap], n: Wrap) -> bool:
+    return n in items
+
+def texts(items: list[str], n: str) -> bool:
+    return n in items
+
+def rows(items: list[list[int]], n: list[int]) -> bool:
+    return n in items
+
+def main(stdout: Stdout):
+    stdout.print(ints([1], 1), phases([.Wait], .Fight), floats([1.0], 1.0), wraps([], Wrap(x=1.0)))
+    stdout.print(texts([\"a\"], \"b\"), rows([[1]], [2]))
+";
+        for (name, search) in [
+            ("ints", "call i1 @fen_has_word("),
+            ("phases", "call i1 @fen_has_word("),
+            ("floats", "call i1 @fen_has_float("),
+            ("wraps", "fcmp oeq double"),
+            ("texts", "phi i1 [ true, "),
+            ("rows", "call i8 @fennec_list_contains("),
+        ] {
+            let text = text_of(source, name)?;
+            assert!(text.contains(search), "{name}: {text}");
+            assert_eq!(text.contains("call i8 @fennec_list_contains("), name == "rows", "{name}: {text}");
+        }
         Ok(())
     }
 

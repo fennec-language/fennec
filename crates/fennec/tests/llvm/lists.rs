@@ -3497,3 +3497,30 @@ fn lists_are_added_to_lists_of_every_kind_of_item() -> std::io::Result<()> {
         include_str!("../fixtures/lists_added_to_lists.out"),
     )
 }
+
+/// `a + b` makes one block with room for both and no more: 1,000 numbers after 1,000, added 100
+/// times, take 100 blocks of 2,000. A copy of the first, extended, was moved into a bigger one.
+#[test]
+fn joining_two_lists_makes_one_block_just_big_enough() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = "def main(stdout: Stdout):
+    first = [n for n in range(1000)]
+    second = [n * 2 for n in range(1000)]
+    mut total = 0
+    for at in range(ROUNDS):
+        both = first + second
+        total += both[at] + both[at + 1000]
+    stdout.print(total)
+";
+    let counts = |rounds: &str| {
+        let counts = counts_of("two_lists_joined", &source.replace("ROUNDS", rounds))?;
+        Ok::<_, std::io::Error>((count(&counts, "allocations"), count(&counts, "allocated_bytes")))
+    };
+    let ((none, no_bytes), (made, bytes)) = (counts("0")?, counts("100")?);
+    let each = (bytes.unwrap_or(0) - no_bytes.unwrap_or(0)) / 100;
+    assert_eq!(made.unwrap_or(0) - none.unwrap_or(0), 100);
+    assert!((16_000..16_100).contains(&each), "{each} bytes for 2,000 numbers");
+    Ok(())
+}

@@ -62,7 +62,7 @@ pub(crate) fn import_at(analysis: &Analysis, at: u32) -> Option<Target> {
 /// Where each declaration a target may refer to has its name, as start and end.
 fn declared(analysis: &Analysis, found: &Target) -> BTreeSet<(u32, u32)> {
     let Some(module) = &analysis.module else { return BTreeSet::new() };
-    declarations(found, module, &analysis.sources, analysis.checked.as_ref())
+    declarations(found, module, &analysis.sources, analysis.types())
         .iter()
         .map(|declaration| (declaration.name_at.start, declaration.name_at.end))
         .collect()
@@ -119,10 +119,10 @@ pub(crate) fn renamed(analysis: &Analysis, found: &Target) -> Result<Vec<Span>, 
                 let Some(here) = target(module, &analysis.sources, at) else { continue };
                 // Only a member whose object's type is known to be one of several: one whose type
                 // isn't known may be any type's member of the name, and isn't taken as all of them.
-                if member_owners(&here, module, &analysis.sources, analysis.checked.as_ref()).len() < 2 {
+                if member_owners(&here, module, &analysis.sources, analysis.types()).len() < 2 {
                     continue;
                 }
-                let all = declarations(&here, module, &analysis.sources, analysis.checked.as_ref());
+                let all = declarations(&here, module, &analysis.sources, analysis.types());
                 let spans =
                     all.iter().map(|declaration| (declaration.name_at.start, declaration.name_at.end));
                 if spans.clone().all(|span| !wanted.contains(&span)) {
@@ -214,7 +214,7 @@ pub(crate) fn valid_name(name: &str) -> bool {
 /// program: none of its declarations is the standard library's.
 pub(crate) fn own(analysis: &Analysis, found: &Target) -> bool {
     let Some(module) = &analysis.module else { return false };
-    let all = declarations(found, module, &analysis.sources, analysis.checked.as_ref());
+    let all = declarations(found, module, &analysis.sources, analysis.types());
     !all.is_empty() && all.iter().all(|declaration| !declaration.library && !declaration.name_at.in_prelude())
 }
 

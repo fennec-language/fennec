@@ -8,11 +8,17 @@ use fennec_syntax::{Annotation, Diagnostic, ExprKind, Field, FnDef};
 
 use crate::checker::Checker;
 
-/// The annotations a field can have, with what each is for.
-const KNOWN: [(&str, &str); 2] = [
+/// The annotations a program can write, with what each is for.
+pub const ANNOTATIONS: [(&str, &str); 3] = [
     ("skip", "`@skip` leaves the field out when a value is saved, and loading fills in its default"),
     ("serialize", "`@serialize(name=\"uid\")` gives the field another name when a value is saved"),
+    ("hot", "`@hot` refuses anything that may allocate or copy in the function and what it calls"),
 ];
+
+/// Those a field can have: `@hot` is a function's.
+fn a_fields() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    ANNOTATIONS.iter().filter(|(name, _)| *name != "hot")
+}
 
 impl Checker {
     /// Checks the annotations on every function and method: the program's own can have none,
@@ -161,7 +167,7 @@ fn problem(field: &Field, annotation: &Annotation, prelude: bool) -> Option<Diag
         }
         "skip" => None,
         other => {
-            let known: Vec<String> = KNOWN.iter().map(|(name, what)| format!("`@{name}`: {what}")).collect();
+            let known: Vec<String> = a_fields().map(|(name, what)| format!("`@{name}`: {what}")).collect();
             Some(
                 Diagnostic::new(format!("there's no annotation called `@{other}`"), span)
                     .with_help(format!("a field can have {}", known.join("; "))),

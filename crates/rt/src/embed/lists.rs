@@ -673,7 +673,9 @@ fn grow_in(state: &mut State, list: i64, more: usize) -> Option<i64> {
     grow_to(state, list, more, 0)
 }
 
-/// `grow_in`, with room for at least `least` items afterwards.
+/// `grow_in`, with room for at least `least` items afterwards. Where that's more than it has, it
+/// has at least twice the room it had, as Rust's `Vec::reserve` gives: made exactly as big as asked
+/// for each time, a list told of a few more before each few it takes would be moved whole each time.
 fn grow_to(state: &mut State, list: i64, more: usize, least: usize) -> Option<i64> {
     let address = u64::try_from(list).ok()?;
     let Some(block) = state.heap.block(address) else {
@@ -692,6 +694,7 @@ fn grow_to(state: &mut State, list: i64, more: usize, least: usize) -> Option<i6
     let count = usize::try_from(*block.get(2)?).ok()?;
     let room = usize::try_from(*block.get(3)?).ok()?;
     let shared = !state.heap.is_alone(address, block);
+    let least = if least > room && !shared { least.max(room.saturating_mul(2)) } else { least };
     let wanted = if count + more > room { grown_room(count, more) } else { room }.max(least);
     let address = if shared {
         let element = element_of(state, block)?;

@@ -279,14 +279,29 @@ impl Parser {
             return Err(Diagnostic::new("`mut` declares a new name, like `mut count = 0`", target.span));
         }
         if self.at_p(Punct::Comma) {
-            return Err(Diagnostic::new("`mut` declares one name at a time", self.span())
-                .with_help("give each its own line, as `mut low = 0`, then `mut high = 10`"));
+            let problem = Diagnostic::new("`mut` declares one name at a time", self.span());
+            return Err(problem.with_help(if self.takes_apart() {
+                "take the value apart first, as `low, high = limits()`, then give the one that changes a name, as `mut count = low`"
+            } else {
+                "give each its own line, as `mut low = 0`, then `mut high = 10`"
+            }));
         }
         let ty = if self.eat_p(Punct::Colon) { Some(self.type_expr()?) } else { None };
         self.expect_p(Punct::Assign)?;
         let value = self.assigned()?;
         self.one_value(&value)?;
         Ok(StmtKind::Assign { target, op: None, value, declare_mut: true, ty })
+    }
+
+    /// Whether the rest of `mut low, high = limits()`, from its comma, gives the names one value to
+    /// take apart, not a value each.
+    fn takes_apart(&mut self) -> bool {
+        while self.eat_p(Punct::Comma) {
+            if self.expr().is_err() {
+                return false;
+            }
+        }
+        self.eat_p(Punct::Assign) && self.expr().is_ok() && !self.at_p(Punct::Comma)
     }
 
     /// An expression on its own, or an assignment. `a, b = pair` unpacks a tuple, into names, fields

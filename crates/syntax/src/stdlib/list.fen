@@ -69,6 +69,8 @@ extend list[T]:
             item = self[0]
             return [item for _ in range(times)]
         mut out = list[T]()
+        if times > 0:
+            out.reserve(len(self) * times)
         for _ in range(times):
             for item in self:
                 out.append(item)

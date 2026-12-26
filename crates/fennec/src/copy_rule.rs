@@ -29,7 +29,7 @@ pub(crate) fn implicit_copies(
     }
     let lowered = fennec_ir::lower(module, signatures);
     let findings = crate::copies::without_what_changes_in_place(
-        fennec_ir::costs_without(&lowered, &fennec_llvm::unmade(&lowered)),
+        fennec_ir::costs_as_built(&lowered, &fennec_llvm::built(&lowered)),
         &lowered,
     );
     let keys: Vec<String> = hot.iter().map(|(key, _)| key.clone()).collect();

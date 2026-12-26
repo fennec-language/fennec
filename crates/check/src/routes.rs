@@ -183,7 +183,11 @@ impl FnCx<'_> {
             return ok.then(|| rest.iter().map(|name| (name.clone(), Type::Str)).collect());
         }
         let ty = self.expr(handler);
-        let Type::Function(key) = self.checker.settled(&ty) else {
+        let ty = self.checker.settled(&ty);
+        if ty == Type::Unknown {
+            return None;
+        }
+        let Type::Function(key) = ty else {
             let message = format!("a route's handler is a function, but this is {}", a(&ty));
             let help = "pass a `def` by its name, as `show_note`, or an arrow, as `(request) => ...`";
             self.error(Diagnostic::new(message, handler.span).with_help(help));

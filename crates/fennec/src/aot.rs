@@ -851,8 +851,10 @@ fn emitted_as_written(
             }
             checked
         }
-        None => fennec_check::check_to_emit(reached)
-            .map_err(|problems| format!("the program didn't check once trimmed: {problems:?}"))?,
+        None => fennec_check::check_to_emit(reached).map_err(|problems| {
+            let said: Vec<&str> = problems.iter().map(|problem| problem.message.as_str()).collect();
+            format!("the program didn't check once trimmed: {}", said.join("; "))
+        })?,
     };
     // `parallel` runs on the runtime's threads, its work lifted for each range of positions.
     let mut lowered = fennec_ir::lower_with(

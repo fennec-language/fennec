@@ -200,12 +200,13 @@ fn a_buffer_reserves_room_and_truncates_letting_go_of_what_it_drops() {
     // It has that room already, so asking again for as much, or for less, changes nothing.
     assert_eq!(super::reserve(reserved, 20), reserved);
     assert_eq!(super::reserve(reserved, 2), reserved);
-    // One more than it has room for beyond what it holds makes more.
+    // One more than it has room for beyond what it holds makes twice the room: made one bigger each
+    // time, a list told of each item before it's added would be moved whole for each.
     let more = super::reserve(reserved, 21);
-    assert_eq!(room(more), Some(24));
+    assert_eq!(room(more), Some(46));
     let cut = super::truncate(more, 1);
     assert_eq!(read(cut), Value::list(vec![unit("archer", 1)]));
-    assert_eq!(room(cut), Some(24));
+    assert_eq!(room(cut), Some(46));
     heap::free(cut);
     assert_eq!(live(), before);
     finish();

@@ -150,7 +150,7 @@ pub(crate) fn copies(path: &str) -> ExitCode {
     };
     let lowered = fennec_ir::lower(&program.module, &checked);
     let mut findings = without_what_changes_in_place(
-        fennec_ir::costs_without(&lowered, &fennec_llvm::unmade(&lowered)),
+        fennec_ir::costs_as_built(&lowered, &fennec_llvm::built(&lowered)),
         &lowered,
     );
     // Nor does a function copy what it's given where no caller holds it any longer.

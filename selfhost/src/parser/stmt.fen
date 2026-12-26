@@ -264,11 +264,11 @@ extend Parser:
                 span=target.span,
             )
         if self.at_punct(","):
-            fail Diagnostic(
-                message="`mut` declares one name at a time",
-                span=self.span(),
-                help="give each its own line, as `mut low = 0`, then `mut high = 10`",
-            )
+            comma = self.span()
+            mut help = "give each its own line, as `mut low = 0`, then `mut high = 10`"
+            if self.takes_apart():
+                help = "take the value apart first, as `low, high = limits()`, then give the one that changes a name, as `mut count = low`"
+            fail Diagnostic(message="`mut` declares one name at a time", span=comma, help=help)
         mut ty: TypeExpr? = None
         if self.eat_punct(":"):
             ty = self.type_expr()?
@@ -276,6 +276,15 @@ extend Parser:
         value = self.assigned()?
         self.one_value(value)?
         return .Assign(target, None, value, declare_mut=True, ty=ty)
+
+    ## Whether the rest of `mut low, high = limits()`, from its comma, gives the names one value to
+    ## take apart, not a value each.
+    def takes_apart(ref self) -> bool:
+        while self.eat_punct(","):
+            _ = self.expr() except Diagnostic(): return False
+        if not self.eat_punct("="): return False
+        _ = self.expr() except Diagnostic(): return False
+        return not self.at_punct(",")
 
     ## An expression on its own, or an assignment. `a, b = pair` unpacks a tuple, into names, fields
     ## and items alike: `items[0], items[1] = items[1], items[0]`.

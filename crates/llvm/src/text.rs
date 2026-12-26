@@ -386,13 +386,21 @@ impl Emit<'_, '_, '_> {
     /// are let go of once the runtime has their words: they were kept, as the program was taken
     /// to be ending, which left two blocks behind for each `assert` that failed in a launched
     /// task, in a lock's table if it held one (#2867). A side with no text leaves the failure to
-    /// say only that it failed.
-    pub(crate) fn assert_sides(&mut self, left: &Operand, right: &Operand, span: Span) -> Result<(), String> {
+    /// say only that it failed. A right side that's a type, as in `value is int`, is its name (`named`).
+    pub(crate) fn assert_sides(
+        &mut self,
+        left: &Operand,
+        (right, named): (&Operand, bool),
+        span: Span,
+    ) -> Result<(), String> {
         let left = self.side_text(left)?;
         let held = self.held_pieces.len();
         self.held_pieces
             .extend(left.iter().filter(|(_, made)| *made).map(|(text, _)| Owned::Block(text.clone())));
-        let right = self.side_text(right)?;
+        let right = match right {
+            Operand::Str(name) if named => Some((self.literal(name), false)),
+            _ => self.side_text(right)?,
+        };
         self.held_pieces.truncate(held);
         let (Some((left_text, _)), Some((right_text, _))) = (&left, &right) else {
             for (text, made) in left.iter().chain(&right) {

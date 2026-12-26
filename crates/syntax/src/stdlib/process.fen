@@ -87,3 +87,68 @@ export error ProcessError:
                 return f"`{program}` was still running after {after}, so it was stopped: give `run` a longer `timeout=` if it needs one"
             case .TooMuchOutput(program, most):
                 return f"`{program}` wrote more than {most:,} bytes, so it was stopped: give `run` a bigger `most_output=` if it needs one"
+
+## What runs other programs, given to `main` or a test, as `Fs` is. A test's is a fake that runs
+## nothing, and gives back what the test scripted.
+extend Process:
+    ## Runs `program` with `arguments`, or a template such as `t"git log {tag}"`, whose values each
+    ## stay in one argument. No shell reads either. It gives back what the program wrote and its
+    ## status, once it's done.
+    ##
+    ## `input=` is what it reads from its standard input, `cwd=` the folder it runs in, and `env=`
+    ## variables it gets on top of this program's own. It's stopped after `timeout`, 10 minutes unless
+    ## given, or once it has written `most_output` bytes, 16 MB unless given.
+    ##
+    ## ```fennec
+    ## from std.process import Output
+    ##
+    ## process.script("git", Output(stdout="main\n"))
+    ## assert process.run("git", ["branch", "--show-current"])?.stdout == "main\n"
+    ## ```
+    @intrinsic
+    def run(
+        self,
+        program: str,
+        arguments: list[str],
+        input = "",
+        cwd: str? = None,
+        env = dict[str, str](),
+        timeout: Duration? = None,
+        most_output: int? = None,
+    ) -> Output fails ProcessError
+
+    ## A `Process` that can run only `program`: given to code that should run nothing else.
+    ##
+    ## ```fennec
+    ## from std.process import Output, ProcessError
+    ##
+    ## process.script("rm", Output())
+    ## assert process.only("git").run("rm", ["notes.txt"]) fails ProcessError.NotRun()
+    ## ```
+    @intrinsic
+    def only(self, program: str) -> Process
+
+    ## In a test, what running `program` gives back from here on. Only a test's own body can call it,
+    ## on the `Process` it was given.
+    ##
+    ## ```fennec
+    ## from std.process import Output
+    ##
+    ## process.script("git", Output(status=128))
+    ## assert not process.run(t"git status")?.ok()
+    ## ```
+    @intrinsic
+    def script(self, program: str, output: Output)
+
+    ## In a test, each program run so far with its arguments, in order. Only a test's own body can
+    ## call it, on the `Process` it was given.
+    ##
+    ## ```fennec
+    ## from std.process import Output
+    ##
+    ## process.script("git", Output())
+    ## _ = process.run(t"git status")?
+    ## assert process.ran() == [["git", "status"]]
+    ## ```
+    @intrinsic
+    def ran(self) -> list[list[str]]

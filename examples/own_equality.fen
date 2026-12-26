@@ -38,5 +38,8 @@ def held(stdout: Stdout):
     two = Pair(left=2, right=1)
     stdout.print(Held(pair=one, name="x") == Held(pair=two, name="x"))
     stdout.print(Held(pair=one, name="x") != Held(pair=two, name="y"))
+    # So does what holds one, in a list or a tuple of others.
+    kept = [(Pair(left=0, right=0), "a"), (two, "b")]
+    stdout.print((one, "b") in kept, (one, "a") in kept, [one] in [[two]])
     pairs = [Pair(left=0, right=0), two]
     stdout.print(pairs.index(one), pairs.count(one))

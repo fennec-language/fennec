@@ -1427,7 +1427,19 @@ fn plain_contains(container: &Value, item: &Value) -> Run<Option<bool>> {
         (Value::List(items) | Value::Tuple(items) | Value::Set(items), item) => {
             let mut found = false;
             for held in items {
-                if matches!(held, Value::Instance(_)) {
+                // One that holds others may hold a type with its own `==`, however deep.
+                let holds = matches!(
+                    held,
+                    Value::Instance(_)
+                        | Value::Some(_)
+                        | Value::List(_)
+                        | Value::Tuple(_)
+                        | Value::Dict(_)
+                        | Value::Set(_)
+                        | Value::Table(_)
+                        | Value::Shared(_)
+                );
+                if holds {
                     return Ok(None);
                 }
                 if super::show::plain_equal(held, item)? {

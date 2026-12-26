@@ -850,6 +850,8 @@ struct PackReader:
         for at, b in enumerate([70, 80, 75]):
             if self._data[at] != b: fail self._fail("these aren't bytes `std.pack` wrote")
         mode = self._data[3]
+        if mode == 83 or mode == 84:
+            fail self._fail("a `pack.Packer` wrote these: read them with `pack.Unpacker`")
         # `1` and `E` have no layout; `2` and `X` do. `E` and `X` hold `Table`s slot for slot.
         if mode != 49 and mode != 69 and mode != 50 and mode != 88:
             fail self._fail("these aren't bytes `std.pack` wrote")

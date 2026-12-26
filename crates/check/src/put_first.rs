@@ -125,6 +125,10 @@ impl FnCx<'_> {
                 "change it on a line of its own, as `groups.setdefault(key, []).append(item)`, or put it in first, as `if key not in groups: groups[key] = []`, and change `groups[key]`",
             ));
         }
+        // With a type that was refused there's nothing to write it in as, and no program to run.
+        if [&key_ty, &value_ty].into_iter().any(|ty| self.checker.settled(ty).has_refused()) {
+            return Ok(Some(dict));
+        }
         let written = args
             .iter()
             .zip([key_ty, value_ty])

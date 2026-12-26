@@ -570,6 +570,110 @@ fn sized_numbers_fit_in_sets_dicts_and_tuples_too() {
     );
 }
 
+/// A field, a parameter or a name whose type is refused is one mistake: an empty collection that goes
+/// there has nothing to say what it holds, and isn't told so.
+#[test]
+fn what_goes_where_a_refused_type_is_isnt_a_mistake_too() {
+    let program = "
+        struct Store:
+            recent: dict[str, int?]
+
+        def kept(items: dict[str, int?]) -> int:
+            return len(items)
+
+        def main(stdout: Stdout):
+            mut store = Store(recent={})
+            store.recent = {}
+            empty = {}
+            stdout.print(store.recent, kept({}), kept(empty))
+    ";
+    assert_eq!(problems(program), ["a dict can't hold optional values @ dict[str, int?]"; 2]);
+}
+
+/// A name that doesn't exist is one mistake, wherever its value goes next: a name with a type written
+/// keeps it, and one without stays unknown. Nothing's said of ordering it, saving it, or which of a
+/// type's operators it was meant for.
+#[test]
+fn an_unknown_name_is_told_once_wherever_it_goes() {
+    let program = "
+        from std import json
+
+        enum Light:
+            On
+            Off
+
+        enum Other:
+            Off
+
+        struct Job:
+            run: (Nothing) -> int
+
+        struct Length:
+            n: float
+
+            def -(self, other: Length) -> Length:
+                return Length(self.n - other.n)
+
+            def -(self, other: float) -> float:
+                return self.n - other
+
+        struct Entry:
+            tags = nowhere
+
+        def typed() -> Light:
+            last: Light? = nowhere
+            return last else .Off
+
+        def slow(ref speed: float):
+            speed = 1.5
+
+        def later() -> float:
+            mut speed = nowhere
+            speed = 7
+            slow(ref speed)
+            return speed
+
+        def ordered(size: float) -> bool:
+            return (nowhere, size) < (size, size) or max([(size, nowhere)]) == (size, size)
+
+        def apart(first: Length) -> Length:
+            length = nowhere
+            return first - length
+
+        def saved() -> str:
+            return json.dumps([Entry()])
+
+        def loaded(text: str) -> Entry fails ParseError:
+            return json.loads[Entry](text)?
+
+        def lit() -> bool:
+            held = nowhere
+            return held[.Off] == .Off or .Off in held or held in [.On, .Off]
+
+        def kept(light: Nothing) -> int:
+            return Job(run=(n) => n + 1).run(1)
+
+        def keep() -> int:
+            return kept(.Off)
+
+        def grow(ref size: int):
+            size += 1
+
+        def grown() -> int:
+            held = nowhere
+            return held.modify(1, grow) else 0
+
+        def paired() -> list[(int, str) | bool]:
+            return [(nowhere, \"one\"), True]
+    ";
+    let mut told = problems(program);
+    told.sort();
+    let mut once = vec!["`Nothing` isn't a type @ Nothing"; 2];
+    once.extend(["`nowhere` doesn't exist @ nowhere"; 9]);
+    once.sort_unstable();
+    assert_eq!(told, once);
+}
+
 /// Each sized number type is a type of its own: `i64` is `int` and `f64` is `float`, and sizes
 /// never mix, with each other or with `int` and `float`, until one side is converted.
 #[test]
@@ -1228,6 +1332,36 @@ fn a_method_an_operator_calls_has_its_shape() {
     // An alias of what's needed is that.
     let alias = "type Sure = bool\n\nstruct Pair:\n    a: int\n\n    def ==(self, other: Pair) -> Sure:\n        return True\n";
     assert_eq!(problems(alias), Vec::<String>::new());
+}
+
+/// What calls these methods has no place for a `?` or an `except`, so one that said `fails` had its
+/// failure lost: `sheet["b"] = 4` that failed went on as if it hadn't. An operator's value, an item
+/// read and a generator's items can be followed by one.
+#[test]
+fn a_method_called_where_nothing_can_handle_a_failure_cant_fail() {
+    let of = |method: &str| {
+        problems(&format!(
+            "error Bad:\n    why: str\n\nstruct Pair:\n    a: int\n\n    {method}:\n        fail Bad(why='no')\n"
+        ))
+    };
+    for (method, name, called) in [
+        ("def []=(ref self, at: str, value: int) fails Bad", "[]=", "`held[at] = value`"),
+        ("def str(self) -> str fails Bad", "str", "printing one"),
+        ("def len(self) -> int fails Bad", "len", "`len(held)`"),
+        ("def in(self, item: int) -> bool fails Bad", "in", "`item in held`"),
+        ("def ==(self, other: Pair) -> bool fails Bad", "==", "`held == other`"),
+        ("def <(self, other: Pair) -> bool fails Bad", "<", "`held < other`"),
+    ] {
+        let said = format!("`Pair`'s `def {name}` can't fail: {called} has nowhere to handle it");
+        assert!(of(method).iter().any(|found| found.starts_with(&said)), "{method}: {:?}", of(method));
+    }
+    for method in [
+        "def [](self, at: str) -> int fails Bad",
+        "def +(self, other: Pair) -> Pair fails Bad",
+        "def iter(self) -> Iterator[int] fails Bad",
+    ] {
+        assert!(!of(method).iter().any(|found| found.contains("can't fail")), "{method}: {:?}", of(method));
+    }
 }
 
 #[test]

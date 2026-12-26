@@ -1042,23 +1042,7 @@ impl Checker {
             self.diagnostics.extend(growing);
             return self.refused();
         }
-        let keys: Vec<String> = self
-            .program
-            .functions
-            .iter()
-            .filter(|(_, entry)| matches!(scope, Scope::Everything | Scope::Library) || !entry.prelude)
-            .map(|(key, _)| key.clone())
-            .collect();
-        for key in &keys {
-            if !self.states.contains_key(key) {
-                self.check_function(key);
-            }
-        }
-        if matches!(scope, Scope::ReachedWithFields | Scope::Building) {
-            self.check_implicit_methods();
-        }
-        self.recheck_callers_of_changed();
-        self.revisit_cycles();
+        self.check_functions(scope);
         self.merge_tables();
         self.waits_under_locks();
         self.fails_unsaid();
@@ -1066,16 +1050,7 @@ impl Checker {
             self.constant_type(&name);
         }
         self.check_tests();
-        let types: Vec<String> = self
-            .program
-            .types
-            .values()
-            .filter(|info| !(scope == Scope::Reached && info.prelude))
-            .map(|info| info.def.name.clone())
-            .collect();
-        for name in types {
-            FnCx::check_fields(&mut self, &name);
-        }
+        self.check_all_fields(scope);
         let structs = self.structs(TypeKind::Struct);
         let errors = self.structs(TypeKind::Error);
         self.check_annotations();
@@ -1118,6 +1093,56 @@ impl Checker {
             return (Ok(self.checked(structs, errors)), moved);
         }
         self.refused()
+    }
+
+    /// Checks every function `scope` takes in, and what they reach, until what each gives settles.
+    fn check_functions(&mut self, scope: Scope) {
+        let keys: Vec<String> = self
+            .program
+            .functions
+            .iter()
+            .filter(|(_, entry)| matches!(scope, Scope::Everything | Scope::Library) || !entry.prelude)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in &keys {
+            if !self.states.contains_key(key) {
+                self.check_function(key);
+            }
+        }
+        if matches!(scope, Scope::ReachedWithFields | Scope::Building) {
+            self.check_implicit_methods();
+        }
+        self.recheck_callers_of_changed();
+        self.revisit_cycles();
+    }
+
+    /// Checks the fields of every type `scope` takes in.
+    fn check_all_fields(&mut self, scope: Scope) {
+        let types: Vec<String> = self
+            .program
+            .types
+            .values()
+            .filter(|info| !(scope == Scope::Reached && info.prelude))
+            .map(|info| info.def.name.clone())
+            .collect();
+        for name in types {
+            FnCx::check_fields(self, &name);
+        }
+    }
+
+    /// The types of a program that may have mistakes, as far as it tells them.
+    pub(crate) fn types_despite_mistakes(mut self) -> Types {
+        let scope = Scope::ReachedWithFields;
+        self.start(scope);
+        self.check_declarations();
+        if !crate::copies::growing_types(&self).is_empty() {
+            return Types::default();
+        }
+        self.check_functions(scope);
+        self.check_tests();
+        self.check_all_fields(scope);
+        self.settle_typed();
+        Types { functions: self.typed }
     }
 
     /// What `run_saying` gives of a program that doesn't check: what's wrong with it, in order.

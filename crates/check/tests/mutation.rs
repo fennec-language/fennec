@@ -362,6 +362,16 @@ fn declaring_a_name_twice_is_a_mistake() {
         helps("def main(stdout: Stdout):\n    mut x = 1\n    mut x = 2\n"),
         ["to change it, write `x = ...` without `mut`"]
     );
+    assert_eq!(
+        helps("def main(stdout: Stdout):\n    x = 1\n    mut x = 2\n    x += 1\n"),
+        ["write `mut` where `x` is first given a value, and `x = ...` here"]
+    );
+    assert_eq!(
+        helps(
+            "def grown(items: list[int]) -> list[int]:\n    mut items = items\n    items.append(1)\n    return items\n"
+        ),
+        ["give your own copy another name, as `mut changed = items`, and use that from here on"]
+    );
     assert_eq!(in_main("total += 1"), ["`total` doesn't exist yet @ total"]);
 }
 

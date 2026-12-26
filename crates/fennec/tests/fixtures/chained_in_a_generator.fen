@@ -1,0 +1,27 @@
+# A row of `and` or `or` in a generator, between its `yield`s: the middle of a chain of comparisons is
+# there only where the row got to it, so stopping before the row keeps nothing of it.
+struct Unit:
+    name: str
+    tags: list[str]
+
+def said[T](value: T, words: str, stdout: Stdout) -> T:
+    stdout.print("made", words)
+    return value
+
+def rows(unit: Unit, stdout: Stdout) -> Iterator[bool]:
+    yield True
+    yield [1] < said([2, 3], "a list", stdout) < said([3], "the next", stdout) < [4]
+    yield [1] < said([1], "one that settles it", stdout) < said([3], "never made", stdout) < [4]
+    yield "a" < said(f"m{unit.name}", "a text", stdout) < f"n{unit.name}" < "z"
+    for turn in range(3):
+        yield turn > 0 and ["a"] < said(unit.tags, f"tags {turn}", stdout) < ["c"] and turn < 2
+        yield turn > 1 or ["b"] < said(unit.tags, f"others {turn}", stdout) < ["c"] or turn == 0
+
+def shown(rows: Iterator[bool], stdout: Stdout):
+    for row in rows:
+        stdout.print(row)
+
+def main(stdout: Stdout):
+    unit = Unit(name="ann, long enough for a block of its own", tags=["b", "x"])
+    shown(rows(unit, stdout), stdout=stdout)
+    stdout.print([row for row in rows(unit, stdout)])

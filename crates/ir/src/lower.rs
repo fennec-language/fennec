@@ -1387,9 +1387,7 @@ impl<'a> Lowering<'a> {
                 .try_value(value, context.as_deref(), span)?
                 .ok_or_else(|| "it uses the nothing `?` gives back".to_owned()),
             ExprKind::Unary { op, expr: inner } => self.unary(*op, inner, expr),
-            ExprKind::Binary { op: op @ (BinOp::And | BinOp::Or), lhs, rhs } => {
-                self.short_circuit(expr, *op, lhs, rhs)
-            }
+            ExprKind::Binary { op: op @ (BinOp::And | BinOp::Or), .. } => self.short_circuit(expr, *op),
             ExprKind::Binary { op: op @ (BinOp::In | BinOp::NotIn), lhs, rhs } => {
                 self.contains(*op, lhs, rhs, span)
             }
@@ -1469,31 +1467,51 @@ impl<'a> Lowering<'a> {
         Ok(Operand::Local(dest))
     }
 
-    /// `and` and `or`: the right side only runs when the left doesn't settle it.
-    fn short_circuit(&mut self, expr: &Expr, op: BinOp, lhs: &Expr, rhs: &Expr) -> Lowered<Operand> {
+    /// `and` and `or`: each side only runs when those before it don't settle the answer. `a and b and
+    /// c` is one row of sides that share a way out, not a pair in a pair: what one side works out, the
+    /// middle of `a < f() < b < c`, is then read only where it ran, so a generator that stops
+    /// before the row has nothing of it to keep.
+    fn short_circuit(&mut self, expr: &Expr, op: BinOp) -> Lowered<Operand> {
         let chained = self.middles.len();
-        self.middles.extend(expr.chained_middle().map(|middle| (middle.clone(), None)));
-        let value = self.one_then_other(op, lhs, rhs, expr.span);
+        let mut sides = Vec::new();
+        let mut first = expr;
+        while let ExprKind::Binary { op: of, lhs, rhs } = &first.kind
+            && *of == op
+        {
+            self.middles.extend(first.chained_middle().map(|middle| (middle.clone(), None)));
+            sides.push((&**rhs, first.span));
+            first = lhs;
+        }
+        let value = self.until_settled(op, first, &sides, expr.span);
         self.middles.truncate(chained);
         value
     }
 
-    /// Lowers `lhs`, then `rhs` where `lhs` doesn't decide what `op` gives.
-    fn one_then_other(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, span: Span) -> Lowered<Operand> {
+    /// Lowers `first`, then each of `sides`, the last first, while those before leave open what
+    /// `op` gives.
+    fn until_settled(
+        &mut self,
+        op: BinOp,
+        first: &Expr,
+        sides: &[(&Expr, Span)],
+        span: Span,
+    ) -> Lowered<Operand> {
         let dest = self.temporary(Type::Bool);
-        let value = self.expr(lhs)?;
-        self.emit(InstKind::Copy { dest, value }, span);
-        let right = self.new_block();
         let join = self.new_block();
-        let cond = Operand::Local(dest);
-        self.finish(if op == BinOp::And {
-            Terminator::Branch { cond, then: right, otherwise: join }
-        } else {
-            Terminator::Branch { cond, then: join, otherwise: right }
-        });
-        self.current = right;
-        let value = self.expr(rhs)?;
-        self.emit(InstKind::Copy { dest, value }, span);
+        let value = self.expr(first)?;
+        self.emit(InstKind::Copy { dest, value }, sides.last().map_or(span, |(_, span)| *span));
+        for (side, span) in sides.iter().rev() {
+            let next = self.new_block();
+            let cond = Operand::Local(dest);
+            self.finish(if op == BinOp::And {
+                Terminator::Branch { cond, then: next, otherwise: join }
+            } else {
+                Terminator::Branch { cond, then: join, otherwise: next }
+            });
+            self.current = next;
+            let value = self.expr(side)?;
+            self.emit(InstKind::Copy { dest, value }, *span);
+        }
         self.finish(Terminator::Jump(join));
         self.current = join;
         Ok(Operand::Local(dest))

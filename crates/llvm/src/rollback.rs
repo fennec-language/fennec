@@ -842,7 +842,7 @@ impl Emit<'_, '_, '_> {
         said_by: &str,
     ) -> Result<(), String> {
         let (ok, text_at, failure_at, failure) = self.cleanup_result(returns)?;
-        // A function that can't give the failure back, as a generator's resuming, catches nothing.
+        // A function that can't give the failure back catches nothing.
         let caught = self.gives_back_failure(&failure).then(|| self.caught_slot(said_by, &failure));
         self.declare("declare i64 @fennec_crash_hold() nounwind");
         self.declare("declare void @fennec_crash_resume(i64) nounwind");
@@ -1117,14 +1117,31 @@ impl Emit<'_, '_, '_> {
     }
 
     /// Whether this function can give back a failure of kind `kind` a crash was caught with: what
-    /// it gives back is a result holding one. One that can't catches nothing.
+    /// it gives back is a result holding one, or it runs a generator that fails with one. One that
+    /// can't catches nothing.
     fn gives_back_failure(&self, kind: &Kind) -> bool {
-        self.failure_in_result(kind).is_some()
+        self.failure_in_result(kind).is_some() || self.generator_fails_with(kind)
+    }
+
+    /// Whether this is what runs a generator on to its next item, and it fails with a `kind`.
+    fn generator_fails_with(&self, kind: &Kind) -> bool {
+        let Some(def) = self.module.generator(&self.function.name) else { return false };
+        // One held in place where it's read is in the same block here.
+        let fails_with = def.failure.as_ref().and_then(|failure| self.module.kind(failure).ok());
+        def.resume == self.function.name
+            && match (fails_with, kind) {
+                (Some(Kind::Enum(of) | Kind::Boxed(of)), Kind::Enum(id) | Kind::Boxed(id)) => of == *id,
+                (Some(held), kind) => held == *kind,
+                (None, _) => false,
+            }
     }
 
     /// Gives back `failure`, of kind `kind`, which it owns, as this function's failure: the `Err`
-    /// case of what it gives back.
+    /// case of what it gives back, or, in a generator, what it ended with.
     fn give_back_failure(&mut self, failure: &str, kind: &Kind) -> Result<(), String> {
+        if self.generator_fails_with(kind) {
+            return self.end_generator_failed(failure);
+        }
         let returns = self.returns.clone();
         let (number, at) = self
             .failure_in_result(kind)

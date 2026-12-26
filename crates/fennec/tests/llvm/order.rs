@@ -35,6 +35,20 @@ fn the_middle_of_a_chain_of_comparisons_is_worked_out_once() -> std::io::Result<
     )
 }
 
+/// A generator that stops before a row of comparisons, or of `and` and `or`, keeps nothing of it: a
+/// middle the row hadn't got to was kept as a list that wasn't there, and crashed the program.
+#[test]
+fn a_generator_stops_before_a_chain_of_comparisons() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "chained_in_a_generator",
+        include_str!("../fixtures/chained_in_a_generator.fen"),
+        include_str!("../fixtures/chained_in_a_generator.out"),
+    )
+}
+
 /// A call given a generator works out its arguments left to right, the generator's own too, and the
 /// generator reads the names around it as they were when it was made: what's after it in the call can
 /// change one, as `bump(ref k)` does. The generator's were worked out last when a loop ran its body in

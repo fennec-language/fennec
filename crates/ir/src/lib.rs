@@ -133,6 +133,8 @@ pub mod slot {
     /// Where it goes on from: 0 to start, a positive number from a `yield`, -1 finished, -2
     /// running, -3 failed.
     pub const PC: usize = 0;
+    /// What `PC` holds once it failed.
+    pub const FAILED: i64 = -3;
     /// Whether anything has started using it.
     pub const STARTED: usize = 1;
     /// What it failed with, when `PC` says it did.
@@ -154,8 +156,8 @@ pub struct GeneratorDef {
     pub resume: String,
     /// Closes what's open when it's abandoned, if it can have anything open.
     pub abandon: Option<String>,
-    /// Whether it can fail.
-    pub fails: bool,
+    /// What it can fail with.
+    pub failure: Option<Type>,
 }
 
 /// An enum of the program, with its cases in the order they're written.

@@ -375,6 +375,10 @@ pub(crate) struct Interp {
     /// The parts read through a type's own `def []` to be changed, waiting to be written back
     /// through its `def []=` once the change is done, the newest last.
     pub(crate) write_backs: Vec<own_index::WriteBack>,
+    /// How many assignments with parts like that are working out what they give, and what the calls
+    /// made meanwhile could change, by the frame and name each place starts from.
+    pub(crate) giving: usize,
+    pub(crate) could_change: Vec<(usize, String)>,
     /// How many such parts this run has read, which names each one's hidden local.
     pub(crate) parts_read: u64,
     /// The `lend ... except:` cleanup running for a block that failed, if one is.
@@ -432,6 +436,8 @@ impl Interp {
             generators: HashMap::new(),
             holding: 0,
             write_backs: Vec::new(),
+            giving: 0,
+            could_change: Vec::new(),
             parts_read: 0,
             cleanup: None,
             recordings: Vec::new(),
@@ -1174,14 +1180,25 @@ impl Interp {
     /// The value an assignment gives, worked out once its place is found. Working it out may change
     /// what the place's parts came from, as `self.grid[0][1] += self.moved()` does, so the parts
     /// read since `mark` are read again: what's written goes in the place as it is by then, and one
-    /// put back after a failure takes nothing away.
+    /// put back after a failure takes nothing away. A call that's lent something else to change, as
+    /// `bump(ref count)` is, leaves them as they are, and nothing's read twice.
     fn given(&mut self, value: Given, mark: usize, span: Span) -> Run<Value> {
         let value = match value {
             Given::Read(value) => value,
             Given::Made(value) => return Ok(value),
         };
+        let Some(root) = self.write_backs.get(mark).map(own_index::WriteBack::root) else {
+            return self.eval(value);
+        };
+        let before = self.could_change.len();
+        self.giving += 1;
         let given = self.eval(value);
-        if matches!(given, Ok(_) | Err(Flow::Fail(..))) && !expr::reads_only(value) {
+        self.giving -= 1;
+        let changed = self.could_change.iter().skip(before).any(|could| *could == root);
+        if self.giving == 0 {
+            self.could_change.clear();
+        }
+        if changed && matches!(given, Ok(_) | Err(Flow::Fail(..))) {
             self.read_parts_again(mark, span)?;
         }
         given

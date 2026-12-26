@@ -8017,6 +8017,59 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
     );
 }
 
+/// A part is read through a type's own `[]` once by each assignment, as the compiled program reads
+/// it, but where working out the value could have changed what it's part of. A call lent another
+/// name to change, or an operator, was enough to read it twice.
+#[test]
+fn a_part_is_read_again_only_where_its_value_could_change_it() {
+    let types = "
+        struct Line:
+            cells: list[int]
+            seen: int
+            out: Stdout
+
+            def [](self, at: int) -> int:
+                self.out.write('get ')
+                return self.cells[at]
+            def []=(ref self, at: int, value: int):
+                self.out.write('set ')
+                self.cells[at] = value
+            def counted(ref self) -> int:
+                self.seen += 1
+                return self.seen
+            def size(self) -> int: return len(self.cells)
+
+        def bump(ref count: int) -> int:
+            count += 1
+            return count
+
+        struct Grid:
+            lines: list[Line]
+            out: Stdout
+
+            def [](self, at: int) -> Line:
+                self.out.write('get line ')
+                return self.lines[at]
+            def []=(ref self, at: int, value: Line):
+                self.out.write('set line ')
+                self.lines[at] = value
+
+        def main(stdout: Stdout):
+            mut grid = Grid([Line([1, 2], 0, stdout)], stdout)
+            mut count = 0
+            grid[0].cells[1] += VALUE
+            stdout.print(grid.lines[0].cells, count)
+        ";
+    for (value, wanted) in [
+        ("3", "get line set line [1, 5] 0\n"),
+        ("bump(ref count)", "get line set line [1, 3] 1\n"),
+        ("grid.lines[0].size() * 2", "get line set line [1, 6] 0\n"),
+        ("grid.lines[0].counted()", "get line get line set line [1, 3] 0\n"),
+    ] {
+        prints(&types.replace("VALUE", value), wanted);
+    }
+}
+
 /// What's assigned through a type's own `[]` goes in the part as it is once the value is worked out,
 /// so what working it out changed in the same part stays, and stays too when it fails partway.
 #[test]

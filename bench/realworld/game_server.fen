@@ -135,9 +135,8 @@ struct Lobby:
     # Who's online, with their scores, in order of name.
     def online(self) -> list[str]:
         return [
-            f"{name} {self.sessions[self.by_name[name]].score}" for name in sorted(
-                self.by_name.keys(),
-            )
+            f"{name} {self.sessions[self.by_name[name]].score}"
+            for name in sorted(self.by_name.keys())
         ]
 
 # What a connection's task tells the tick task.
@@ -292,10 +291,9 @@ def settle(ref world: World, at: int, thought: Thought):
 # How many monsters that are up an avatar can see.
 def seen(avatar: Avatar, monsters: list[Monster]) -> int:
     return sum(
-        1 for monster in monsters if monster.down == 0 and avatar.spot.near(
-            monster.spot,
-            reach=SIGHT,
-        )
+        1
+        for monster in monsters
+        if monster.down == 0 and avatar.spot.near(monster.spot, reach=SIGHT)
     )
 
 # What the avatar at `at` hears of what was said this tick: everything said near it by others.
@@ -320,9 +318,8 @@ def tick(ref world: World, inputs: list[Input]) -> list[View]:
     nearby = nearby_avatars(avatars)
     turn = world.turn
     thoughts = [
-        think(monster, avatars=avatars, nearby=nearby, turn=turn) for monster in parallel(
-            world.monsters,
-        )
+        think(monster, avatars=avatars, nearby=nearby, turn=turn)
+        for monster in parallel(world.monsters)
     ]
     for at, thought in enumerate(thoughts):
         settle(ref world, at=at, thought=thought)
@@ -338,8 +335,8 @@ def tick(ref world: World, inputs: list[Input]) -> list[View]:
             score=avatar.score,
             monsters=counts[at],
             heard=heard_by(world.avatars, at=at, said=said),
-        ) for at,
-        avatar in enumerate(world.avatars)
+        )
+        for at, avatar in enumerate(world.avatars)
     ]
 
 def saved(world: World) -> Save:
@@ -351,7 +348,8 @@ def saved(world: World) -> Save:
             score=avatar.score,
             kills=avatar.kills,
             deaths=avatar.deaths,
-        ) for avatar in world.avatars
+        )
+        for avatar in world.avatars
     ]
     up = sum(1 for monster in world.monsters if monster.down == 0)
     return Save(turn=world.turn, avatars=avatars, up=up)
@@ -595,9 +593,8 @@ def run_instance(net: Net, server: Server, lobby: shared Lobby, db: Database) ->
         )? as to_ticker:
             with launch(() => admit(server, lobby, to_ticker))?:
                 return [
-                    client(net, port=server.port, number=number) for number in parallel(
-                        range(PLAYERS),
-                    )
+                    client(net, port=server.port, number=number)
+                    for number in parallel(range(PLAYERS))
                 ]
 
 # How many snapshots the database kept, the last tick, and the fewest monsters up in any.

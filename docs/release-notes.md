@@ -4,6 +4,8 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **`fennec fmt` puts the `for` and the `if` of a long comprehension on lines of their own.** It broke whatever brackets came last, and even between the names of a `for`, as `... for at,` and then `item in enumerate(items)`. A long `if` breaks before its `and`s and `or`s, a level deeper. A comprehension that fits on one line stays on it.
+- **`fail second if second.at > first.at else first` uses `second`,** as an `if` over two `fail`s does. It was refused as dropping it.
 - **`fennec fix` keeps both brackets around an operand.** `(low + high).len()` became `(len(low + high)`, which doesn't parse, and so could a call given `(3)`. More of the linter's fixes are made where an operand is in brackets, as `(a or b) == False` to `not (a or b)`, and the caret under a mistake starts at the bracket. A fix that would leave a file that doesn't parse isn't made.
 - **Four slips in a `case` say what to write:** `case count: int:`, `case LIMIT:` where `LIMIT` is a constant, `case (1 | 2):`, and a case of a type that has none, which said to import the type.
 - **A function that can fail can give back a dict or a set keyed by lists, sets, dicts, `bytes` or a type holding itself,** as `pack.loads[dict[list[str], int]](data)?` does. It passed `fennec check`, and the build stopped with "this is a bug in the compiler".

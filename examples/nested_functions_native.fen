@@ -35,9 +35,9 @@ def shown_as_it_grows(stdout: Stdout):
     grow(3)
 
 def rolling(items: list[int]) -> list[int]:
-    mut found = []
-    for at, item in enumerate(items):
-        found.append(item + items[0] + (items[at - 1] if at > 0 else 0))
+    mut found = [
+        item + items[0] + (items[at - 1] if at > 0 else 0) for at, item in enumerate(items)
+    ]
     for first, second in zip(items, items):
         found.append(first + second + len(items))
     return found

@@ -48,15 +48,13 @@ def main(net: Net, stdout: Stdout) fails NetError | Crashed:
             with launch(() => front(net, front_server, back_port=back_port))?:
                 stdout.print("from main:", fetched(net, url=f"http://127.0.0.1:{back_port}/main"))
                 for answer in [
-                    fetched(net, url=f"http://127.0.0.1:{back_port}/round") for _ in parallel(
-                        range(4),
-                    )
+                    fetched(net, url=f"http://127.0.0.1:{back_port}/round")
+                    for _ in parallel(range(4))
                 ]:
                     stdout.print("from a round:", answer)
                 for answer in [
-                    fetched(net, url=f"http://127.0.0.1:{front_port}/round") for _ in parallel(
-                        range(4),
-                    )
+                    fetched(net, url=f"http://127.0.0.1:{front_port}/round")
+                    for _ in parallel(range(4))
                 ]:
                     stdout.print("through the front:", answer)
                 stdout.print("the front:", fetched(net, url=f"http://127.0.0.1:{front_port}/stop"))

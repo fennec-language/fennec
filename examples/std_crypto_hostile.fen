@@ -65,11 +65,8 @@ test "a derived key is 64 hex digits, and keys BLAKE3 in either case":
 def bytes_of_hex(text: str) -> bytes:
     digits = "0123456789abcdef"
     return bytes([
-        (digits.find(text[at]) else 0) * 16 + (digits.find(text[at + 1]) else 0) for at in range(
-            0,
-            len(text),
-            2,
-        )
+        (digits.find(text[at]) else 0) * 16 + (digits.find(text[at + 1]) else 0)
+        for at in range(0, len(text), 2)
     ])
 
 def main(stdout: Stdout):

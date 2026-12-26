@@ -382,8 +382,7 @@ export def unquote(text: str) -> str:
 ## ```
 export def encode_query(params: dict[str, str]) -> str:
     return "&".join([
-        form_quoted(name) + "=" + form_quoted(value) for name,
-        value in params.items()
+        form_quoted(name) + "=" + form_quoted(value) for name, value in params.items()
     ])
 
 ## A query's pairs, with their escapes read and `+` read as a space, in the order the query

@@ -28,7 +28,8 @@ def units(stdout: Stdout):
         Unit(
             name=f"unit {at} long enough to need a block of its own",
             tags=[f"tag {at} long enough for a block too"],
-        ) for at in range(4)
+        )
+        for at in range(4)
     ]
     mut at = 1
     mut unit = all[at]

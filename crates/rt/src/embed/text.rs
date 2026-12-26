@@ -987,7 +987,7 @@ mod tests {
     }
 
     #[test]
-    fn a_list_of_headers_is_joined_sorted_searched_compared_and_freed() {
+    fn a_list_of_headers_is_sorted_searched_compared_and_freed() {
         begin();
         let before = live();
         let names = ["medic", "a name too long for any header", "archer"];
@@ -997,10 +997,6 @@ mod tests {
         let read =
             with(|state| Some(heap::read_block(state, u64::try_from(list).unwrap()).unpacked())).unwrap();
         assert_eq!(read, Value::list(items.clone()));
-        let comma = with(|state| heap::text_address(state, ", "));
-        let joined = strings::join(comma, list);
-        let text = with(|state| Some(super::text_of(state, &[joined.cast_unsigned(), 0, 0]))).unwrap();
-        assert_eq!(text, names.join(", "));
         let sorted = lists::sorted(list, lists::SORT_STRINGS);
         let read =
             with(|state| Some(heap::read_block(state, u64::try_from(sorted).unwrap()).unpacked())).unwrap();
@@ -1026,7 +1022,7 @@ mod tests {
         let element =
             with(|state| lists::element_of(state, state.heap.block(split.cast_unsigned())?)).unwrap();
         assert_eq!(*element, Element::Text);
-        for done in [list, sorted, copy, split, spaced, joined, wanted, comma] {
+        for done in [list, sorted, copy, split, spaced, wanted] {
             heap::free(done);
         }
         assert_eq!(live(), before);
@@ -1201,57 +1197,6 @@ mod tests {
                 assert_eq!(parts, text.split(separator).collect::<Vec<_>>(), "{text:?} by {separator:?}");
             }
         }
-        finish();
-    }
-
-    /// Joining a list of headers, inline and in blocks, wide characters too, gives what Rust's own
-    /// join gives, with the characters counted, and one ASCII character is the block every such
-    /// string shares.
-    #[test]
-    fn a_join_of_headers_gives_what_rusts_own_gives() {
-        begin();
-        super::super::aot::ascii();
-        let long = "a line long enough to need a block of its own";
-        let parts =
-            ["", "a", "\u{e9}t\u{e9}", long, "twenty-three bytes long", "\u{65e5}\u{1f98a} and more of it"];
-        for separator in ["", "\n", ", ", "\u{2014}"] {
-            let between = with(|state| heap::text_address(state, separator));
-            for count in 0..=parts.len() {
-                let chosen: Vec<&str> = parts.iter().cycle().skip(count).take(count).copied().collect();
-                let list = lists::new(0, i64::try_from(chosen.len()).unwrap());
-                with(|state| {
-                    for (at, part) in chosen.iter().enumerate() {
-                        let words = super::header(state, part);
-                        let block = state.heap.block_mut(list.cast_unsigned()).unwrap();
-                        let start = lists::LIST_HEADER_WORDS + 3 * at;
-                        block.get_mut(start..start + 3).unwrap().copy_from_slice(&words);
-                    }
-                });
-                let joined = strings::join(between, list);
-                let whole = chosen.join(separator);
-                with(|state| {
-                    let block = state.heap.block(joined.cast_unsigned()).unwrap();
-                    assert_eq!(heap::block_text(block), whole, "{chosen:?} by {separator:?}");
-                    assert_eq!(block.get(3).copied(), Some(u64::try_from(whole.chars().count()).unwrap()));
-                });
-                heap::free(list);
-                // Let go of as native code does, which leaves the block a lone ASCII character shares.
-                with(|state| heap::release(state, joined.cast_unsigned()));
-            }
-            with(|state| heap::release(state, between.cast_unsigned()));
-        }
-        let one = lists::new(0, 1);
-        with(|state| {
-            let words = super::header(state, "x");
-            let block = state.heap.block_mut(one.cast_unsigned()).unwrap();
-            block
-                .get_mut(lists::LIST_HEADER_WORDS..lists::LIST_HEADER_WORDS + 3)
-                .unwrap()
-                .copy_from_slice(&words);
-        });
-        let empty = with(|state| heap::text_address(state, ""));
-        let x = with(|state| heap::text_address(state, "x"));
-        assert_eq!(strings::join(empty, one), x);
         finish();
     }
 

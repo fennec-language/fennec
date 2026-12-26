@@ -4,6 +4,7 @@
 use fennec_ir::{LocalId, Operand};
 use fennec_layout::ListItem;
 use fennec_rt::embed::checks::{NOT_AN_INT, ZERO_STEP};
+use fennec_rt::embed::layout::{LIST_LENGTH, LIST_ROOM};
 use fennec_syntax::{BinOp, Span};
 
 use crate::emit::{Emit, HEADER_ACCESS, ITEM_ACCESS, float_text};
@@ -364,8 +365,7 @@ impl Emit<'_, '_, '_> {
                     if plain {
                         let at = self.temp();
                         self.line(&format!(
-                            "{at} = getelementptr inbounds i8, ptr {owned}, i64 {}",
-                            fennec_rt::embed::layout::LIST_LENGTH
+                            "{at} = getelementptr inbounds i8, ptr {owned}, i64 {LIST_LENGTH}"
                         ));
                         self.line(&format!("store i64 0, ptr {at}{HEADER_ACCESS}"));
                     } else {
@@ -1241,25 +1241,96 @@ impl Emit<'_, '_, '_> {
         }
     }
 
-    /// `a + b` on lists: a copy of the first, with the second's items after them.
-    /// `items += more`, taking over the owner the local held: the runtime adds `more`'s items where
-    /// the list is when nothing else holds it, with room to grow, as `extend` does, so a run of them
-    /// is linear. Joined, the list was copied first every time.
-    pub(crate) fn extended_list(&mut self, list: &str, more: &str) -> String {
-        self.declare("declare ptr @fennec_list_extend(ptr, ptr) nounwind");
-        let grown = self.temp();
-        self.line(&format!("{grown} = call ptr @fennec_list_extend(ptr {list}, ptr {more})"));
-        grown
+    /// `items += more`, taking over the owner the local held. The items go on the end where the list
+    /// is, when nothing else holds it and it has room, or else in the one the runtime grows it into,
+    /// with room to double, so a run of them is linear.
+    pub(crate) fn extended_list(&mut self, item: ListItem, list: &str, more: &str) -> Result<String, String> {
+        self.declare("declare ptr @fennec_list_grow_by(ptr, i64) nounwind");
+        let (length, added) = (self.list_length(list), self.list_length(more));
+        let (some, check, quick, grow, fill, done) = (
+            self.temp(),
+            self.label("extend_some"),
+            self.label("extend_here"),
+            self.label("extend_grown"),
+            self.label("extend_fill"),
+            self.label("extended"),
+        );
+        // With nothing to add, a list something else holds isn't copied.
+        let before = self.current.clone();
+        self.line(&format!("{some} = icmp ne i64 {added}, 0"));
+        self.line(&format!("br i1 {some}, label %{check}, label %{done}"));
+        self.start_block(&check);
+        let alone = self.alone(list);
+        let (room_at, room, longer) = (self.temp(), self.temp(), self.temp());
+        self.line(&format!("{room_at} = getelementptr inbounds i8, ptr {list}, i64 {LIST_ROOM}"));
+        self.line(&format!("{room} = load i64, ptr {room_at}{HEADER_ACCESS}"));
+        self.line(&format!("{longer} = add i64 {length}, {added}"));
+        let (fits, ready) = (self.temp(), self.temp());
+        self.line(&format!("{fits} = icmp ule i64 {longer}, {room}"));
+        self.line(&format!("{ready} = and i1 {alone}, {fits}"));
+        self.line(&format!("br i1 {ready}, label %{quick}, label %{grow}, !prof !8"));
+        self.start_block(&quick);
+        let length_at = self.offset(list, u32::try_from(LIST_LENGTH).unwrap_or(0));
+        self.line(&format!("store i64 {longer}, ptr {length_at}{HEADER_ACCESS}"));
+        self.line(&format!("br label %{fill}"));
+        self.start_block(&grow);
+        let (grown, own, moved) = (self.temp(), self.temp(), self.temp());
+        self.line(&format!("{grown} = call ptr @fennec_list_grow_by(ptr {list}, i64 {added})"));
+        // `items += items`: where the items were is gone once the list has moved, with them.
+        self.line(&format!("{own} = icmp eq ptr {list}, {more}"));
+        self.line(&format!("{moved} = select i1 {own}, ptr {grown}, ptr {more}"));
+        self.line(&format!("br label %{fill}"));
+        self.start_block(&fill);
+        let (held, from, result) = (self.temp(), self.temp(), self.temp());
+        self.line(&format!("{held} = phi ptr [ {list}, %{quick} ], [ {grown}, %{grow} ]"));
+        self.line(&format!("{from} = phi ptr [ {more}, %{quick} ], [ {moved}, %{grow} ]"));
+        self.add_items(item, (&held, &length), (&from, &added))?;
+        let filled = self.current.clone();
+        self.line(&format!("br label %{done}"));
+        self.start_block(&done);
+        self.line(&format!("{result} = phi ptr [ {list}, %{before} ], [ {held}, %{filled} ]"));
+        Ok(result)
     }
 
-    pub(crate) fn joined_lists(&mut self, a: &str, b: &str) -> String {
-        self.declare("declare ptr @fennec_list_slice(ptr, i64, i64) nounwind");
-        self.declare("declare ptr @fennec_list_extend(ptr, ptr) nounwind");
-        let (copy, joined) = (self.temp(), self.temp());
-        let lowest = i64::MIN;
-        self.line(&format!("{copy} = call ptr @fennec_list_slice(ptr {a}, i64 {lowest}, i64 {lowest})"));
-        self.line(&format!("{joined} = call ptr @fennec_list_extend(ptr {copy}, ptr {b})"));
-        joined
+    /// `a + b` on lists: a new one, with the second's items after the first's.
+    pub(crate) fn joined_lists(&mut self, item: ListItem, a: &str, b: &str) -> Result<String, String> {
+        let (first, second, both) = (self.list_length(a), self.list_length(b), self.temp());
+        self.line(&format!("{both} = add i64 {first}, {second}"));
+        let joined = self.new_list(item, &both);
+        self.add_items(item, (&joined, "0"), (a, &first))?;
+        self.add_items(item, (&joined, &first), (b, &second))?;
+        Ok(joined)
+    }
+
+    /// Copies the first `count` items of the list `from` into `list` from the place `at`, which has
+    /// room for them and holds nothing there, with one more owner for each block they hold.
+    fn add_items(
+        &mut self,
+        item: ListItem,
+        (list, at): (&str, &str),
+        (from, count): (&str, &str),
+    ) -> Result<(), String> {
+        let held = self.item_kind(item)?;
+        let memory = held.memory(self.module.layouts);
+        let (to, start) = (self.item_address(list, &memory, at), self.item_address(from, &memory, "0"));
+        let (end, bytes) = (self.temp(), self.temp());
+        self.line(&format!("{end} = getelementptr {memory}, ptr null, i64 {count}"));
+        self.line(&format!("{bytes} = ptrtoint ptr {end} to i64"));
+        self.declare("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");
+        self.line(&format!("call void @llvm.memcpy.p0.p0.i64(ptr {to}, ptr {start}, i64 {bytes}, i1 false)"));
+        if !held.counted() && !self.holds_inline(&held) {
+            return Ok(());
+        }
+        self.each_position(count, |emit, position| {
+            let place = emit.item_address(from, &memory, position);
+            if held.counted() {
+                let block = emit.load_field(&held, &place, ITEM_ACCESS);
+                emit.retain_value(&block, &held);
+            } else {
+                emit.retain_inline(&held, &place);
+            }
+            Ok(())
+        })
     }
 
     /// `<` and the like on lists: the first items that differ decide, or else the lengths.

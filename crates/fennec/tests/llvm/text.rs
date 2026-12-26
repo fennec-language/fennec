@@ -2559,3 +2559,31 @@ fn a_text_is_gone_through_a_letter_at_a_time() -> std::io::Result<()> {
         include_str!("../fixtures/one_letter_at_a_time.out"),
     )
 }
+
+/// `in`, `find`, `count`, `split`, `replace`, `lines` and `strip` give what a loop over every place
+/// does, in texts whose letters repeat, of every length round the number of places looked at together.
+#[test]
+fn a_text_is_found_in_another_wherever_it_is() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "looking_for_text_in_text",
+        include_str!("../fixtures/looking_for_text_in_text.fen"),
+        include_str!("../fixtures/looking_for_text_in_text.out"),
+    )
+}
+
+/// `join` gives what putting the same texts together a piece at a time does, whatever each is held
+/// in and wherever it lands, and `reversed` its letters backwards.
+#[test]
+fn a_join_puts_each_text_where_adding_them_one_by_one_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "texts_joined",
+        include_str!("../fixtures/texts_joined.fen"),
+        include_str!("../fixtures/texts_joined.out"),
+    )
+}

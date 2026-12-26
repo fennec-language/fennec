@@ -1,0 +1,113 @@
+# Holds `in`, `find`, `count`, `split`, `replace`, `lines` and `strip` to what a loop over every place
+# finds, in texts of two letters, where a part's first and last letters are in many places, of every
+# length round the 8 and 32 places looked at together. Prints how many differ.
+
+struct Dice:
+    state: int
+
+    def next(ref self, below: int) -> int:
+        self.state = (self.state * 1_103_515_245 + 12_345) % 2_147_483_648
+        return self.state // 65_536 % below
+
+def text_of(ref dice: Dice, length: int, letters: str) -> str:
+    return "".join([letters[dice.next(len(letters))] for _ in range(length)])
+
+## Where `part` first is from place `start` on, looked for at each place in turn.
+def by_hand(text: str, part: str, start = 0) -> int?:
+    for at in range(start, len(text) - len(part) + 1):
+        if text[at:at + len(part)] == part: return at
+    return None
+
+def split_by_hand(text: str, part: str) -> list[str]:
+    mut parts = list[str]()
+    mut start = 0
+    while True:
+        at = by_hand(text, part, start=start) else -1
+        if at < 0: break
+        parts.append(text[start:at])
+        start = at + len(part)
+    parts.append(text[start:])
+    return parts
+
+def differs(text: str, part: str) -> int:
+    mut wrong = 0
+    wanted = by_hand(text, part)
+    if (part in text) != (wanted is not None):
+        wrong += 1
+    if text.find(part) != wanted:
+        wrong += 1
+    parts = split_by_hand(text, part)
+    if text.split(part) != parts:
+        wrong += 1
+    mut seen = list[str]()
+    for each in text.split(part):
+        seen.append(each)
+    if seen != parts:
+        wrong += 1
+    if text.count(part) != len(parts) - 1:
+        wrong += 1
+    for new in ["", "-", "a longer one, for every other"]:
+        if text.replace(part, new) != new.join(parts):
+            wrong += 1
+    return wrong
+
+## Every length of text to 80 and of part to 40, taken from the text and made up.
+def looked_for(letters: str) -> int:
+    mut dice = Dice(state=11)
+    mut wrong = 0
+    for length in range(81):
+        text = text_of(ref dice, length, letters)
+        for size in range(1, 41):
+            if size <= length:
+                start = dice.next(length - size + 1)
+                wrong += differs(text, text[start:start + size])
+            if size < 12 or size % 8 < 2:
+                wrong += differs(text, text_of(ref dice, size, letters))
+    return wrong
+
+def lines_by_hand(text: str) -> list[str]:
+    parts = split_by_hand(text, "\n")
+    mut found = [part[:-1] if part[-1:] == "\r" else part for part in parts[:-1]]
+    if parts[-1] != "":
+        found.append(parts[-1])
+    return found
+
+def stripped_by_hand(text: str) -> str:
+    mut start = 0
+    mut end = len(text)
+    while start < end and text[start].isspace():
+        start += 1
+    while end > start and text[end - 1].isspace():
+        end -= 1
+    return text[start:end]
+
+def ends_and_lines() -> int:
+    mut dice = Dice(state=5)
+    mut wrong = 0
+    for turn in range(600):
+        text = text_of(ref dice, turn % 60, "ab\n\r" if turn % 2 == 0 else "aé \n\t\u00a0")
+        if text.lines() != lines_by_hand(text):
+            wrong += 1
+        if text.strip() != stripped_by_hand(text):
+            wrong += 1
+        if text.lstrip() + "." != stripped_by_hand(text + "."):
+            wrong += 1
+        if "." + text.rstrip() != stripped_by_hand("." + text):
+            wrong += 1
+    return wrong
+
+def main(stdout: Stdout):
+    stdout.print(looked_for("ab"), looked_for("abcdefgh "), looked_for("aé"), looked_for("日é-"))
+    stdout.print(ends_and_lines())
+    # A text with nothing to replace or strip is itself, with another owner.
+    long = "a line that is too long to be held in a header"
+    kept = [long.strip(), long.replace("zz", "y"), long.rstrip()]
+    stdout.print(kept == [long, long, long], len(kept))
+    stdout.print(
+        "".count("a"),
+        "aaaa".count("aa"),
+        "" in "",
+        "" in "abc",
+        "abc" in "",
+        "abc".find("") == 0,
+    )

@@ -8,9 +8,164 @@ use std::fmt::Write as _;
 
 use fennec_syntax::BinOp;
 
-use crate::emit::{Emit, HEADER_ACCESS};
+use crate::emit::{Emit, HEADER_ACCESS, ITEM_ACCESS};
 use crate::kinds::Kind;
 use crate::text::{Known, Room};
+
+/// `@fen_same_run(a, b, size)`: whether `size` bytes are the same in both, given that the first and the
+/// last are. Eight at once, the last eight again where they aren't a multiple of eight; four to seven
+/// as two fours; and of three, the one in the middle.
+const SAME_RUN: &str =
+    "define internal i1 @fen_same_run(ptr readonly captures(none) %a, ptr readonly captures(none) %b, i64 %size) #0 {
+entry:
+  %last = add i64 %size, -8
+  %many = icmp sge i64 %last, 0
+  br i1 %many, label %by_eight, label %few
+by_eight:
+  %at = phi i64 [ 0, %entry ], [ %onward, %next ]
+  %a_at = getelementptr inbounds i8, ptr %a, i64 %at
+  %b_at = getelementptr inbounds i8, ptr %b, i64 %at
+  %a_eight = load i64, ptr %a_at, align 1
+  %b_eight = load i64, ptr %b_at, align 1
+  %same = icmp eq i64 %a_eight, %b_eight
+  br i1 %same, label %next, label %other
+next:
+  %after = add i64 %at, 8
+  %past = icmp sgt i64 %after, %last
+  %onward = select i1 %past, i64 %last, i64 %after
+  %done = icmp eq i64 %at, %last
+  br i1 %done, label %alike, label %by_eight
+few:
+  %four = icmp uge i64 %size, 4
+  br i1 %four, label %fours, label %middle
+fours:
+  %a_first = load i32, ptr %a, align 1
+  %b_first = load i32, ptr %b, align 1
+  %first_same = icmp eq i32 %a_first, %b_first
+  %back = add i64 %size, -4
+  %a_end_at = getelementptr inbounds i8, ptr %a, i64 %back
+  %b_end_at = getelementptr inbounds i8, ptr %b, i64 %back
+  %a_end = load i32, ptr %a_end_at, align 1
+  %b_end = load i32, ptr %b_end_at, align 1
+  %end_same = icmp eq i32 %a_end, %b_end
+  %fours_same = and i1 %first_same, %end_same
+  ret i1 %fours_same
+middle:
+  %half = lshr i64 %size, 1
+  %a_half_at = getelementptr inbounds i8, ptr %a, i64 %half
+  %b_half_at = getelementptr inbounds i8, ptr %b, i64 %half
+  %a_half = load i8, ptr %a_half_at, align 1
+  %b_half = load i8, ptr %b_half_at, align 1
+  %half_same = icmp eq i8 %a_half, %b_half
+  ret i1 %half_same
+alike:
+  ret i1 true
+other:
+  ret i1 false
+}
+";
+
+/// `@fen_text_place(bytes, length, part, size, from)`: the place, in bytes, where `part` next is in a
+/// text from byte `from` on, or -1. `size` is one to [`fennec_rt::embed::layout::QUICK_PART`].
+///
+/// A place is worth a look where the part's first byte is there and its last byte is as far on as it
+/// would be, which few places are in ordinary text. 32 places are asked that at once, the last 32
+/// again where they aren't a multiple of 32; fewer are asked eight at a time in the same way, and
+/// fewer than eight one by one. No byte past the text's end is read.
+fn text_place() -> String {
+    let mut code = "define internal i64 @fen_text_place(ptr readonly captures(none) %bytes, i64 %length, ptr readonly captures(none) %part, i64 %size, i64 %from) #0 {
+entry:
+  %last = sub i64 %length, %size
+  %fits = icmp sge i64 %last, %from
+  br i1 %fits, label %start, label %missing
+start:
+  %on = add nsw i64 %size, -1
+  %first = load i8, ptr %part, align 1
+  %end_at = getelementptr inbounds i8, ptr %part, i64 %on
+  %end = load i8, ptr %end_at, align 1
+  %further = getelementptr inbounds i8, ptr %bytes, i64 %on
+  %last_32 = add i64 %last, -31
+  %is_32 = icmp sge i64 %last_32, %from
+  br i1 %is_32, label %splat_32, label %fewer
+fewer:
+  %last_8 = add i64 %last, -7
+  %is_8 = icmp sge i64 %last_8, %from
+  br i1 %is_8, label %splat_8, label %by_1
+"
+    .to_owned();
+    for (n, mask) in [("32", "i32"), ("8", "i8")] {
+        let _ = write!(
+            code,
+            "splat_{n}:
+  %first_{n} = insertelement <{n} x i8> poison, i8 %first, i64 0
+  %firsts_{n} = shufflevector <{n} x i8> %first_{n}, <{n} x i8> poison, <{n} x i32> zeroinitializer
+  %end_{n} = insertelement <{n} x i8> poison, i8 %end, i64 0
+  %ends_{n} = shufflevector <{n} x i8> %end_{n}, <{n} x i8> poison, <{n} x i32> zeroinitializer
+  br label %by_{n}
+by_{n}:
+  %at_{n} = phi i64 [ %from, %splat_{n} ], [ %onward_{n}, %next_{n} ]
+  %starts_at_{n} = getelementptr inbounds i8, ptr %bytes, i64 %at_{n}
+  %starts_{n} = load <{n} x i8>, ptr %starts_at_{n}, align 1
+  %stops_at_{n} = getelementptr inbounds i8, ptr %further, i64 %at_{n}
+  %stops_{n} = load <{n} x i8>, ptr %stops_at_{n}, align 1
+  %start_same_{n} = icmp eq <{n} x i8> %starts_{n}, %firsts_{n}
+  %stop_same_{n} = icmp eq <{n} x i8> %stops_{n}, %ends_{n}
+  %worth_{n} = and <{n} x i1> %start_same_{n}, %stop_same_{n}
+  %any_{n} = call i1 @llvm.vector.reduce.or.v{n}i1(<{n} x i1> %worth_{n})
+  br i1 %any_{n}, label %some_{n}, label %next_{n}
+some_{n}:
+  %few_bits_{n} = bitcast <{n} x i1> %worth_{n} to {mask}
+  %bits_{n} = zext {mask} %few_bits_{n} to i64
+  br label %look_{n}
+look_{n}:
+  %left_{n} = phi i64 [ %bits_{n}, %some_{n} ], [ %rest_{n}, %another_{n} ]
+  %which_{n} = call i64 @llvm.cttz.i64(i64 %left_{n}, i1 true)
+  %place_{n} = add nuw nsw i64 %at_{n}, %which_{n}
+  %here_{n} = getelementptr inbounds i8, ptr %bytes, i64 %place_{n}
+  %same_{n} = call i1 @fen_same_run(ptr %here_{n}, ptr %part, i64 %size)
+  br i1 %same_{n}, label %found, label %another_{n}
+another_{n}:
+  %less_{n} = add i64 %left_{n}, -1
+  %rest_{n} = and i64 %left_{n}, %less_{n}
+  %none_{n} = icmp eq i64 %rest_{n}, 0
+  br i1 %none_{n}, label %next_{n}, label %look_{n}
+next_{n}:
+  %after_{n} = add i64 %at_{n}, {n}
+  %past_{n} = icmp sgt i64 %after_{n}, %last_{n}
+  %onward_{n} = select i1 %past_{n}, i64 %last_{n}, i64 %after_{n}
+  %done_{n} = icmp eq i64 %at_{n}, %last_{n}
+  br i1 %done_{n}, label %missing, label %by_{n}
+"
+        );
+    }
+    code.push_str(
+        "by_1:
+  %at_1 = phi i64 [ %from, %fewer ], [ %after_1, %next_1 ]
+  %here_1 = getelementptr inbounds i8, ptr %bytes, i64 %at_1
+  %start_1 = load i8, ptr %here_1, align 1
+  %stop_at_1 = getelementptr inbounds i8, ptr %further, i64 %at_1
+  %stop_1 = load i8, ptr %stop_at_1, align 1
+  %start_same_1 = icmp eq i8 %start_1, %first
+  %stop_same_1 = icmp eq i8 %stop_1, %end
+  %worth_1 = and i1 %start_same_1, %stop_same_1
+  br i1 %worth_1, label %look_1, label %next_1
+look_1:
+  %same_1 = call i1 @fen_same_run(ptr %here_1, ptr %part, i64 %size)
+  br i1 %same_1, label %found, label %next_1
+next_1:
+  %after_1 = add i64 %at_1, 1
+  %done_1 = icmp eq i64 %at_1, %last
+  br i1 %done_1, label %missing, label %by_1
+found:
+  %place = phi i64 [ %place_32, %look_32 ], [ %place_8, %look_8 ], [ %at_1, %look_1 ]
+  ret i64 %place
+missing:
+  ret i64 -1
+}
+",
+    );
+    code
+}
 
 /// `fen_same_at(text, length, start, word, size)`: whether the `size` bytes at `word` are the
 /// bytes at `text + start`, for a text of `length` bytes. It reads nothing unless
@@ -433,14 +588,96 @@ impl Emit<'_, '_, '_> {
     /// `part in text` for two headers, which makes no block for either.
     pub(crate) fn headers_contain(&mut self, part: &str, text: &str) -> String {
         self.declare("declare i8 @fennec_text_contains(i64, i64, i64, i64, i64, i64) nounwind");
-        let [t0, t1, t2] = [0, 1, 2].map(|at| self.header_word(text, at));
-        let [p0, p1, p2] = [0, 1, 2].map(|at| self.header_word(part, at));
-        let (found, bit) = (self.temp(), self.temp());
+        let place = self.place_or((text, part), "0", None, |emit, words| {
+            let (found, no_place) = (emit.temp(), emit.temp());
+            emit.line(&format!("{found} = call i8 @fennec_text_contains({words})"));
+            emit.line(&format!("{no_place} = sext i8 {found} to i64"));
+            // One or none, as -1 is no place.
+            let place = emit.temp();
+            emit.line(&format!("{place} = add i64 {no_place}, -1"));
+            place
+        });
+        let found = self.temp();
+        self.line(&format!("{found} = icmp sge i64 {place}, 0"));
+        found
+    }
+
+    /// `text.find(part)` for two headers: the character `part` first starts at, or -1. In a text that's
+    /// all ASCII that's the byte it starts at.
+    pub(crate) fn headers_find(&mut self, part: &str, text: &str) -> String {
+        self.declare("declare i64 @fennec_str_find_header(i64, i64, i64, i64, i64, i64) nounwind");
+        let ascii = self.header_ascii(text);
+        self.place_or((text, part), "0", Some(&ascii), |emit, words| {
+            let at = emit.temp();
+            emit.line(&format!("{at} = call i64 @fennec_str_find_header({words})"));
+            at
+        })
+    }
+
+    /// Where the next `separator` in a header's text starts from byte `at`, or the text's length when
+    /// there's none.
+    pub(crate) fn header_split_at(&mut self, text: &str, separator: &str, at: &str) -> String {
+        self.declare("declare i64 @fennec_str_split_at_header(i64, i64, i64, i64, i64, i64, i64) nounwind");
+        let place = self.place_or((text, separator), at, None, |emit, words| {
+            let end = emit.temp();
+            emit.line(&format!("{end} = call i64 @fennec_str_split_at_header({words}, i64 {at})"));
+            end
+        });
+        let length = self.header_byte_length(text);
+        let (none, end) = (self.temp(), self.temp());
+        self.line(&format!("{none} = icmp slt i64 {place}, 0"));
+        self.line(&format!("{end} = select i1 {none}, i64 {length}, i64 {place}"));
+        end
+    }
+
+    /// Where `part` next is in a header's text from byte `from` on, in bytes, or -1: looked for here, 32
+    /// places at once. A part of no bytes or more than [`fennec_rt::embed::layout::QUICK_PART`], and any where `when` is false,
+    /// is what `otherwise` makes of the two headers' words, `text`'s first.
+    fn place_or(
+        &mut self,
+        (text, part): (&str, &str),
+        from: &str,
+        when: Option<&str>,
+        otherwise: impl FnOnce(&mut Self, &str) -> String,
+    ) -> String {
+        let (bytes, length) = (self.header_bytes(text), self.header_byte_length(text));
+        let (looked, size) = (self.header_bytes(part), self.header_byte_length(part));
+        let (past_first, mut quick) = (self.temp(), self.temp());
+        self.line(&format!("{past_first} = add i64 {size}, -1"));
+        self.line(&format!("{quick} = icmp ult i64 {past_first}, {}", fennec_rt::embed::layout::QUICK_PART));
+        if let Some(when) = when {
+            let both = self.temp();
+            self.line(&format!("{both} = and i1 {quick}, {when}"));
+            quick = both;
+        }
+        let (here, far, joined) = (self.label("place"), self.label("far_place"), self.label("placed"));
+        self.line(&format!("br i1 {quick}, label %{here}, label %{far}, !prof !8"));
+        self.start_block(&here);
+        self.text_place_helper();
+        let place = self.temp();
         self.line(&format!(
-            "{found} = call i8 @fennec_text_contains(i64 {t0}, i64 {t1}, i64 {t2}, i64 {p0}, i64 {p1}, i64 {p2})"
+            "{place} = call i64 @fen_text_place(ptr {bytes}, i64 {length}, ptr {looked}, i64 {size}, i64 {from})"
         ));
-        self.line(&format!("{bit} = trunc i8 {found} to i1"));
-        bit
+        self.line(&format!("br label %{joined}"));
+        self.start_block(&far);
+        let words = [text, part].map(|header| [0, 1, 2].map(|at| self.header_word(header, at)));
+        let words = words.as_flattened().iter().map(|word| format!("i64 {word}")).collect::<Vec<_>>();
+        let far_place = otherwise(self, &words.join(", "));
+        let far_end = self.current.clone();
+        self.line(&format!("br label %{joined}"));
+        self.start_block(&joined);
+        let result = self.temp();
+        self.line(&format!("{result} = phi i64 [ {place}, %{here} ], [ {far_place}, %{far_end} ]"));
+        result
+    }
+
+    /// Defines `@fen_text_place(bytes, length, part, size, from)`.
+    fn text_place_helper(&mut self) {
+        self.declare("declare i64 @llvm.cttz.i64(i64, i1)");
+        self.declare("declare i1 @llvm.vector.reduce.or.v32i1(<32 x i1>)");
+        self.declare("declare i1 @llvm.vector.reduce.or.v8i1(<8 x i1>)");
+        self.module.add_helper("fen_same_run", SAME_RUN.to_owned());
+        self.module.add_helper("fen_text_place", text_place());
     }
 
     /// Runs `body` with strings as blocks: each header given as its block, or a block made for
@@ -2177,6 +2414,184 @@ done:
         (piece, end_block)
     }
 
+    /// `separator.join(list)`, by `@fen_join`: every text's bytes copied straight from its header or
+    /// its block into the joined text, a header's words all at once where there's room past them,
+    /// which what comes next writes over.
+    pub(crate) fn header_join(&mut self, separator: &str, list: &str) -> Result<String, String> {
+        if !self.module.has_helper("fen_join") {
+            let mut written = Ok(());
+            let body = self.written_apart(|emit| {
+                "entry".clone_into(&mut emit.current);
+                written = emit.join_body("%separator", "%list");
+            });
+            written?;
+            self.module.add_helper(
+                "fen_join",
+                format!(
+                    "define internal {HEADER} @fen_join({HEADER} %separator, ptr %list) #0 noinline {{\nentry:\n{body}}}\n\n"
+                ),
+            );
+        }
+        let joined = self.temp();
+        self.line(&format!("{joined} = call {HEADER} @fen_join({HEADER} {separator}, ptr {list})"));
+        Ok(joined)
+    }
+
+    fn join_body(&mut self, separator: &str, list: &str) -> Result<(), String> {
+        use fennec_rt::embed::layout::{TEXT_BYTES, TEXT_CHARS};
+        self.declare("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");
+        self.declare("declare ptr @fennec_str_with_room(i64) nounwind");
+        let count = self.list_length(list);
+        let (few, small, many) = (self.temp(), self.label("join_few"), self.label("join_many"));
+        self.line(&format!("{few} = icmp ult i64 {count}, 2"));
+        self.line(&format!("br i1 {few}, label %{small}, label %{many}"));
+        self.start_block(&small);
+        let (none, one, empty) = (self.temp(), self.label("join_one"), self.label("join_none"));
+        self.line(&format!("{none} = icmp eq i64 {count}, 0"));
+        self.line(&format!("br i1 {none}, label %{empty}, label %{one}"));
+        self.start_block(&empty);
+        let nothing = self.literal_header("");
+        self.line(&format!("ret {HEADER} {nothing}"));
+        self.start_block(&one);
+        let only = self.joined_item(list, "0");
+        self.retain_text(&only);
+        self.line(&format!("ret {HEADER} {only}"));
+        self.start_block(&many);
+        let (bytes_so_far, chars_so_far) = (self.place_for(&Kind::Int), self.place_for(&Kind::Int));
+        for (more, so_far) in [
+            (self.header_byte_length(separator), &bytes_so_far),
+            (self.header_chars(separator), &chars_so_far),
+        ] {
+            let (gaps, between) = (self.temp(), self.temp());
+            self.line(&format!("{gaps} = sub i64 {count}, 1"));
+            self.line(&format!("{between} = mul i64 {gaps}, {more}"));
+            self.line(&format!("store i64 {between}, ptr {so_far}"));
+        }
+        self.each_position(&count, |emit, position| {
+            let item = emit.joined_item(list, position);
+            let (bytes, chars) = (emit.header_byte_length(&item), emit.header_chars(&item));
+            emit.add_to(&bytes_so_far, &bytes);
+            emit.add_to(&chars_so_far, &chars);
+            Ok(())
+        })?;
+        let (bytes, chars, fits) = (self.temp(), self.temp(), self.temp());
+        self.line(&format!("{bytes} = load i64, ptr {bytes_so_far}"));
+        self.line(&format!("{chars} = load i64, ptr {chars_so_far}"));
+        self.line(&format!("{fits} = icmp ule i64 {bytes}, 23"));
+        let (block, write, short, long) = (
+            self.label("join_block"),
+            self.label("join_write"),
+            self.label("join_short"),
+            self.label("join_long"),
+        );
+        let out = self.place_for_text();
+        self.line(&format!("store {HEADER} zeroinitializer, ptr {out}"));
+        let before = self.current.clone();
+        self.line(&format!("br i1 {fits}, label %{write}, label %{block}"));
+        self.start_block(&block);
+        let made = self.temp();
+        self.line(&format!("{made} = call ptr @fennec_str_with_room(i64 {bytes})"));
+        for (count, word) in [(&bytes, TEXT_BYTES), (&chars, TEXT_CHARS)] {
+            let word_at = self.offset(&made, word.unsigned_abs());
+            self.line(&format!("store i64 {count}, ptr {word_at}{HEADER_ACCESS}"));
+        }
+        let made_start = self.offset(&made, crate::emit::TEXT_START);
+        let made_header = self.text_of_long_block(&made, &bytes);
+        let made_in = self.current.clone();
+        self.line(&format!("br label %{write}"));
+        self.start_block(&write);
+        let (start, held) = (self.temp(), self.temp());
+        self.line(&format!(
+            "{held} = phi {HEADER} [ zeroinitializer, %{before} ], [ {made_header}, %{made_in} ]"
+        ));
+        self.line(&format!("{start} = phi ptr [ {out}, %{before} ], [ {made_start}, %{made_in} ]"));
+        let at = self.place_for(&Kind::Int);
+        self.line(&format!("store i64 0, ptr {at}"));
+        self.each_position(&count, |emit, position| {
+            let (first, gap, item) = (emit.temp(), emit.label("join_gap"), emit.label("join_item"));
+            emit.line(&format!("{first} = icmp eq i64 {position}, 0"));
+            emit.line(&format!("br i1 {first}, label %{item}, label %{gap}"));
+            emit.start_block(&gap);
+            emit.put_text(separator, (&start, &at, &bytes));
+            emit.line(&format!("br label %{item}"));
+            emit.start_block(&item);
+            let text = emit.joined_item(list, position);
+            emit.put_text(&text, (&start, &at, &bytes));
+            Ok(())
+        })?;
+        self.line(&format!("br i1 {fits}, label %{short}, label %{long}"));
+        self.start_block(&short);
+        let (tag, byte, tag_at, header) = (self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{tag} = or i64 {bytes}, 128"));
+        self.line(&format!("{byte} = trunc i64 {tag} to i8"));
+        self.line(&format!("{tag_at} = getelementptr inbounds i8, ptr {out}, i64 23"));
+        self.line(&format!("store i8 {byte}, ptr {tag_at}"));
+        self.line(&format!("{header} = load {HEADER}, ptr {out}"));
+        self.line(&format!("ret {HEADER} {header}"));
+        self.start_block(&long);
+        self.line(&format!("ret {HEADER} {held}"));
+        Ok(())
+    }
+
+    /// The header of the text at a position in a list of them.
+    fn joined_item(&mut self, list: &str, position: &str) -> String {
+        let (at, header) = (self.item_address(list, HEADER, position), self.temp());
+        self.line(&format!("{header} = load {HEADER}, ptr {at}{ITEM_ACCESS}"));
+        header
+    }
+
+    /// Adds to a count kept at `place`.
+    fn add_to(&mut self, place: &str, more: &str) {
+        let (count, sum) = (self.temp(), self.temp());
+        self.line(&format!("{count} = load i64, ptr {place}"));
+        self.line(&format!("{sum} = add i64 {count}, {more}"));
+        self.line(&format!("store i64 {sum}, ptr {place}"));
+    }
+
+    /// Copies a text's bytes into those at `start`, from the place kept in `at`, which moves past
+    /// them, of `whole` there will be.
+    fn put_text(&mut self, text: &str, (start, at, whole): (&str, &str, &str)) {
+        let length = self.header_byte_length(text);
+        let (place, to, left, roomy) = (self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{place} = load i64, ptr {at}"));
+        self.line(&format!("{to} = getelementptr inbounds i8, ptr {start}, i64 {place}"));
+        self.line(&format!("{left} = sub i64 {whole}, {place}"));
+        self.line(&format!("{roomy} = icmp uge i64 {left}, 24"));
+        let (inline, words, bytes, block, done) = (
+            self.label("put_inline"),
+            self.label("put_words"),
+            self.label("put_bytes"),
+            self.label("put_block"),
+            self.label("put_done"),
+        );
+        let in_block = self.header_in_block(text);
+        self.line(&format!("br i1 {in_block}, label %{block}, label %{inline}"));
+        self.start_block(&inline);
+        self.line(&format!("br i1 {roomy}, label %{words}, label %{bytes}"));
+        // The last word's top byte is the length, so it's left out.
+        self.start_block(&words);
+        let last = self.temp();
+        let [first, second, third] = [0, 1, 2].map(|word| self.header_word(text, word));
+        self.line(&format!("{last} = and i64 {third}, {}", (1_u64 << 56) - 1));
+        for (word, held) in [(0, &first), (8, &second), (16, &last)] {
+            let word_at = self.offset(&to, word);
+            self.line(&format!("store i64 {held}, ptr {word_at}, align 1"));
+        }
+        self.line(&format!("br label %{done}"));
+        self.start_block(&bytes);
+        let place = self.place_for_text();
+        self.line(&format!("store {HEADER} {text}, ptr {place}"));
+        self.small_copy(&to, &place, &length);
+        self.line(&format!("br label %{done}"));
+        self.start_block(&block);
+        let held = self.header_block(text);
+        let from = self.offset(&held, crate::emit::TEXT_START);
+        self.line(&format!("call void @llvm.memcpy.p0.p0.i64(ptr {to}, ptr {from}, i64 {length}, i1 false)"));
+        self.line(&format!("br label %{done}"));
+        self.start_block(&done);
+        self.add_to(at, &length);
+    }
+
     /// A header's length in characters: a block's count, or an inline string's bytes that
     /// don't continue a character, worked out only for an inline one.
     pub(crate) fn header_chars(&mut self, header: &str) -> String {
@@ -2438,17 +2853,14 @@ entry:
         })
     }
 
-    /// `strip` (0), `lstrip` (1) or `rstrip` (2) of a header: an inline ASCII string is cut
-    /// here, from its bytes, and anything else as the runtime does it.
+    /// `strip` (0), `lstrip` (1) or `rstrip` (2) of a header. An ASCII text with nothing to come off, as
+    /// most have, is itself, and a short one is cut here, from its bytes. The runtime does the rest.
     pub(crate) fn header_strip(&mut self, text: &str, which: i64) -> String {
         let in_block = self.header_in_block(text);
-        let ascii = self.inline_ascii(text);
-        let (inline, quick) = (self.temp(), self.temp());
-        self.line(&format!("{inline} = xor i1 {in_block}, true"));
-        self.line(&format!("{quick} = and i1 {inline}, {ascii}"));
+        let ascii = self.header_ascii(text);
         let (fast, slow, done) =
             (self.label("strip_inline"), self.label("strip_block"), self.label("strip_done"));
-        self.line(&format!("br i1 {quick}, label %{fast}, label %{slow}, !prof !8"));
+        self.line(&format!("br i1 {ascii}, label %{fast}, label %{slow}, !prof !8"));
         self.start_block(&fast);
         let (front, back) = (crate::text::space_test("%fb", "fw"), crate::text::space_test("%bb", "bw"));
         self.module.add_helper(
@@ -2457,7 +2869,7 @@ entry:
                 "define internal void @fen_strip_range(ptr %body, i64 %n, i64 %which, ptr %out) #0 {{\nentry:\n  %keep_front = icmp eq i64 %which, 2\n  br i1 %keep_front, label %ends, label %front_loop\nfront_loop:\n  %s = phi i64 [ 0, %entry ], [ %s_next, %front_on ]\n  %s_in = icmp ult i64 %s, %n\n  br i1 %s_in, label %front_test, label %ends\nfront_test:\n  %fp = getelementptr inbounds i8, ptr %body, i64 %s\n  %fb = load i8, ptr %fp\n{front}  br i1 %fw, label %front_on, label %ends\nfront_on:\n  %s_next = add i64 %s, 1\n  br label %front_loop\nends:\n  %start = phi i64 [ 0, %entry ], [ %s, %front_loop ], [ %s, %front_test ]\n  %keep_back = icmp eq i64 %which, 1\n  br i1 %keep_back, label %scanned, label %back_loop\nback_loop:\n  %e = phi i64 [ %n, %ends ], [ %e_less, %back_on ]\n  %e_in = icmp ugt i64 %e, %start\n  br i1 %e_in, label %back_test, label %scanned\nback_test:\n  %e_less = sub i64 %e, 1\n  %bp = getelementptr inbounds i8, ptr %body, i64 %e_less\n  %bb = load i8, ptr %bp\n{back}  br i1 %bw, label %back_on, label %scanned\nback_on:\n  br label %back_loop\nscanned:\n  %end = phi i64 [ %n, %ends ], [ %e, %back_loop ], [ %e, %back_test ]\n  store i64 %start, ptr %out\n  %end_at = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 %end, ptr %end_at\n  ret void\n}}\n\n"
             ),
         );
-        let (bytes, length) = (self.header_bytes(text), self.inline_length(text));
+        let (bytes, length) = (self.header_bytes(text), self.header_byte_length(text));
         let range = self.label("%strip_range");
         let _ = writeln!(self.allocas, "  {range} = alloca [2 x i64]");
         self.line(&format!(
@@ -2470,10 +2882,17 @@ entry:
         self.line(&format!("{end} = load i64, ptr {end_at}"));
         self.line(&format!("{size} = sub i64 {end}, {start}"));
         self.line(&format!("{from} = getelementptr inbounds i8, ptr {bytes}, i64 {start}"));
-        // With nothing to strip, it's the same header.
-        let (whole, part_label, all) = (self.temp(), self.label("strip_part"), self.current.clone());
+        // With nothing to strip, it's the same header, and has another owner.
+        let (whole, same, less, part_label) =
+            (self.temp(), self.label("strip_same"), self.label("strip_less"), self.label("strip_part"));
         self.line(&format!("{whole} = icmp eq i64 {size}, {length}"));
-        self.line(&format!("br i1 {whole}, label %{done}, label %{part_label}"));
+        self.line(&format!("br i1 {whole}, label %{same}, label %{less}"));
+        self.start_block(&same);
+        self.retain_text(text);
+        let all = self.current.clone();
+        self.line(&format!("br label %{done}"));
+        self.start_block(&less);
+        self.line(&format!("br i1 {in_block}, label %{slow}, label %{part_label}"));
         self.start_block(&part_label);
         let piece = self.inline_from(&from, &size);
         let fast_end = self.current.clone();

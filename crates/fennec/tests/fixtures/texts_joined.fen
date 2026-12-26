@@ -1,0 +1,61 @@
+## `separator.join(texts)` against the same text put together a piece at a time: no pieces, one or
+## several, short ones kept in their headers, long ones in blocks, parts of others, with and without
+## accents, and joined texts of every length round the 23 bytes a header holds.
+def by_hand(separator: str, texts: list[str]) -> str:
+    mut whole = ""
+    for at, text in enumerate(texts):
+        if at > 0:
+            whole += separator
+        whole += text
+    return whole
+
+def main(stdout: Stdout):
+    long = "a line long enough to need a block of its own, é too"
+    pieces = [
+        "",
+        "a",
+        "é",
+        "日本",
+        "🦊",
+        "eight by",
+        "sixteen letters.",
+        "twenty-three bytes long",
+        "twenty-four bytes long!!",
+        long,
+        long[2:30],
+        long[40:],
+        long[3:9],
+    ]
+    mut wrong = 0
+    mut most = 0
+    for separator in ["", ",", ", ", "—", "nine long", "a separator that needs a block"]:
+        for count in range(6):
+            for first in range(len(pieces)):
+                for step in [0, 1, 5]:
+                    texts = [pieces[(first + at * step) % len(pieces)] for at in range(count)]
+                    joined = separator.join(texts)
+                    wanted = by_hand(separator, texts)
+                    if (
+                        joined != wanted
+                        or len(joined) != len(wanted)
+                        or list(joined) != list(wanted)
+                    ):
+                        wrong += 1
+                        stdout.print(separator, texts, joined)
+                    most = max(most, len(joined))
+    for size in range(30):
+        letters = [str(at % 10) for at in range(size)]
+        joined = "".join(letters)
+        if (
+            joined != by_hand("", letters)
+            or len(joined) != size
+            or joined + "x" != by_hand("x", [joined, ""])
+        ):
+            wrong += 1
+        if reversed(joined) != by_hand("", [joined[-1 - at] for at in range(size)]):
+            wrong += 1
+    one = [long]
+    mut same = " ".join(one)
+    same += "!"
+    stdout.print(wrong, most, one, same, len(same))
+    stdout.print(reversed("née"), reversed(long), reversed(""), reversed("ab"))

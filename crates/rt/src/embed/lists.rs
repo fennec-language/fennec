@@ -647,6 +647,14 @@ pub extern "C" fn grow(list: i64) -> i64 {
     super::made_with("fennec_list_grow", |state| with_one_more(state, list).unwrap_or(list))
 }
 
+/// `grow` by `more` items at once, for `items += more`.
+pub extern "C" fn grow_by(list: i64, more: i64) -> i64 {
+    super::made_with("fennec_list_grow_by", |state| {
+        let more = usize::try_from(more).unwrap_or(0);
+        marked_append(state, list, more).or_else(|| grow_in(state, list, more)).unwrap_or(list)
+    })
+}
+
 /// What `fennec_list_grow` does, for a list the runtime adds to itself: takes over the list's
 /// owner and gives back one with a zeroed item more on the end. That's the same block when it had
 /// one owner and room, a list a lock's log marked changed where it is with the append noted for a
@@ -1345,12 +1353,10 @@ fn insert_into(list: i64, at: i64, (start, end): (i64, i64)) -> i64 {
     })
 }
 
-/// Whether an item of a word equals a word.
+/// Whether an item of a word equals a word. A float isn't asked for here: compiled code looks through
+/// a list of those itself.
 fn same_item(state: &State, element: &Element, item: u64, word: u64) -> bool {
     match element {
-        Element::Float | Element::F32 => {
-            crate::value::floats_same(f64::from_bits(item), f64::from_bits(word))
-        }
         Element::Str | Element::Boxed(_) | Element::Maybe(_) | Element::List(_) | Element::ListOf(_) => {
             super::heap::same(state, item, word)
         }
@@ -1460,32 +1466,6 @@ pub extern "C" fn truncate(list: i64, length: i64) -> i64 {
         }
         release_items(state, &element, &dropped);
         address
-    })
-}
-
-/// `buffer.extend(other)`: takes over a list's owner and gives back one only that owner holds
-/// with `other`'s items after its own, the same kind of item, each held once more.
-pub extern "C" fn extend(list: i64, other: i64) -> i64 {
-    super::made_with("fennec_list_extend", |state| {
-        let Some(more) = u64::try_from(other).ok().and_then(|other| state.heap.block(other)) else {
-            return list;
-        };
-        let Some(element) = element_of(state, more) else { return list };
-        // Counted by the blocks: items of no words are still items (#2911).
-        let stride = element.words();
-        let added = items(more, stride).to_vec();
-        let more = count_of(more);
-        let used =
-            state.heap.block(u64::try_from(list).unwrap_or(0)).map_or(0, |block| count_of(block) * stride);
-        let grown = marked_append(state, list, more).or_else(|| grow_in(state, list, more)).unwrap_or(list);
-        if let Some(block) = u64::try_from(grown).ok().and_then(|at| state.heap.block_mut(at))
-            && let Some(slots) =
-                block.get_mut(LIST_HEADER_WORDS + used..LIST_HEADER_WORDS + used + added.len())
-        {
-            slots.copy_from_slice(&added);
-        }
-        retain_items(state, &element, &added);
-        grown
     })
 }
 

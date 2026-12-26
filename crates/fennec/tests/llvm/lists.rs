@@ -3348,6 +3348,59 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// `in` on a list whose items hold blocks of their own, or are one word that isn't a number, finds
+/// what a loop comparing each in turn does, in a list that has the item and in one that doesn't.
+#[test]
+fn in_finds_lists_dicts_and_what_may_be_missing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"enum Phase:
+    Wait
+    Fight
+
+struct Turn:
+    phase: Phase
+
+struct Bag:
+    items: list[int]
+
+enum Tree:
+    Leaf
+    Node(left: Tree, right: Tree)
+
+def by_hand[T: Eq](item: T, items: list[T]) -> bool:
+    for each in items:
+        if each == item: return True
+    return False
+
+## How many of `wanted` a list without one of them, or with all, says wrongly whether it holds.
+def differs[T: Eq](wanted: list[T]) -> int:
+    mut wrong = 0
+    for left_out in range(len(wanted) + 1):
+        items = [item for at, item in enumerate(wanted) if at != left_out]
+        for at, item in enumerate(wanted):
+            if (item in items) != by_hand(item, items) or (item in items) == (at == left_out):
+                wrong += 1
+    return wrong
+
+def main(stdout: Stdout):
+    stdout.print(differs([[1], [2], [1, 2], list[int]()]))
+    stdout.print(differs([{"a": 1}, {"a": 2}, {"b": 1}, dict[str, int]()]))
+    stdout.print(differs([{1}, {2}, {1, 2}]))
+    stdout.print(differs[int?]([1, None, 0, 2]))
+    stdout.print(differs[float?]([1.5, None, 0.0, 2.5]))
+    stdout.print(differs[str?](["one", None, "", "a name that is longer than a header"]))
+    stdout.print(differs([Turn(phase=.Wait), Turn(phase=.Fight)]))
+    stdout.print(differs([Bag(items=[1]), Bag(items=[2]), Bag(items=[])]))
+    leaf = Tree.Leaf
+    stdout.print(differs([leaf, Tree.Node(leaf, leaf), Tree.Node(.Node(leaf, leaf), leaf)]))
+    stdout.print(differs([(1, "a"), (1, "b"), (2, "a")]))
+"#;
+    assert_eq!(printed_by("found_in_blocks", source)?, "0\n".repeat(10));
+    Ok(())
+}
+
 /// `in` on a list of floats, strings or structs of these compares each item as `==` does, without
 /// the runtime: at any length and place it finds what a loop comparing each in turn does.
 #[test]
@@ -3429,4 +3482,18 @@ def main(stdout: Stdout):
 ";
     assert_eq!(printed_by("most_of_floats", source)?, "0\nnan inf -inf\n-0.0 0.0\n19.0\n");
     Ok(())
+}
+
+/// `items += more`, `items.extend(more)` and `a + b` for 13 kinds of item: with the list alone,
+/// shared, added to itself or empty, in a struct, and under a lock whose block fails.
+#[test]
+fn lists_are_added_to_lists_of_every_kind_of_item() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "lists_added_to_lists",
+        include_str!("../fixtures/lists_added_to_lists.fen"),
+        include_str!("../fixtures/lists_added_to_lists.out"),
+    )
 }

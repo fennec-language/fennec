@@ -3150,12 +3150,13 @@ impl Emit<'_, '_, '_> {
     /// Whether `dest = lhs + more` is a text, a list or bytes growing, from a local that holds its
     /// only owner or took it from a field, or from a `ref` parameter. A parameter's slot is the caller's, which
     /// holds its owner, so growing it there is the caller's text growing, as [`Self::assign`]
-    /// writes there too. Not where a change asks a lock's log first: the text may be in what the
-    /// lock holds, which has to be put back as it was if the lock's block fails.
+    /// writes there too. Not a text where a change asks a lock's log first: it may be in what the
+    /// lock holds, which has to be put back as it was if the lock's block fails. A list there has the
+    /// log's mark, by which the runtime notes what's added, as it does an `append`.
     fn grows_in_place(&self, op: BinOp, lhs: &Operand, dest: LocalId) -> bool {
         let handed = || {
             self.is_mut_param(dest)
-                && !self.asks_the_log()
+                && (!self.asks_the_log() || matches!(self.kind_of(dest), Ok(Kind::List(_))))
                 && self.known.alias(dest).is_none()
                 && !self.known.is_borrowed(dest)
         };
@@ -3427,14 +3428,14 @@ impl Emit<'_, '_, '_> {
                 self.same_blocks(op, (&a, &b))
             }
             Kind::Closure(..) if matches!(op, BinOp::Eq | BinOp::NotEq) => self.same_code(op, (&a, &b)),
-            Kind::List(_) if self.grows_in_place(op, lhs, dest) => {
+            Kind::List(item) if self.grows_in_place(op, lhs, dest) => {
                 // `items += more` takes over the owner the local had, and grows in place if it can.
-                let grown = self.extended_list(&a, &b);
+                let grown = self.extended_list(item, &a, &b)?;
                 let slot = self.slot(dest);
                 self.line(&format!("store ptr {grown}, ptr {slot}"));
                 return Ok(());
             }
-            Kind::List(_) if op == BinOp::Add => self.joined_lists(&a, &b),
+            Kind::List(item) if op == BinOp::Add => self.joined_lists(item, &a, &b)?,
             Kind::Bytes if self.grows_in_place(op, lhs, dest) => {
                 self.bytes_grown(dest, &b);
                 return Ok(());

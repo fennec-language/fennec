@@ -212,21 +212,33 @@ fn a_buffer_reserves_room_and_truncates_letting_go_of_what_it_drops() {
 }
 
 #[test]
-fn extending_a_list_holds_what_the_other_one_holds_too() {
+fn a_list_grown_by_several_keeps_its_items_and_is_copied_when_shared() {
     begin();
     let before = live();
+    let word = |list: i64, at: usize| {
+        with(|state| state.heap.block(u64::try_from(list).ok()?)?.get(at).copied()).unwrap()
+    };
     let first = list(&["archer"]);
-    let second = numbered(&["medic", "soldier"], 2);
-    let both = super::extend(first, second);
-    heap::free(second);
-    assert_eq!(read(both), Value::list(vec![unit("archer", 1), unit("medic", 2), unit("soldier", 3)]));
-    assert_eq!(with(|state| state.heap.block(u64::try_from(both).ok()?)?.get(3).copied()), Some(4));
-    let inserted = super::insert(both, 9, 0, 0);
+    let kept = word(first, super::LIST_HEADER_WORDS);
+    let grown = super::grow_by(first, 2);
+    let items = super::LIST_HEADER_WORDS;
+    assert_eq!((word(grown, 2), word(grown, 3)), (3, 4));
+    // Each item is a name and a number, and the two new ones are zeroed.
+    assert_eq!((word(grown, items), word(grown, items + 1)), (kept, 1));
+    assert_eq!((2..6).map(|at| word(grown, items + at)).sum::<u64>(), 0);
+    // With room and one owner it stays where it is, and shared it's copied, the owner given back.
+    assert_eq!(super::grow_by(grown, 1), grown);
+    with(|state| heap::retain(state, grown.cast_unsigned()));
+    let copy = super::grow_by(grown, 3);
+    assert_ne!(copy, grown);
+    assert_eq!((word(grown, 0), word(grown, 2), word(copy, 2)), (1, 4, 7));
+    let inserted = super::insert(copy, 9, 0, 0);
     assert_eq!(inserted, 0);
-    heap::free(both);
+    heap::free(copy);
+    heap::free(grown);
     assert_eq!(live(), before);
     let (_, failure, _) = finish();
-    assert!(failure.is_some_and(|failure| failure.message == "can't insert at 9 in a list of length 3"));
+    assert!(failure.is_some_and(|failure| failure.message == "can't insert at 9 in a list of length 7"));
 }
 
 /// `insert` counts a negative place from the end, as `[]` does: `-1` goes before the last item,
@@ -311,7 +323,7 @@ fn a_list_of_items_with_no_fields_is_counted_by_its_block() {
     let (middle, last_two, none) =
         (super::slice(five, 1, 4), super::slice(five, -2, i64::MIN), super::slice(five, 4, 1));
     assert_eq!((count(middle), count(last_two), count(none)), (Some(3), Some(2), Some(0)));
-    let grown = super::extend(middle, five);
+    let grown = super::grow_by(middle, 5);
     assert_eq!(count(grown), Some(8));
     let cut = super::truncate(grown, 6);
     assert_eq!(count(cut), Some(6));

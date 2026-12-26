@@ -1954,9 +1954,12 @@ impl Lowering<'_> {
         let (lhs, rhs) = (Operand::Local(end), Operand::Local(length));
         self.emit(InstKind::Binary { dest: last, op: BinOp::Eq, lhs, rhs }, span);
         self.scopes.push(HashMap::new());
-        let part = self.declare(name, Type::Str);
-        let args = vec![Operand::Local(whole), Operand::Local(at), Operand::Local(end)];
-        self.emit(builtin("intrinsics.text_part", part, args), span);
+        // `for _ in` only counts the parts.
+        if name != "_" {
+            let part = self.declare(name, Type::Str);
+            let args = vec![Operand::Local(whole), Operand::Local(at), Operand::Local(end)];
+            self.emit(builtin("intrinsics.text_part", part, args), span);
+        }
         self.loops.push(Loop { next, exit, depth: self.leaving.len() });
         let lowered = body(self);
         self.loops.pop();

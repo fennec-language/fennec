@@ -180,7 +180,7 @@ def is_drive(name: str) -> bool:
 ## are devices too.
 def is_device(name: str) -> bool:
     stem = name.split(".")[0].rstrip().upper()
-    if stem == "CON" or stem == "PRN" or stem == "AUX" or stem == "NUL": return True
+    if stem in ["CON", "CONIN$", "CONOUT$", "PRN", "AUX", "NUL"]: return True
     if len(stem) != 4 or not (stem.startswith("COM") or stem.startswith("LPT")): return False
     last = stem[3]
     return "123456789¹²³".find(last) is not None

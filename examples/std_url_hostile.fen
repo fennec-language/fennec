@@ -172,7 +172,7 @@ test "after http: come `//` and a host, since a browser finds one whatever the s
     assert url.parse("urn:isbn:0451450523")?.path == "isbn:0451450523"
     assert url.parse("/a//b")?.path == "/a//b"
 
-test "a host a browser would map to ASCII punctuation or letters is refused":
+test "a host a browser would map to ASCII, or leave a character out of, is refused":
     for text in [
         "http://evil。com/",
         "http://ｅｖｉｌ.com/",
@@ -182,11 +182,22 @@ test "a host a browser would map to ASCII punctuation or letters is refused":
         "http://a․b/",
         "http://a｡b/",
         "http://a＠b＠c/",
+        "http://ſecure.com/",
+        "http://①.com/",
+        "http://goo𝐠le.com/",
+        "http://℡.com/",
+        "http://good.com℀evil.com/",
+        "http://good\u200b.com/",
+        "http://good\u00ad.com/",
+        "http://good\ufe0f.com/",
+        "http://good\U000E0100.com/",
+        "http://STRAẞE.de/",
     ]:
-        assert why_not(text).startswith(f"`{text}` isn't a URL: its host can't hold `")
+        assert " isn't a URL: its host can't hold `" in why_not(text)
     # A name in another script is a name.
     assert where("http://müller.de/") == "müller.de 0 müller.de"
     assert where("http://例え.テスト/") == "例え.テスト 0 例え.テスト"
+    assert where("http://straße.de/") == "straße.de 0 straße.de"
 
 test "a Url is written so it reads back as the same URL":
     # Each would otherwise be read back as a host, a scheme, or a host and path run together.

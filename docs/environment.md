@@ -87,6 +87,7 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 - `FENNEC_REPLAY`: the program replays the inputs recorded in this file, for `fennec replay`. It must be a regular file of at most 4 GiB, whose header (the program's path and arguments) is at most 4 MiB.
 - `FENNEC_RUN_AS`: the name `fennec run` gives the program it runs.
 - `FENNEC_TESTS_REAL`: a test binary uses real capabilities, for `fennec test --real`.
+- `FENNEC_TESTS_HELD`: a test binary ends when its standard input does. `fennec` holds the other end, so a test that never ends goes when `fennec` is stopped.
 - `FENNEC_REAL_TEST_LIMIT`: how many seconds a test run by `fennec test --real` may go before it's stopped and fails, saying why it likely didn't end; a minute when it's not set. Its tests set it to a second.
 - `FENNEC_TRACE_FILE`: where the program writes what each site cost on each kind of thread (main, a task, a parallel worker or a server worker), for `fennec dev trace`.
 

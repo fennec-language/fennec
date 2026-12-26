@@ -69,9 +69,20 @@ fn read_in(into: &mut Vec<u8>, take: impl Fn(&[u8]) -> (usize, bool)) -> std::io
             return Ok(());
         }
         wait_for_input()?;
-        let came = crate::stdlib::fs::blocking(|| with_input(|input| input.fill_buf().map(<[u8]>::len)))?;
+        let came = crate::stdlib::fs::blocking(|| with_input(read_more))?;
         if came == 0 {
             return Ok(());
+        }
+    }
+}
+
+/// Reads in what's next where nothing's in hand, and gives how much is. A read that a signal broke
+/// off is made again, as `read_until` does.
+fn read_more(input: &mut impl BufRead) -> std::io::Result<usize> {
+    loop {
+        match input.fill_buf() {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            read => return read.map(<[u8]>::len),
         }
     }
 }
@@ -152,4 +163,28 @@ pub(crate) fn lines_of(input: &mut dyn BufRead, span: Span) -> Result<Value, Dia
         lines.push(Value::str(line.strip_suffix('\r').unwrap_or(&line)));
     }
     Ok(Value::list(lines))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufReader, Error, ErrorKind, Read, Result};
+
+    /// Gives an interrupted read, then one byte.
+    struct BrokenOffOnce(bool);
+
+    impl Read for BrokenOffOnce {
+        fn read(&mut self, into: &mut [u8]) -> Result<usize> {
+            if !std::mem::replace(&mut self.0, true) {
+                return Err(Error::from(ErrorKind::Interrupted));
+            }
+            b"a".as_slice().read(into)
+        }
+    }
+
+    #[test]
+    fn a_read_a_signal_broke_off_is_made_again() {
+        let mut input = BufReader::new(BrokenOffOnce(false));
+        assert_eq!(super::read_more(&mut input).unwrap(), 1);
+        assert_eq!(input.buffer(), b"a");
+    }
 }

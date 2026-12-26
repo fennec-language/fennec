@@ -920,6 +920,48 @@ fn a_real_test_that_never_ends_is_stopped_and_the_rest_run() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A test that never ends goes when the `fennec test` that runs it does, however that's stopped: by
+/// `timeout`, by an editor, or here by a kill it can't answer. The test's executable was left
+/// running, on a processor of its own, until someone found it. This one writes to a file on
+/// every pass, so the file stands still once it's gone.
+#[test]
+fn a_test_that_never_ends_goes_with_the_command_that_ran_it() {
+    if !llvm_ready_for_run() {
+        return;
+    }
+    let dir = scratch("test-outlives").unwrap();
+    let source = "test \"for good\"(fs: Fs, clock: Clock):\n    mut n = 0\n    while True:\n        \
+         n += 1\n        fs.write_text(\"beat.txt\", f\"{n}\", durable=False)?\n        clock.sleep(1ms)\n";
+    std::fs::write(dir.join("beats.fen"), source).unwrap();
+    let mut command = crate::executables::fennec_command()
+        .args(["test", "--real", "beats.fen"])
+        .current_dir(&dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // How far it's got. The file is changed whole, so what's read is always a count.
+    let beat = || std::fs::read_to_string(dir.join("beat.txt")).unwrap_or_default();
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(500));
+    let started = std::time::Instant::now();
+    while beat().is_empty() {
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "the test never started");
+        pause();
+    }
+    command.kill().unwrap();
+    command.wait().unwrap();
+    let killed = std::time::Instant::now();
+    loop {
+        let before = beat();
+        pause();
+        if beat() == before {
+            break;
+        }
+        assert!(killed.elapsed() < std::time::Duration::from_secs(20), "the test outlived the command");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A real server a test launches gives each client a task, as a program's server does, so a test
 /// can hold two of its clients at once under `fennec test --real`. The tests' executable was built
 /// for the fake network, which takes a server's connections in order, so the server took the

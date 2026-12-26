@@ -539,9 +539,11 @@ fn test_failure(failure: Diagnostic) -> Diagnostic {
 }
 
 /// A test executable to run, hashing dict keys with a fixed seed so a test runs the same every time.
+/// It ends once its standard input does, which is when this process goes, or drops the other end:
+/// a test may never end by itself.
 fn test_command(work: &std::path::Path) -> Command {
     let mut command = Command::new(work);
-    command.env("FENNEC_HASH_SEED", "0");
+    command.env("FENNEC_HASH_SEED", "0").env("FENNEC_TESTS_HELD", "1").stdin(std::process::Stdio::piped());
     command
 }
 
@@ -584,6 +586,8 @@ fn run_for_real_from(work: &std::path::Path, from: usize, tests: usize) -> (Stri
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::piped());
     let Ok(mut child) = command.spawn() else { return (String::new(), None) };
+    // Kept here, as waiting for the executable would drop it, and so end the tests.
+    let _held = child.stdin.take();
     let (sender, lines) = std::sync::mpsc::channel();
     if let Some(stderr) = child.stderr.take() {
         // With no thread to read it on, nothing's heard of these tests, as if they had crashed.
@@ -705,14 +709,16 @@ pub(crate) fn stop_workers() {
     }
 }
 
-/// What `command` wrote and how it ended, as `Command::output` gives them, with no input. It's
+/// What `command` wrote and how it ended, as `Command::output` gives them, with nothing to read. It's
 /// killed if `stop_workers` is called while it runs, or was before it was listed: a build asked
 /// to stop (`fennec_build::cancelled`) calls that.
 fn stoppable_output(mut command: Command) -> std::io::Result<std::process::Output> {
     use std::io::Read as _;
     use std::process::Stdio;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    // Kept here, as waiting for the executable would drop it, and so end the tests.
+    let _held = child.stdin.take();
     let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();

@@ -7,6 +7,7 @@ What changes for programs between releases, newest first. A line goes in with th
 - **A timeout covers a whole read.** In a program without tasks, `conn.read_line(timeout=500ms)` began the time again with each byte that came, so the other side could hold it as long as it liked, and so could a request or a connection over TLS, or a big upload taken slowly.
 - **A program stopped with Ctrl-Z goes on waiting after `fg`.** On Linux a request, `conn.read` or `udp.receive` that was waiting then failed with "Interrupted system call".
 - **`process.run` fails where the system won't start another thread,** as in a container at its limit, and says so. It ended the whole program.
+- **A test that never ends goes when `fennec test` is stopped,** by `timeout`, by an editor or by a kill. It was left running, on a processor of its own. So was one `fennec run` ran first.
 - **`fennec run`, `build` and `test` go on with the threads they get.** Where the system wouldn't start another, they crashed. Now the thread that asked does the work.
 - **`@hot` allows ordinary lines that allocate nothing.** It refused `for letter in text:`, `for name, age in ages.items():`, `for at, unit in enumerate(units):`, `names.pop()`, `max(names)` and a tuple or a case held in place, saying each may allocate, though none does.
 - **Three things no longer allocate:** comparing a short text with a long one with `<`, `max(units, key=(unit) => unit.hp)` where the key is a number, and `clear()` on a dict or a set, which keeps its room, as a list does.

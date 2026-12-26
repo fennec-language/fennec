@@ -15,6 +15,7 @@ What changes for programs between releases, newest first. A line goes in with th
 - **A number where one of another size goes says what converts it,** and offers the change: `bits: u64 = 1 << at` is told to write `u64(1) << at`, and `level: u8 = count` to write `u8(count)`.
 - **One wrong operand is one mistake.** `began - 60s` was told "`earlier` should be a Time", and each line that used what it gave had a mistake of its own. Now it's "the right side of `-` should be a Time", once.
 - **More slips in a `case` say what to write:** `case else:`, `case > 5:`, `case not None:`, `case (int as n):`, `case int(n):` and a range written with dots.
+- **So do two values side by side, and a case without its dot:** `match left, right:`, `if left, right == 1, 2:`, and `seat == Free` where `Free` is a case of `Seat`.
 - **`fennec run`, `build` and `test` go on with the threads they get.** Where the system wouldn't start another, they crashed. Now the thread that asked does the work.
 - **`@hot` allows ordinary lines that allocate nothing.** It refused `for letter in text:`, `for name, age in ages.items():`, `for at, unit in enumerate(units):`, `names.pop()`, `max(names)` and a tuple or a case held in place, saying each may allocate, though none does.
 - **Three things no longer allocate:** comparing a short text with a long one with `<`, `max(units, key=(unit) => unit.hp)` where the key is a number, and `clear()` on a dict or a set, which keeps its room, as a list does.

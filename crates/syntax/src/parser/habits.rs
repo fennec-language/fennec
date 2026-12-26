@@ -322,6 +322,14 @@ fn in_case(near: &Near<'_>, expected: &str) -> Habit {
             "a `case` has no range".to_owned(),
             "name the value and ask with `if`, as `case count if 1 <= count < 5:`",
         ),
+        "," if expected == "`:`" && near.line == "match" => (
+            "a `match` takes one value".to_owned(),
+            "put several in brackets, as `match (left, right):`, with `case (1, 2):` under it",
+        ),
+        "," if expected == "`:`" && matches!(near.line, "if" | "while") => (
+            format!("{} `{}` asks about one value", if near.line == "if" { "an" } else { "a" }, near.line),
+            "compare several at once in brackets, as `(left, right) == (1, 2)`, or join two questions with `and`",
+        ),
         "or" if expected == "`:`" && near.line == "case" => {
             ("a `case` for several values has `|` between them".to_owned(), "write `case 1 | 2:`")
         }

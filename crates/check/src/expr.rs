@@ -585,6 +585,11 @@ impl FnCx<'_> {
             .with_help(format!("take one, or a function that makes one, as `make: () -> {name}`"));
         }
         let mut problem = unknown_name(name, span);
+        if problem.help.is_none()
+            && let Some(owner) = self.owner_of_case(name)
+        {
+            return problem.with_help(format!("a case of `{owner}` is written with a dot: `.{name}`"));
+        }
         // One a std module written in Fennec exports, imported to be used.
         if problem.help.is_none()
             && let [first, ..] = self.std_exporters(name, span).as_slice()
@@ -604,6 +609,14 @@ impl FnCx<'_> {
             }
             None => problem,
         }
+    }
+
+    /// The program's one enum or error with a case of this name, as `Open` is written for `.Open`.
+    fn owner_of_case(&self, name: &str) -> Option<&str> {
+        let types = self.checker.program.types.iter().filter(|(_, info)| !info.prelude);
+        let mut owners = types.filter(|(_, info)| info.def.cases.iter().any(|case| case.name == name));
+        let (owner, _) = owners.next()?;
+        owners.next().is_none().then_some(owner)
     }
 
     /// A function called above the one written inside this function by that name, or a name read in

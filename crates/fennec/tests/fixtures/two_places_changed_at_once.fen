@@ -23,6 +23,7 @@ struct World:
     scores: dict[str, list[int]]
     units: list[Unit]
     bag: Bag
+    turn: int
 
 def numbers(first: int) -> list[int]:
     return [first + n for n in range(40)]
@@ -38,11 +39,17 @@ def world() -> World:
         scores={"ann": numbers(4)},
         units=[unit(5), unit(8)],
         bag=Bag(items=numbers(11)),
+        turn=0,
     )
 
 def both(ref left: list[int], ref right: list[int], at: int):
     left.append(at)
     right[at % 40] += left[0]
+
+## Changes a number and a list.
+def counted(ref turn: int, ref names: list[int]):
+    turn += 1
+    names[0] += turn
 
 def three(ref left: list[int], ref middle: list[int], ref right: list[int], at: int):
     left.append(at)
@@ -65,6 +72,7 @@ def round(ref world: World, at: int):
     both(ref world.scores["ann"], ref world.rows[side], at)
     both(ref world.units[side].tags, ref world.units[side].marks, at)
     both(ref world.units[side].marks, ref world.units[1 - side].bag.items, at)
+    counted(ref world.turn, ref world.names)
     three(ref world.rows[side], ref world.units[1].tags, ref world.bag.items, at)
     world.bag.fill(ref world.log, at)
     world.units[side].bag.fill(ref world.units[side].tags, at)
@@ -78,6 +86,7 @@ def total(world: World) -> list[int]:
         sum(world.scores["ann"]),
         units,
         sum(world.bag.items),
+        world.turn,
     ]
 
 def rounds(ref world: World) -> int:

@@ -253,7 +253,7 @@ fn inner(each: &mut Stmt, live: &BTreeMap<(u32, u32), Through>, written: &mut bo
 fn named_place(body: &[Stmt], at: usize) -> Option<(Vec<Stmt>, Vec<Stmt>)> {
     let each = body.get(at)?;
     let (name, place) = each.kind.local_ref()?;
-    let tag = format!("{name}__place{}", each.span.start);
+    let tag = format!("{name}{PLACE}{}", each.span.start);
     let mut held = Vec::new();
     let named = indexes_held(place, &|count| format!("{tag}_{count}"), &mut held);
     let mut rest = body.get(at + 1..).unwrap_or_default().to_vec();
@@ -265,6 +265,12 @@ fn named_place(body: &[Stmt], at: usize) -> Option<(Vec<Stmt>, Vec<Stmt>)> {
     held.push(known_from_here(&named, each.span));
     Some((held, rest))
 }
+
+/// What a name `named_place` makes has after the `ref`'s own, before where that is.
+const PLACE: &str = "__place";
+
+/// What one `by_place` makes has after the loop's own.
+const LIVE: &str = "__live";
 
 /// The name in what a `ref` written in leaves behind, which no program can write.
 const STANDS: &str = ".";
@@ -291,7 +297,7 @@ pub(crate) fn stands_in(each: &Stmt) -> bool {
 fn by_place(each: &Stmt, through: Through) -> Option<Vec<Stmt>> {
     let StmtKind::For { names, is_mut: true, iter, body } = &each.kind else { return None };
     let [item] = names.as_slice() else { return None };
-    let tag = format!("{item}__live{}", each.span.start);
+    let tag = format!("{item}{LIVE}{}", each.span.start);
     let mut held = Vec::new();
     let items = indexes_held(iter, &|count| format!("{tag}_{count}"), &mut held);
     let count = format!("{tag}_at");
@@ -318,8 +324,8 @@ fn by_place(each: &Stmt, through: Through) -> Option<Vec<Stmt>> {
     Some(held)
 }
 
-/// `items` with each index along it that isn't a number or text held in a name ahead of the loop, named
-/// by `holder` from how many are held before it.
+/// `items` with each index along it that isn't a number, text or a name made here already held in a
+/// name ahead of the loop, named by `holder` from how many are held before it.
 pub(crate) fn indexes_held(items: &Expr, holder: &dyn Fn(usize) -> String, held: &mut Vec<Stmt>) -> Expr {
     let kind = match &items.kind {
         ExprKind::Attr { object, name: field, optional } => ExprKind::Attr {
@@ -330,12 +336,16 @@ pub(crate) fn indexes_held(items: &Expr, holder: &dyn Fn(usize) -> String, held:
         ExprKind::Index { object, index } => {
             let object = Box::new(indexes_held(object, holder, held));
             // Text with a `.` in it would read as two steps of a path (`stmt::path`).
-            let written = match &index.kind {
+            let steady = match &index.kind {
                 ExprKind::Int(_) => true,
                 ExprKind::Str(text) => !text.contains('.'),
+                // One another `ref` name's place is reached by already, as `near`'s in
+                // `ref deep = near[1]`: by a name of its own, the place would be another than the
+                // one `near` stands for, and nothing known of that would be known here.
+                ExprKind::Name(held) => holds_an_index(held),
                 _ => false,
             };
-            let index = if written {
+            let index = if steady {
                 index.clone()
             } else {
                 let named = holder(held.len());
@@ -347,6 +357,18 @@ pub(crate) fn indexes_held(items: &Expr, holder: &dyn Fn(usize) -> String, held:
         other => other.clone(),
     };
     Expr { kind, span: items.span }
+}
+
+/// Whether a name is one `named_place` or `by_place` holds an index in, as `near__place9_0` and
+/// `row__live9_at`, which nothing gives another value while the name it's for is in sight. A name of
+/// the program's hidden for one, as `row__near__place9`, can be given one.
+fn holds_an_index(name: &str) -> bool {
+    [PLACE, LIVE].iter().any(|made| {
+        name.rsplit_once(made).is_some_and(|(_, rest)| {
+            let count = rest.trim_start_matches(|digit: char| digit.is_ascii_digit());
+            count.starts_with('_') && !count.starts_with("__")
+        })
+    })
 }
 
 /// The names a place reads, other than the hidden ones holding its indexes, which no program can

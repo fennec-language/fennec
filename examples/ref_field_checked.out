@@ -9,3 +9,4 @@ Room(host="Ada", seats=[Seat(guest=None, bill="2 coins"), Seat(guest="guest 1 2"
 no one Grace
 4
 10
+[[["a", "at 0!"], ["b", "each"]], None, [["c"], ["d", "at 2!", "each"]]]

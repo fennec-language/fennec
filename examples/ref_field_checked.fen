@@ -84,3 +84,19 @@ def main(stdout: Stdout):
     ref other = bell.others[1]
     if other is not None:
         stdout.print(other(5))
+
+    # A name for part of what another name holds, reached at a place worked out as it runs, knows
+    # what a check of that one showed.
+    mut shelves: list[list[list[str]]?] = [[["a"], ["b"]], None, [["c"], ["d"]]]
+    for at in range(3):
+        ref shelf = shelves[at]
+        if shelf is None: continue
+        ref books = shelf[at // 2]
+        books.append(f"at {at}")
+        ref newest = books[len(books) - 1]
+        newest += "!"
+    for ref shelf in shelves:
+        if shelf is not None:
+            ref books = shelf[1]
+            books.append("each")
+    stdout.print(shelves)

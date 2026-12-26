@@ -1,5 +1,0 @@
-def saved(fs: Fs):
-    # Later.
-
-def main(stdout: Stdout):
-    stdout.print("hi")

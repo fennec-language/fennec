@@ -478,3 +478,15 @@ alias Names = list[str]
 ^from std.math import *
     an import names each thing it brings in
     write `from std.math import sqrt, floor`, or `from std import math` and `math.sqrt(x)`
+^def twice(int count) -> int:\n    return count * 2
+    parameter `int` needs a type
+    write its name first, as `count: int`
+^def twice(count int) -> int:\n    return count * 2
+    parameter `count` needs a type
+    write `count: int`
+^def twice(float) -> float:\n    return 2.0
+    parameter `float` needs a type
+    each parameter has a name: write `value: float`
+^def later():\n    # Nothing yet.\n\ndef other():\n    pass
+    expected an indented block
+    indent the body 4 spaces more than the line ending in `:`, or write `pass` there if it does nothing

@@ -1423,6 +1423,11 @@ struct Here {
     leaving: bool,
 }
 
+/// How long a worker with jobs to run goes without looking at its poll. A job may take a
+/// microsecond, and a look takes 2 on Linux and 26 on a Mac, so looking after each took longer than
+/// the jobs did. A connection or a wake waits this much longer at most.
+const BETWEEN_POLLS: Duration = Duration::from_micros(50);
+
 /// What a pool worker serves: its poll, its tasks, which task waits on which connection, and the
 /// servers it's part of. It's the worker's own, so its tasks and what they make stay on it.
 pub(in crate::embed) struct Io {
@@ -1435,6 +1440,11 @@ pub(in crate::embed) struct Io {
     /// of files and this one had none (`end_idle_elsewhere`).
     ended_at: usize,
     poll: Poll,
+    /// When it last looked at the poll, for `poll_between_jobs`.
+    polled: Instant,
+    /// How many times it has.
+    #[cfg(test)]
+    polls: usize,
     events: Events,
     pool: &'static Pool,
     at: usize,
@@ -1475,6 +1485,9 @@ impl Io {
         REGISTRY.set(Some(Arc::new(registry)));
         Io {
             poll,
+            polled: Instant::now(),
+            #[cfg(test)]
+            polls: 0,
             events: Events::with_capacity(1024),
             pool: workers,
             at,
@@ -2185,11 +2198,24 @@ impl Io {
         }
     }
 
+    /// `poll_now`, unless it's looked in the last `BETWEEN_POLLS`: for a worker with jobs to run.
+    pub(in crate::embed) fn poll_between_jobs(&mut self) {
+        if self.active() && self.polled.elapsed() >= BETWEEN_POLLS {
+            self.poll(Some(Duration::ZERO));
+        }
+    }
+
     /// Waits on the poll up to `timeout`, or until its waker is woken: then accepts what's
     /// waiting on its listeners, and wakes the tasks whose sockets are ready or whose waits
     /// have timed out.
     pub(in crate::embed) fn poll(&mut self, timeout: Option<Duration>) {
-        if self.poll.poll(&mut self.events, timeout).is_err() {
+        let polled = self.poll.poll(&mut self.events, timeout);
+        self.polled = Instant::now();
+        #[cfg(test)]
+        {
+            self.polls += 1;
+        }
+        if polled.is_err() {
             // Interrupted, or the poll's gone wrong: either way, the next turn looks again.
             return;
         }

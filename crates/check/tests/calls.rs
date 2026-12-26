@@ -945,6 +945,11 @@ fn sum_needs_a_plus_that_adds_two_items() {
         sum_problems("sum([Flag(on=True)])"),
         ["`sum` adds with `+`, but `Flag` has no `def +` @ sum([Flag(on=True)])"]
     );
+    // An item that might be None is told once, not again for what's done with the sum.
+    assert_eq!(
+        sum_problems("-sum([1, None])"),
+        ["`sum` adds its items with `+`, but an item might be None @ sum([1, None])"]
+    );
     assert_eq!(sum_problems("sum([True])"), ["`sum` adds with `+`, but `bool` has no `+` @ sum([True])"]);
     assert_eq!(
         sum_problems("sum([Worth(cents=1)], start=Worth(cents=0))"),

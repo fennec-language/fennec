@@ -145,6 +145,33 @@ for i in 0..3:
 for (x of items):
     a loop's names have no brackets around them
     write `for x in items:`, or `for x, y in pairs:`, and take a pair inside a pair apart in the loop
+while (size := step()) > 0:
+    Fennec doesn't have `:=`
+    write `while True:`, with `size = ...` as its first line, then an `if` that leaves with `break`
+for [x, y] in pairs:
+    a loop's names have no brackets around them
+    write `for x in items:`, or `for x, y in pairs:`, and take a pair inside a pair apart in the loop
+for at, (x, y) in enumerate(pairs):
+    a pair inside a pair has one name in a loop
+    write `for at, pair in enumerate(pairs):`, then take it apart in the loop, as `x, y = pair`, or read a part, as `pair[0]`
+xs = [x for at, (x, y) in enumerate(pairs)]
+    a pair inside a pair has one name in a loop
+    write `for at, pair in enumerate(pairs):`, then take it apart in the loop, as `x, y = pair`, or read a part, as `pair[0]`
+for first, *rest in rows:
+    Fennec doesn't unpack with `*`
+    name each part, as `for x, y in pairs:`, or give them one name and read its parts, as `pair[1:]`
+for x: int in items:
+    a loop's name has no type written on it
+    write `for x in items:`: `x` takes its type from the items
+for int x in items:
+    a loop's name has no type written on it
+    write `for x in items:`: `x` takes its type from the items
+with both() as (x, y):
+    the names after `as` have no brackets around them
+    write `with left, right as x, y:`, or `with split() as x, y:` for one source that lends a pair
+xs = sorted(pairs, key=(at, (x, y)) => x)
+    an arrow function takes names alone, with nothing inside one
+    give each value one name and read its parts, as `pair => pair[0]`, or `(at, pair) => pair[0]`
 for x of items:
     Fennec doesn't have `of`
     write `for x in items:`

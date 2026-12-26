@@ -4,6 +4,8 @@
 //! called. A `shared` value is reached inside a `lock` wherever it goes. What each place that takes a value says is for another value, as "convert one side", which
 //! neither can be, so it's said here once, for all of them.
 
+use std::collections::HashSet;
+
 use crate::checker::Checker;
 use crate::types::{Type, a};
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Span};
@@ -61,6 +63,10 @@ impl Checker {
                 }
             }
         }
+        // One changed outside its `lock`, as `add(ref total, 1)`, is told that, not of reading it too.
+        let changed: HashSet<Span> =
+            self.diagnostics.iter().filter(|found| told_changed(found)).map(|found| found.span).collect();
+        self.diagnostics.retain(|found| told_changed(found) || !changed.contains(&found.span));
     }
 
     /// What `value`, a union or a function of type `ty`, is told, if it's what `found` is of.
@@ -264,4 +270,9 @@ fn asked_for(message: &str, said: &str, members: &[Type], value: &Expr) -> Optio
 /// A message without what's in backticks, whose words are the program's.
 fn unquoted(message: &str) -> String {
     message.split('`').step_by(2).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `found` says that a `shared` value is changed outside a `lock`.
+fn told_changed(found: &Diagnostic) -> bool {
+    found.message.ends_with("is `shared`, so it's changed inside a `lock`")
 }

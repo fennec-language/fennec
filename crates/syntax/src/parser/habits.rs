@@ -59,6 +59,7 @@ impl Parser {
             .or_else(|| in_type(&near, expected))
             .or_else(|| made(&near, expected))
             .or_else(|| in_case(&near, expected))
+            .or_else(|| names(&near, expected))
             .or_else(|| mark(&near, expected))
         {
             return Some(Diagnostic::new(message, self.span()).with_help(help));
@@ -355,6 +356,42 @@ fn in_case(near: &Near<'_>, expected: &str) -> Habit {
 
 const EQUALS: &str = "`=` gives a name its value, and `==` compares";
 
+/// The names a loop, a `with` or an arrow function gives, written as other languages take them.
+fn names(near: &Near<'_>, expected: &str) -> Habit {
+    let (message, help) = match (near.earlier, near.before, near.here, near.next) {
+        (_, ",", "(" | "[", _) if expected == "a loop variable" => (
+            "a pair inside a pair has one name in a loop".to_owned(),
+            "write `for at, pair in enumerate(pairs):`, then take it apart in the loop, as `x, y = pair`, or read a part, as `pair[0]`",
+        ),
+        (_, _, "*", _) if expected == "a loop variable" => (
+            "Fennec doesn't unpack with `*`".to_owned(),
+            "name each part, as `for x, y in pairs:`, or give them one name and read its parts, as `pair[1:]`",
+        ),
+        (_, _, ":", _) if expected == "`in`" => (
+            "a loop's name has no type written on it".to_owned(),
+            "write `for x in items:`: `x` takes its type from the items",
+        ),
+        (_, kind, _, _) if expected == "`in`" && is_type(kind) => (
+            "a loop's name has no type written on it".to_owned(),
+            "write `for x in items:`: `x` takes its type from the items",
+        ),
+        (_, "as", "(" | "[", _) if expected == "a name after `as`" => (
+            "the names after `as` have no brackets around them".to_owned(),
+            "write `with left, right as x, y:`, or `with split() as x, y:` for one source that lends a pair",
+        ),
+        (_, ")", "=>", _) => (
+            "an arrow function takes names alone, with nothing inside one".to_owned(),
+            "give each value one name and read its parts, as `pair => pair[0]`, or `(at, pair) => pair[0]`",
+        ),
+        (_, "for", "(" | "[", _) => (
+            "a loop's names have no brackets around them".to_owned(),
+            "write `for x in items:`, or `for x, y in pairs:`, and take a pair inside a pair apart in the loop",
+        ),
+        _ => return None,
+    };
+    Some((message, help.to_owned()))
+}
+
 /// A mark other languages have, where the parser stopped inside it.
 fn mark(near: &Near<'_>, expected: &str) -> Habit {
     let line_ends = expected == "the end of the line";
@@ -420,10 +457,6 @@ fn mark(near: &Near<'_>, expected: &str) -> Habit {
             (no(near.here), "write `fails`, as `def load(path: str) -> str fails IoError:`")
         }
         (_, _, "of", _) if expected == "`in`" => (no("of"), "write `for x in items:`"),
-        (_, "for", "(", _) => (
-            "a loop's names have no brackets around them".to_owned(),
-            "write `for x in items:`, or `for x, y in pairs:`, and take a pair inside a pair apart in the loop",
-        ),
         ("loop" | "do", ":", "", _) => (no(near.earlier), "write `while True:`, and `break` where it ends"),
         _ => return None,
     };

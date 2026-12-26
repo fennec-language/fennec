@@ -133,8 +133,104 @@ fn wake_waits(stream: &Stream) {
 /// What a connection reads through: the socket itself, or TLS over it, which writes through the
 /// same, so a TLS connection's reads and writes take turns.
 enum Reading {
-    Plain(BufReader<TcpStream>),
+    Plain(BufReader<Timed>),
     Tls(Box<dyn SecureStream>),
+}
+
+impl Reading {
+    /// Has what it reads and writes from here on be over by `by`: see `Timed`.
+    fn be_done_by(&mut self, by: Option<Instant>) {
+        match self {
+            Reading::Plain(plain) => plain.get_mut().be_done_by(by),
+            Reading::Tls(secured) => secured.be_done_by(by),
+        }
+    }
+}
+
+/// A socket that blocks, whose reads and writes are all over by a deadline, once it's given one.
+///
+/// A socket's own timeouts are for each read of it. A line, or a piece of TLS, takes as many reads
+/// as the other side makes it take, so one that sent a byte now and then could hold a read that
+/// had a timeout for as long as it liked. Here each read is given what's left of the time.
+///
+/// A read or a write that's broken off is begun again. Linux breaks off one with a timeout when
+/// the program is stopped and goes on, as with Ctrl-Z and then `fg`, and nothing's wrong with the
+/// connection.
+pub(crate) struct Timed {
+    socket: TcpStream,
+    by: Option<Instant>,
+    /// Whether the socket has a timeout on its reads, and on its writes, that was put on it here.
+    set: (bool, bool),
+}
+
+impl Timed {
+    pub(crate) fn new(socket: TcpStream) -> Timed {
+        Timed { socket, by: None, set: (false, false) }
+    }
+
+    pub(crate) fn socket(&self) -> &TcpStream {
+        &self.socket
+    }
+
+    /// The socket itself, for what waits for nothing or has a timeout of its own.
+    pub(crate) fn socket_mut(&mut self) -> &mut TcpStream {
+        &mut self.socket
+    }
+
+    /// Has every read and write from here on be over by `by`, or wait as long as it takes.
+    pub(crate) fn be_done_by(&mut self, by: Option<Instant>) {
+        self.by = by;
+    }
+
+    /// What's left of the time, for the socket's next read or write, and `None` for as long as it
+    /// takes.
+    fn left(&self) -> std::io::Result<Option<Duration>> {
+        let Some(by) = self.by else { return Ok(None) };
+        let left = by.saturating_duration_since(Instant::now());
+        if left.is_zero() { Err(ErrorKind::TimedOut.into()) } else { Ok(Some(left)) }
+    }
+}
+
+/// A timeout was put on a socket, or wasn't. A socket the other side has reset refuses to be told
+/// on macOS, and reading it says so at once, so that says nothing here.
+fn told(said: std::io::Result<()>) -> std::io::Result<()> {
+    said.or_else(|error| if error.kind() == ErrorKind::InvalidInput { Ok(()) } else { Err(error) })
+}
+
+impl Read for Timed {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            let left = self.left()?;
+            if left.is_some() || self.set.0 {
+                told(self.socket.set_read_timeout(left))?;
+                self.set.0 = left.is_some();
+            }
+            match self.socket.read(into) {
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                done => return done,
+            }
+        }
+    }
+}
+
+impl Write for Timed {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        loop {
+            let left = self.left()?;
+            if left.is_some() || self.set.1 {
+                told(self.socket.set_write_timeout(left))?;
+                self.set.1 = left.is_some();
+            }
+            match self.socket.write(data) {
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                done => return done,
+            }
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.socket.flush()
+    }
 }
 
 /// Where a connection's TLS handshake is. A connection `accept` takes with TLS has its handshake
@@ -156,6 +252,9 @@ pub(crate) trait SecureStream: BufRead + Write + Send {
     /// The socket it reads through. It's a copy of the connection's own, and on Windows a copy
     /// keeps its own timeouts, so a read's timeout goes on this one.
     fn socket(&self) -> &TcpStream;
+
+    /// Has what it reads and writes from here on be over by `by`: see `Timed`.
+    fn be_done_by(&mut self, by: Option<Instant>);
 
     /// Tells the other side it's closing (TLS's `close_notify`), and sends that as far as the
     /// socket takes it: on a socket that blocks, by its write timeout.
@@ -1782,9 +1881,9 @@ fn keep_stream_made(
     let _ = socket.set_nodelay(true);
     let reading = match secured {
         Some(secured) => Reading::Tls(secured),
-        None => Reading::Plain(BufReader::new(
+        None => Reading::Plain(BufReader::new(Timed::new(
             socket.try_clone().map_err(|error| Failure::Other(error.to_string()))?,
-        )),
+        ))),
     };
     let stream = Stream {
         peer,
@@ -1895,15 +1994,6 @@ fn stream(handle: i64) -> Result<Arc<Stream>, Failure> {
     match open(|open| open.get(&handle).cloned()) {
         Some(Socket::Stream(stream)) => Ok(stream),
         _ => Err(closed_here()),
-    }
-}
-
-/// How long a read on this socket may wait. A socket the other side has reset refuses to be told on
-/// macOS, and reading it says so at once, so that says nothing here.
-fn wait_at_most(socket: &TcpStream, timeout: Option<Duration>) -> Result<(), Failure> {
-    match socket.set_read_timeout(timeout) {
-        Err(error) if error.kind() != ErrorKind::InvalidInput => Err(Failure::of(&error, timeout)),
-        _ => Ok(()),
     }
 }
 
@@ -2099,13 +2189,18 @@ fn write_securely(
             let mut reader = stream.reader.lock().unwrap_or_else(PoisonError::into_inner);
             #[cfg(windows)]
             tell_the_reader(stream, &reader).map_err(|error| Failure::Other(error.to_string()))?;
+            let blocks = !stream.never_blocks.load(Ordering::SeqCst);
             let Reading::Tls(secured) = &mut *reader else { return Err(Failure::Closed) };
+            secured.be_done_by(deadline.filter(|_| blocks));
             // TLS takes some of `data` to hold, up to a limit of its own, and sends what it holds
             // as the socket has room. So it's handed what's left until it has it all, and then
             // asked to send until it says it has. `write_all` gave up partway on a socket that
             // doesn't block: with more than TLS holds at once, and no room, it said so with part
             // taken and no way to tell how much.
-            if data.is_empty() { secured.flush().map(|()| None) } else { secured.write(data).map(Some) }
+            let sent =
+                if data.is_empty() { secured.flush().map(|()| None) } else { secured.write(data).map(Some) };
+            secured.be_done_by(None);
+            sent
         };
         match sent {
             Ok(None) => return Ok(()),
@@ -2349,23 +2444,19 @@ fn reading<T>(
     // task has made not block is read as a task reads it, with the waits on a poll of its own.
     if !task_parks() && !stream.never_blocks.load(Ordering::SeqCst) {
         let mut reader = stream.reader.lock().unwrap_or_else(PoisonError::into_inner);
-        // The reader reads through a copy of the socket, and on Windows a copy keeps its own
-        // timeouts: one set on the connection's own socket leaves a read on the copy waiting.
-        let socket = match &*reader {
-            Reading::Plain(plain) => plain.get_ref(),
-            Reading::Tls(secured) => secured.socket(),
-        };
-        wait_at_most(socket, timeout)?;
         // A launched task blocks its thread here, so a stop shuts the socket from where it's made,
         // and the read, ended, fails as stopped. Told before it began, the read never starts.
         let blocked = BlockedRead::of(stream);
         if stopped_while_reading() {
             return Err(Failure::TimedOut(timeout.unwrap_or_default()));
         }
+        reader.be_done_by(timeout.and_then(|timeout| Instant::now().checked_add(timeout)));
         let done = match &mut *reader {
             Reading::Plain(plain) => read(plain),
             Reading::Tls(secured) => read(&mut **secured),
         };
+        // The next write over TLS goes through the same socket, and has a time of its own.
+        reader.be_done_by(None);
         drop(blocked);
         if stopped_while_reading() {
             return Err(Failure::TimedOut(timeout.unwrap_or_default()));
@@ -2436,7 +2527,7 @@ fn tell_the_reader(stream: &Stream, reader: &Reading) -> std::io::Result<()> {
         return Ok(());
     }
     let copy = match reader {
-        Reading::Plain(plain) => plain.get_ref(),
+        Reading::Plain(plain) => plain.get_ref().socket(),
         Reading::Tls(secured) => secured.socket(),
     };
     copy.set_nonblocking(true)?;
@@ -3112,7 +3203,10 @@ fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), 
             Err(error)
                 if matches!(
                     error.kind(),
-                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::ConnectionReset
+                    ErrorKind::WouldBlock
+                        | ErrorKind::TimedOut
+                        | ErrorKind::ConnectionReset
+                        | ErrorKind::Interrupted
                 ) => {}
             Err(error) => return Err(Failure::of(&error, timeout)),
         }
@@ -4138,6 +4232,70 @@ pub(crate) mod tests {
         let line = super::read_line(handle, Some(std::time::Duration::from_secs(10)));
         assert_eq!(line.ok().flatten().as_deref(), Some(&b"hello\n"[..]));
         close(handle);
+    }
+
+    /// A line that comes a byte at a time, each well inside the timeout, is given up on when the
+    /// timeout passes. On a thread that blocks, each byte began the time again, so the other side
+    /// could hold a read as long as it liked.
+    #[test]
+    fn a_line_that_comes_a_byte_at_a_time_times_out() {
+        use std::io::Write as _;
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let Ok(handle) = super::keep_stream(client, "server".to_owned(), None) else { panic!("no stream") };
+        // A byte every 20 ms, for ten seconds, and never a whole line.
+        let sender = std::thread::spawn(move || {
+            for _ in 0..500 {
+                if server.write_all(b"x").is_err() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        });
+        let started = std::time::Instant::now();
+        let read = super::read_line(handle, Some(std::time::Duration::from_millis(300)));
+        assert!(matches!(read, Err(Failure::TimedOut(_))), "{read:?}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+        close(handle);
+        sender.join().unwrap();
+    }
+
+    /// Reads and writes given a deadline are over by it, however many of them there are, and once
+    /// it's taken off, wait as long as it takes. TLS reads and writes through the same `Timed`.
+    #[test]
+    fn reads_and_writes_given_a_deadline_are_over_by_it() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let mut timed = super::Timed::new(client);
+        let started = std::time::Instant::now();
+        let short = std::time::Duration::from_millis(100);
+        let out_of_time = |error: &std::io::Error| {
+            matches!(error.kind(), super::ErrorKind::TimedOut | super::ErrorKind::WouldBlock)
+        };
+        timed.be_done_by(Some(started + short));
+        assert!(timed.read(&mut [0; 8]).is_err_and(|error| out_of_time(&error)));
+        assert!(started.elapsed() >= std::time::Duration::from_millis(50));
+        timed.be_done_by(Some(std::time::Instant::now() + short));
+        assert!(timed.write_all(&vec![b'x'; 64 << 20]).is_err_and(|error| out_of_time(&error)));
+        // Its time has passed, so nothing more is read, though there's something there.
+        server.write_all(b"fox").unwrap();
+        std::thread::sleep(short);
+        assert!(timed.read(&mut [0; 8]).is_err_and(|error| out_of_time(&error)));
+        timed.be_done_by(None);
+        assert_eq!(timed.read(&mut [0; 8]).unwrap(), 3);
+        assert_eq!(timed.socket().read_timeout().unwrap(), None);
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(short * 3);
+            server.write_all(b"den").unwrap();
+        });
+        assert_eq!(timed.read(&mut [0; 8]).unwrap(), 3);
+        late.join().unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
     }
 
     /// Once a connection's reads are given a time to be done by, a client sending a little at a

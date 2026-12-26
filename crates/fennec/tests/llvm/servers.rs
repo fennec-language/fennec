@@ -6146,3 +6146,75 @@ fn a_type_parameter_used_only_in_a_body_is_given_by_the_call() -> std::io::Resul
     assert_eq!(ours.0, "part 4 other 9\n");
     Ok(())
 }
+
+/// Waits on the network in each way `main` can without a task: a request's answer, bytes, a line,
+/// each with a timeout and without, and a packet. Each prints what came.
+#[cfg(target_os = "linux")]
+const WAITS_FROM_MAIN: &str = r#"from std.net import NetError
+
+def waits(net: Net, port: int, stdout: Stdout) fails NetError | InvalidValue:
+    stdout.print(net.get(f"http://127.0.0.1:{port}/")?.body.decode()?)
+    with net.connect("127.0.0.1", port)? as conn:
+        conn.write("bytes\n")?
+        stdout.print(conn.read(2, timeout=60s)?.decode()?)
+    with net.connect("127.0.0.1", port)? as conn:
+        conn.write("line\n")?
+        stdout.print(conn.read_line(timeout=60s)? else "ended")
+    with net.udp()? as udp:
+        with net.connect("127.0.0.1", port)? as conn:
+            conn.write(f"packet {udp.port}\n")?
+            stdout.print(udp.receive(timeout=60s)?.data.decode()?)
+
+def main(net: Net, args: Args, stdout: Stdout):
+    port = int.parse(args[0]) except InvalidValue(): 0
+    waits(net, port, stdout) except why: stdout.print(why.message())
+"#;
+
+/// A program stopped while it waits on the network, as with Ctrl-Z, and then set going, as with
+/// `fg`, goes on waiting. Linux breaks off a socket's read that has a timeout then, and each of
+/// these failed with `Interrupted system call`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_stopped_and_set_going_goes_on_waiting() -> std::io::Result<()> {
+    use std::io::{BufRead as _, Read as _, Write as _};
+    let dir = folder("stopped-and-set-going")?;
+    let program = dir.join("waits.fen");
+    std::fs::write(&program, WAITS_FROM_MAIN)?;
+    let executable = dir.join("waits");
+    let built = crate::executables::fennec_command()
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .env("FENNEC_HOME", &dir)
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+    let port = listener.local_addr()?.port().to_string();
+    let mut running =
+        Running(Command::new(&executable).arg(&port).stdout(std::process::Stdio::piped()).spawn()?);
+    let send = |signal: &str| -> std::io::Result<()> {
+        let sent = Command::new("kill").args([signal, &running.0.id().to_string()]).status()?;
+        assert!(sent.success(), "couldn't send {signal}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        Ok(())
+    };
+    for answer in ["HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nfox", "ow", "den\n", ""] {
+        let (stream, _) = listener.accept()?;
+        let mut reader = std::io::BufReader::new(stream);
+        let mut asked = String::new();
+        reader.read_line(&mut asked)?;
+        // Time for it to be waiting. Too little would only make the test see less.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        send("-STOP")?;
+        send("-CONT")?;
+        if let Some(to) = asked.trim().strip_prefix("packet ") {
+            let to: u16 = to.parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+            let _ = std::net::UdpSocket::bind(("127.0.0.1", 0))?.send_to(b"owl", ("127.0.0.1", to))?;
+        }
+        reader.get_mut().write_all(answer.as_bytes())?;
+    }
+    let mut printed = String::new();
+    running.0.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?.read_to_string(&mut printed)?;
+    assert_eq!(printed, "fox\now\nden\nowl\n");
+    assert_eq!(running.0.wait()?.code(), Some(0));
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}

@@ -315,7 +315,7 @@ fn ended(
     if crate::embed::serve::can_park() {
         return parked::run(command, input, timeout, most);
     }
-    crate::stdlib::fs::blocking(move || run_limited(command, input, timeout, most))
+    crate::stdlib::fs::blocking(move || run_limited(command, input, timeout, most, start_thread))
 }
 
 #[cfg(all(unix, any(test, feature = "threads")))]
@@ -354,25 +354,24 @@ fn run_limited(
     input: Option<Vec<u8>>,
     timeout: Duration,
     most: usize,
+    start: Starter,
 ) -> std::io::Result<Ending> {
-    use std::io::Write as _;
     use std::process::Stdio;
     let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
     command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command.spawn()?;
-    // Never waited for: a program that stops reading leaves it to fail on a closed pipe.
-    if let Some((mut stdin, input)) = child.stdin.take().zip(input) {
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(&input);
-        });
-    }
     let over = Arc::new(AtomicBool::new(false));
     let (finished, read_all) = std::sync::mpsc::channel::<()>();
-    let stdout = read_kept(child.stdout.take().map(|pipe| Box::new(pipe) as Pipe), most, &over, &finished);
-    let stderr = read_kept(child.stderr.take().map(|pipe| Box::new(pipe) as Pipe), most, &over, &finished);
-    drop(finished);
+    let (stdout, stderr) = match keep_up_with(&mut child, input, most, &over, finished, start) {
+        Ok(kept) => kept,
+        Err(error) => {
+            stop(&mut child);
+            let why = format!("it was stopped, as the system wouldn't start a thread to read it: {error}");
+            return Err(std::io::Error::new(error.kind(), why));
+        }
+    };
     let deadline = Instant::now() + timeout;
     let mut status = None;
     let mut readers_done = 0;
@@ -418,6 +417,41 @@ fn run_limited(
 /// One of a program's outputs.
 type Pipe = Box<dyn std::io::Read + Send>;
 
+/// What's been read so far of one of a program's outputs.
+type Kept = Arc<Mutex<Vec<u8>>>;
+
+/// Starts a thread running a job, or says why the system wouldn't.
+type Starter = fn(Box<dyn FnOnce() + Send>) -> std::io::Result<()>;
+
+/// Starts a thread, as every program run here does. `std::thread::spawn` panics where the system
+/// won't start one, as in a container at its limit, and that ended the whole program.
+fn start_thread(job: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+    std::thread::Builder::new().spawn(job).map(drop)
+}
+
+/// Starts the threads that write `child` its input and read its outputs, giving back what's kept
+/// of each output.
+fn keep_up_with(
+    child: &mut std::process::Child,
+    input: Option<Vec<u8>>,
+    most: usize,
+    over: &Arc<AtomicBool>,
+    finished: std::sync::mpsc::Sender<()>,
+    start: Starter,
+) -> std::io::Result<(Kept, Kept)> {
+    // Never waited for: a program that stops reading leaves it to fail on a closed pipe.
+    if let Some((mut stdin, input)) = child.stdin.take().zip(input) {
+        start(Box::new(move || {
+            let _ = std::io::Write::write_all(&mut stdin, &input);
+        }))?;
+    }
+    let stdout = child.stdout.take().map(|pipe| Box::new(pipe) as Pipe);
+    let stderr = child.stderr.take().map(|pipe| Box::new(pipe) as Pipe);
+    let stdout = read_kept(stdout, most, over, finished.clone(), start)?;
+    let stderr = read_kept(stderr, most, over, finished, start)?;
+    Ok((stdout, stderr))
+}
+
 /// Reads `pipe` on a thread of its own, keeping at most one byte past `most`, and setting `over`
 /// once it's past. What it's read so far is kept where it can be taken without waiting for it to
 /// end, and `finished` hears when it has.
@@ -425,11 +459,12 @@ fn read_kept(
     pipe: Option<Pipe>,
     most: usize,
     over: &Arc<AtomicBool>,
-    finished: &std::sync::mpsc::Sender<()>,
-) -> Arc<Mutex<Vec<u8>>> {
+    finished: std::sync::mpsc::Sender<()>,
+    start: Starter,
+) -> std::io::Result<Kept> {
     let kept = Arc::new(Mutex::new(Vec::new()));
-    let (held, over, finished) = (Arc::clone(&kept), Arc::clone(over), finished.clone());
-    std::thread::spawn(move || {
+    let (held, over) = (Arc::clone(&kept), Arc::clone(over));
+    start(Box::new(move || {
         if let Some(mut pipe) = pipe {
             let mut chunk = vec![0; 64 * 1024];
             loop {
@@ -450,8 +485,8 @@ fn read_kept(
             }
         }
         let _ = finished.send(());
-    });
-    kept
+    }))?;
+    Ok(kept)
 }
 
 /// Stops a program and, on Unix, everything in its process group, which is what it started.
@@ -479,7 +514,7 @@ fn wrong(method: &str, span: Span) -> Diagnostic {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{Options, run_program, unrunnable};
+    use super::{Options, run_limited, run_program, start_thread, unrunnable};
     use crate::value::Value;
 
     /// What a run gave: the `Output`'s fields, or the `ProcessError`'s case and its fields.
@@ -496,6 +531,30 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
         let shown = said(&ran);
         assert!(shown.contains("ProcessError.TimedOut") && shown.contains("program=\"sleep\""), "{shown}");
+    }
+
+    /// Where the system won't start another thread, as in a container at its limit, running a
+    /// program fails and says why, and the program is stopped. It ended this one with a panic.
+    #[test]
+    fn a_thread_that_cant_start_fails_the_run_and_stops_the_program() {
+        thread_local! {
+            static LEFT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        }
+        for started in 0..3 {
+            LEFT.set(started);
+            let mut command = std::process::Command::new("sleep");
+            command.arg("30");
+            let began = Instant::now();
+            let ran = run_limited(command, Some(b"fox".to_vec()), Duration::from_secs(20), 1000, |job| {
+                let left = LEFT.get();
+                LEFT.set(left.saturating_sub(1));
+                if left == 0 { Err(std::io::Error::other("no more threads")) } else { start_thread(job) }
+            });
+            let why = ran.err().expect("a thread it needs didn't start").to_string();
+            let says = "it was stopped, as the system wouldn't start a thread to read it: no more threads";
+            assert_eq!(why, says, "after {started} started");
+            assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        }
     }
 
     /// A program that starts another, as `sh -c` does, is stopped with what it started at its

@@ -112,14 +112,15 @@ const RUN: Budget =
 /// 2026-11-18, against 100 ms's 670 million.
 const MOST_RUN_INSTRUCTIONS: u64 = 450_000_000;
 
-/// What an edit may cost the language server: about twice the 66 to 70 million it ran on CI on
-/// 2026-11-18, against 100 ms's 670 million. It ran 101 million on 2026-12-26.
-const MOST_CHECK_INSTRUCTIONS: u64 = 140_000_000;
+/// What an edit may cost the language server: half as much again as the 140 million it ran on CI on
+/// 2026-12-26, against 100 ms's 670 million. A machine with an older system and Valgrind counts less for
+/// the same edit: 102 million on Ubuntu 24.04, where CI has 26.04.
+const MOST_CHECK_INSTRUCTIONS: u64 = 210_000_000;
 
-/// What hovering on a name after an edit may cost the language server: about a third more than the
-/// 134 million it ran on 2026-12-26, against 100 ms's 670 million. Nearly all of it is working out
-/// the types of what the file reaches.
-const MOST_HOVER_INSTRUCTIONS: u64 = 180_000_000;
+/// What hovering on a name after an edit may cost the language server: about two fifths more than
+/// the 172 million it ran on CI on 2026-12-26, against 100 ms's 670 million. Nearly all of it is
+/// working out the types of what the file reaches.
+const MOST_HOVER_INSTRUCTIONS: u64 = 240_000_000;
 
 /// How many times the work an edit's verdict may be on the big kit, against one a tenth its size.
 /// It shouldn't depend on the size of a project at all. Reading and hashing every file does, by

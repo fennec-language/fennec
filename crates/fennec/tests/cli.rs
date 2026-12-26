@@ -11296,6 +11296,37 @@ fn constants_are_worked_out_while_compiling() {
     );
 }
 
+/// A constant worked out while compiling keeps the type it has, where its literal alone would say
+/// another: a `u8` as an `int`, or a value that may be `None` as one that can't. `[~BIG]` printed
+/// `[-6]`, and the rest were refused as the compiler's own mistake, after `fennec check` passed.
+/// What's worked out with such numbers goes by their size too: `~BIG > BIG` was false.
+#[test]
+fn a_constant_worked_out_while_compiling_keeps_its_type() {
+    let dir = scratch("constant-types").unwrap();
+    let program = dir.join("consts.fen");
+    std::fs::write(
+        &program,
+        "BYTE: u8 = 200\nBIG: u64 = 5\nHALF: f32 = 0.1\nCOPY = BYTE\nBYTES = [BYTE, 3]\nFLIPPED = [~BIG]\n\
+         TOP: u64 = ~BIG\nTHIRD = HALF + HALF + HALF\nMAYBE = found(4)\nMISSING = found(0)\nEITHER = either(4)\n\
+         ROW: array[int, 2] = [1, 2]\nSAME = ROW\n\
+         MORE = ~BIG > BIG\nSHOWN = f\"{~BIG} {HALF * 3.0} {~BYTE}\"\n\n\
+         def found(n: int) -> int?: return n if n > 1 else None\n\n\
+         def either(n: int) -> u8 | str:\n    if n > 1: return BYTE\n    return \"none\"\n\n\
+         def total(row: array[int, 2]) -> int: return row[0] + row[1]\n\n\
+         def main(stdout: Stdout):\n    one: u8 = 1\n    stdout.print(COPY + one, BYTES + [one], FLIPPED, TOP // 2, THIRD * HALF)\n    \
+         stdout.print(MAYBE else 9, MISSING else 9, EITHER is str, total(SAME), MORE, SHOWN)\n",
+    )
+    .unwrap();
+    let output = fennec(&["run", "--no-test", program.to_str().unwrap()], "").unwrap();
+    assert_eq!(
+        text(&output.stdout),
+        "201 [200, 3, 1] [18446744073709551610] 9223372036854775805 0.030000001\n4 9 False 3 True 18446744073709551610 0.3 55\n",
+        "{}",
+        text(&output.stderr)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A build refuses what `check` and a run refuse, including a copy each time round a loop in a
 /// `@hot` function.
 #[test]

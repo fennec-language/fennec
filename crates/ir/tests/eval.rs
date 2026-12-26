@@ -1,7 +1,7 @@
 //! Working constants out while compiling, through the IR: what each gives, written back as a
 //! literal, and what's left for the program to work out when it starts.
 
-use fennec_ir::eval::{Worked, Written, literal, work_out};
+use fennec_ir::eval::{Worked, Written, constant_literal, work_out};
 
 /// Each constant of `source`, worked out within `steps`, with its value written as a literal.
 fn worked(source: &str, steps: u64) -> Vec<(String, String)> {
@@ -27,10 +27,17 @@ fn worked(source: &str, steps: u64) -> Vec<(String, String)> {
         .into_iter()
         .map(|(name, worked)| {
             let said = match worked {
-                Worked::Value(value) => match literal(&value, &mut written) {
-                    Some(expr) => shown(&expr),
-                    None => "no literal".to_owned(),
-                },
+                Worked::Value(value) => {
+                    let constant = program.constants.iter().find(|constant| constant.name == name);
+                    let ty = &constant.expect("a constant that's in the program").returns;
+                    match constant_literal(&value, ty, &mut written) {
+                        Some((expr, Some(ty))) => {
+                            format!("{}: {}", fennec_syntax::written_type(&ty), shown(&expr))
+                        }
+                        Some((expr, None)) => shown(&expr),
+                        None => "no literal".to_owned(),
+                    }
+                }
                 Worked::TooLong => "too long".to_owned(),
                 Worked::NotHere(what) => format!("not here: {what}"),
                 Worked::Failed(problem) => format!("failed: {}", problem.message),
@@ -50,6 +57,7 @@ fn shown(expr: &fennec_syntax::Expr) -> String {
         ExprKind::Str(text) => format!("{text:?}"),
         ExprKind::Bool(b) => if *b { "True" } else { "False" }.to_owned(),
         ExprKind::None => "None".to_owned(),
+        ExprKind::Unary { op: fennec_syntax::UnaryOp::BitNot, expr } => format!("~{}", shown(expr)),
         ExprKind::Unary { expr, .. } => format!("-{}", shown(expr)),
         ExprKind::List(items) => format!("[{}]", all(items)),
         ExprKind::Tuple(items) => format!("({})", all(items)),
@@ -64,11 +72,92 @@ fn shown(expr: &fennec_syntax::Expr) -> String {
         ExprKind::Call { callee, args } => {
             let args: Vec<String> = args
                 .iter()
-                .map(|arg| format!("{}={}", arg.name.clone().unwrap_or_default(), shown(&arg.value)))
+                .map(|arg| match &arg.name {
+                    Some(name) => format!("{name}={}", shown(&arg.value)),
+                    None => shown(&arg.value),
+                })
                 .collect();
             format!("{}({})", shown(callee), args.join(", "))
         }
         other => format!("{other:?}"),
+    }
+}
+
+/// A literal alone says an `int` where the value is a `u8`, and a plain value where it may be
+/// `None`, so the type is written beside it. A `u64` past the largest `int` has no digits to write.
+#[test]
+fn a_value_whose_literal_would_say_another_type_has_its_type_written() {
+    let source = "struct Held:\n    big: u64\n    either: u8 | str\n    maybe: int?\n\n\
+                  BYTE: u8 = 200\nBIG: u64 = 1\nCOPY = BYTE\nBYTES = [BYTE, 3]\nFLIPPED = [~BIG, BIG]\n\
+                  PAIR = (BYTE, 1, False)\nMAYBE = found(4)\nMISSING = found(0)\nEITHER = either(4)\n\
+                  WORD = either(0)\nHELD = Held(~BIG, either(5), found(2))\nROW: array[u8, 2] = [BYTE, 1]\n\
+                  SAME = ROW\nNAMED = {\"a\": BYTE}\nPLAIN = [1 + 1]\n\n\
+                  def found(n: int) -> int?: return n if n > 1 else None\n\n\
+                  def either(n: int) -> u8 | str:\n    if n > 1: return BYTE\n    return \"none\"\n\n\
+                  def main(stdout: Stdout):\n    stdout.print(HELD)\n";
+    let all = worked(source, 1_000_000);
+    let said = |name: &str| all.iter().find(|(own, _)| own == name).map(|(_, said)| said.clone()).unwrap();
+    assert_eq!(said("COPY"), "u8: 200");
+    assert_eq!(said("BYTES"), "list[u8]: [200, 3]");
+    assert_eq!(said("FLIPPED"), "list[u64]: [~u64(1), 1]");
+    assert_eq!(said("PAIR"), "(u8, int, bool): (200, 1, False)");
+    assert_eq!(said("MAYBE"), "int?: 4");
+    assert_eq!(said("MISSING"), "int?: None");
+    assert_eq!(said("HELD"), "Held(big=~u64(1), either=u8(200), maybe=2)");
+    assert_eq!(said("SAME"), "array[u8, 2]: [200, 1]");
+    assert_eq!(said("PLAIN"), "[2]");
+    // Whether a `str` in it is one written in the source can't be told by now, so what has to say
+    // its type is worked out as the program starts.
+    for name in ["EITHER", "WORD", "NAMED"] {
+        assert_eq!(said(name), "no literal", "{name}");
+    }
+}
+
+/// Numbers of a size of their own are moved about, compared and have their bits worked on, and
+/// anything more is left for the program: a value here has no size, so `BYTE + BYTE` would be 400,
+/// `~BYTE` -201 and `~BIG > BIG` false.
+#[test]
+fn what_a_number_of_its_own_size_needs_that_size_for_is_left_for_the_start() {
+    let of = |value: &str| {
+        let source = format!(
+            "struct Held:\n    big: u64\n\nBYTE: u8 = 200\nBIG: u64 = 1\nHALF: f32 = 0.1\nWHAT = {value}\n\n\
+             def main(stdout: Stdout):\n    stdout.print(WHAT)\n"
+        );
+        said(&source, "WHAT", 1_000_000)
+    };
+    for (value, worked) in [
+        ("~BYTE", "u8: 55"),
+        ("~i8(5)", "not here: `i8`"),
+        ("BYTE & 15", "u8: 8"),
+        ("~BIG", "u64: ~u64(1)"),
+        ("~BIG | BIG", "u64: ~u64(0)"),
+        ("[BYTE] + [BYTE]", "list[u8]: [200, 200]"),
+        ("len([BYTE, 3])", "2"),
+        ("[BYTE, 3][1]", "u8: 3"),
+        ("BYTE in [BYTE, 3]", "True"),
+        ("~BIG == BIG", "False"),
+        ("[n for n in reversed([BIG, ~BIG])]", "list[u64]: [~u64(1), 1]"),
+    ] {
+        assert_eq!(of(value), worked, "{value}");
+    }
+    let native = "not here: arithmetic on a number of a size of its own";
+    for value in [
+        "BYTE + BYTE",
+        "BYTE << 1",
+        "~BIG > BIG",
+        "~BIG // 2",
+        "max(BIG, ~BIG)",
+        "sorted([~BIG, BIG])",
+        "sum([BYTE, BYTE])",
+        "float(~BIG)",
+        "int(BYTE) + 1",
+        "f\"{~BIG}\"",
+        "str(Held(~BIG))",
+        "f\"{[HALF]}\"",
+        "HALF * 3.0",
+        "HALF == 0.1",
+    ] {
+        assert_eq!(of(value), native, "{value}");
     }
 }
 

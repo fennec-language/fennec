@@ -9,6 +9,10 @@ What changes for programs between releases, newest first. A line goes in with th
 - **`process.run` fails where the system won't start another thread,** as in a container at its limit, and says so. It ended the whole program.
 - **A test that never ends goes when `fennec test` is stopped,** by `timeout`, by an editor or by a kill. It was left running, on a processor of its own. So was one `fennec run` ran first.
 - **An editor's changes aren't lost while an emoji is edited.** A text holding half of one, as an editor can send for a moment, was passed over, so the mistakes shown were of the text before it.
+- **A constant worked out from sized numbers is right.** With `FULL: u64 = 5`, the constant `~FULL > FULL` was false and `f"{~FULL}"` was `-6`, and a `u8`'s could pass 255, since what works constants out while compiling took every number for an `int` or a `float`.
+- **A constant worked out from others keeps its type.** With the same `FULL`, `[~FULL]` printed `[-6]`, and `ALIAS = FULL` was an `int`, so using it stopped the build after `fennec check` had passed. So did `FIRST = found(...)` where `found` may give `None`.
+- **`pair["a"]` is refused where `pair` is a tuple,** as it is for a list. Where the items were all of one type it passed `fennec check`, and couldn't be built.
+- **A number where one of another size goes says what converts it,** and offers the change: `bits: u64 = 1 << at` is told to write `u64(1) << at`, and `level: u8 = count` to write `u8(count)`.
 - **`fennec run`, `build` and `test` go on with the threads they get.** Where the system wouldn't start another, they crashed. Now the thread that asked does the work.
 - **`@hot` allows ordinary lines that allocate nothing.** It refused `for letter in text:`, `for name, age in ages.items():`, `for at, unit in enumerate(units):`, `names.pop()`, `max(names)` and a tuple or a case held in place, saying each may allocate, though none does.
 - **Three things no longer allocate:** comparing a short text with a long one with `<`, `max(units, key=(unit) => unit.hp)` where the key is a number, and `clear()` on a dict or a set, which keeps its room, as a list does.

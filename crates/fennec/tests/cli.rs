@@ -637,8 +637,8 @@ fn test_shrinks_and_replays_property_failures() {
     assert_eq!(output.status.code(), Some(1));
     let stdout = text(&output.stdout);
     // More than three failed, so their names follow the totals, one a line.
-    let (_, listed) = stdout.split_once("2 passed, 22 failed\n").unwrap_or_default();
-    assert!(listed.lines().filter(|line| line.starts_with("  ✗ ")).count() == 22, "{stdout}");
+    let (_, listed) = stdout.split_once("2 passed, 25 failed\n").unwrap_or_default();
+    assert!(listed.lines().filter(|line| line.starts_with("  ✗ ")).count() == 25, "{stdout}");
     assert!(!stdout.contains('✓'), "{stdout}");
     let stderr = text(&output.stderr);
     let reported: Vec<&str> = stderr
@@ -671,9 +671,12 @@ fn test_shrinks_and_replays_property_failures() {
             "it failed for units = [Unit(name=\"\", hp=0, speed=0.0, kind=Coin.Heads, left=0, tags=[\"\", \"\"], boss=\"\")]",
             "it failed for tree = Branch(value=0, twigs=[Branch(value=0, twigs=[Branch(value=0, twigs=[])])])",
             "it failed for whole = Sum.Both(left=Sum.Of(value=20), right=Sum.Of(value=0)); the left side is 20 and the right side is 20",
-            "it failed for ages = {\"\": 0, \"a\": 0}, seen = {0, -1, -2}",
+            "it failed for ages = {\"\": 0, \"a\": 0}, seen = {-1, 0, -2}",
             "it failed for data = bytes([0, 0]), small = 200, big = 1000000",
             "it failed for either = \"\"; the left side is \"\" and the right side is int",
+            "it failed for word = \"A\"; the left side is \"A\" and the right side is \"a\"",
+            "it failed for word = \" \"; the left side is \" \" and the right side is \" \"",
+            "it failed for word = \"é\"; the left side is 2 and the right side is 1",
             "the test failed with Oops(reason=\"broken\")",
         ]
     );

@@ -828,7 +828,7 @@ fn cases(offered: &mut Offered, known: &Known<'_>) {
     let enums = known.items().filter_map(|(item, written)| match item {
         Item::Enum(def) | Item::Error(def)
             if everywhere(&def.name, written)
-                || fennec_syntax::importable_type(&def.name).is_some_and(|module| from(module)) =>
+                || fennec_syntax::importable_type(&def.name).is_some_and(from) =>
         {
             Some((def, written))
         }

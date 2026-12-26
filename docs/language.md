@@ -1526,6 +1526,7 @@ Write the block's value as its last line, `Settings()`. <!-- claim: write-block-
 `fennec fix` never adds a `return` inside such a block. <!-- claim: fennec-fix-never-adds-return -->
 - `len` is a builtin, like `sum` and `sorted`: `len(items)`, as in Python. <!-- claim: len-builtin-like-sum-sorted -->
   `len(x)` calls a type's `def len(self) -> int`, as `str(x)` calls `def str` and `x in xs` calls `def in`. <!-- claim: len-x-calls-type-def -->
+  These can't fail, and neither can `def []=`, `def ==` or `def <`: where they're called there's no place for a `?` or an `except`. <!-- claim: these-cant-fail-and-neither -->
   `x.len()` and `x.abs()` on a value are compile errors whose fix writes `len(x)` and `abs(x)`. <!-- claim: x-len-x-abs-value -->
 - A function a field holds is called as a method is: `button.on_click(3)`, where `on_click: (int) -> str` is a field of `Button`. <!-- claim: function-field-holds-called-as -->
   One that may be missing is `((int) -> str)?`, and is called once it's been checked, as `if button.on_hover is not None:`. <!-- claim: one-that-may-be-missing -->
@@ -2112,6 +2113,7 @@ def main(net: Net, fs: Fs, clock: Clock, stdout: Stdout):
   Each form gives the same bits on every run and at any thread count: `sum(x for x in parallel(items))` and `sum(x for x in parallel(items) if True)` can differ in their last digits, but neither ever changes. <!-- claim: each-form-gives-same-bits -->
 - `@hot` turns a hidden copy into a compile error, and the tracer shows where each copy happens and why. <!-- claim: hot-turns-hidden-copy-into -->
   Anything that may allocate or copy in a `@hot` function, or in what it calls, is an error that says why, and so is any check native code keeps there, like an index it can't place inside its list. <!-- claim: anything-may-allocate-copy-in -->
+  A failure is let through, though what it fails with is made as it fails, since the hot path is the one where nothing does. <!-- claim: failure-let-through-though-what -->
   An overflow check the compiler can't prove away stays, as the safety net it is everywhere. <!-- claim: overflow-check-compiler-cant-prove -->
 
 ## Still to decide

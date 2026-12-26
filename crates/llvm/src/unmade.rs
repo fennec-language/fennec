@@ -1,30 +1,37 @@
-//! What a program's source says to make that the native code never does: the list `enumerate(items)`
-//! gives a loop that only goes through it, a map's `.items()` the same way, a slice only looked up
-//! by, and a tuple or a case held in place. A model of the language can only say each may allocate.
+//! What native code makes that a program's text doesn't say, and what the text says to make that
+//! it never does. Each value of a struct that holds itself is a block. Never made are the list
+//! `enumerate(items)` gives a loop that only goes through it, a map's `.items()` the same way, a
+//! slice only looked up by, and a tuple or a case held in place. A model of the language can only
+//! say each may allocate.
 //!
 //! Like `copies_made`, this is what the code generator itself decided, from the analysis it writes
 //! the code from, so `@hot` doesn't refuse a line for what isn't there.
 
 use fennec_check::Type;
-use fennec_ir::{Function, InstKind, LocalId, Operand, Program, Unmade};
+use fennec_ir::{Built, Function, InstKind, LocalId, Operand, Program};
 use fennec_layout::Layouts;
 
 use crate::analysis::{Analysis, whole};
 use crate::kinds::Kind;
 
-/// Where each function makes nothing, though what it's lowered to says to make something.
+/// Where each function makes nothing, though what it's lowered to says to make something, and the
+/// structs whose values are each a block, though a struct is otherwise held in place.
 #[must_use]
-pub fn unmade(program: &Program) -> Unmade {
+pub fn built(program: &Program) -> Built {
     // A program whose layouts disagree doesn't build, which says why.
-    let Ok(layouts) = crate::layouts_of(program) else { return Unmade::new() };
+    let Ok(layouts) = crate::layouts_of(program) else { return Built::default() };
     let everything = whole(program);
-    let mut found = Unmade::new();
+    let is_a_block =
+        |name: &str| layouts.id(name).and_then(|id| layouts.get(id)).is_some_and(|layout| layout.boxed);
+    let structs = program.structs.iter().map(|def| &def.name);
+    let blocks = structs.filter(|name| is_a_block(name)).cloned().collect();
+    let mut found = Built { blocks, ..Built::default() };
     for function in &program.functions {
         let Some(known) = everything.analyses.get(function.name.as_str()) else { continue };
         for (block, written) in function.blocks.iter().enumerate() {
             for (at, inst) in written.insts.iter().enumerate() {
                 if never_made(function, known, &layouts, &inst.kind) {
-                    found.entry(function.name.clone()).or_default().insert((block, at));
+                    found.unmade.entry(function.name.clone()).or_default().insert((block, at));
                 }
             }
         }

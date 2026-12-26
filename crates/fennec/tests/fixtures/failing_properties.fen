@@ -113,6 +113,15 @@ test "bytes and sizes" for data: bytes, small: u8, big: i32:
 test "either is a number" for either: int | str:
     assert either is int
 
+test "texts have no capital" for word: str:
+    assert word == word.lower()
+
+test "texts have no space" for word: str:
+    assert " " not in word
+
+test "texts are as many bytes as letters" for word: str:
+    assert len(word.encode()) == len(word)
+
 test "failing with an error":
     fail Oops("broken")
 

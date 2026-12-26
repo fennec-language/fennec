@@ -94,24 +94,33 @@ impl Finding {
 /// in the most loops, then code called from a loop. What the standard library does counts at
 /// the call to it, since that's what a program can change.
 pub fn costs(program: &Program) -> Vec<Finding> {
-    costs_without(program, &Unmade::new())
+    costs_as_built(program, &Built::default())
 }
 
-/// Where each function says to make something the native code never makes, by the function's name:
-/// the block, and the place in it.
-pub type Unmade = HashMap<String, HashSet<(usize, usize)>>;
-
-/// Whether what's at a place in a function is never made.
-fn never_made(unmade: &Unmade, function: &Function, at: (usize, usize)) -> bool {
-    unmade.get(&function.name).is_some_and(|places| places.contains(&at))
+/// What native code makes of a program, where that isn't what the program's text says.
+#[derive(Default)]
+pub struct Built {
+    /// Where each function says to make something that's never made, by the function's name: the
+    /// block, and the place in it.
+    pub unmade: HashMap<String, HashSet<(usize, usize)>>,
+    /// The structs each of whose values is a block of its own, as one that holds itself is. Any
+    /// other is held in place.
+    pub blocks: HashSet<String>,
 }
 
-/// [`costs`], less what `unmade` says is never made.
-pub fn costs_without(program: &Program, unmade: &Unmade) -> Vec<Finding> {
-    let library_allocates = library_allocating(program, unmade);
+impl Built {
+    /// Whether what's at a place in a function is never made.
+    fn never_makes(&self, function: &Function, at: (usize, usize)) -> bool {
+        self.unmade.get(&function.name).is_some_and(|places| places.contains(&at))
+    }
+}
+
+/// [`costs`], by what native code was `built` to make.
+pub fn costs_as_built(program: &Program, built: &Built) -> Vec<Finding> {
+    let allocating =
+        Allocating { library: library_allocating(program, built), ..Allocating::new(program, built) };
     let by_name: HashMap<&str, &Function> = program.functions.iter().map(|f| (f.name.as_str(), f)).collect();
-    let handles: HashSet<&str> =
-        program.structs.iter().filter(|def| def.shared).map(|def| def.name.as_str()).collect();
+    let handles = &allocating.handles;
     let structs: HashMap<String, &[(String, Type)]> =
         program.structs.iter().map(|def| (def.name.clone(), def.fields.as_slice())).collect();
     let callers = loops::callers_in_loops(program);
@@ -119,14 +128,14 @@ pub fn costs_without(program: &Program, unmade: &Unmade) -> Vec<Finding> {
     for function in program.functions.iter().filter(|function| is_own(function)) {
         let depths = loops::depths(function);
         let mut found: Vec<(Span, Cost, usize)> =
-            flow::copies(function, (&by_name, &handles, &structs), &depths);
-        let every_time = flow::every_time(function, (&by_name, &handles, &structs));
+            flow::copies(function, (&by_name, handles, &structs), &depths);
+        let every_time = flow::every_time(function, (&by_name, handles, &structs));
         for (block_at, (block, depth)) in function.blocks.iter().zip(&depths).enumerate() {
             for (at, inst) in block.insts.iter().enumerate() {
-                if never_made(unmade, function, (block_at, at)) {
+                if built.never_makes(function, (block_at, at)) {
                     continue;
                 }
-                let what = allocation(function, &inst.kind, (&library_allocates, &handles));
+                let what = allocation(function, &inst.kind, &allocating);
                 found.extend(what.map(|what| (inst.span, Cost::Allocation { what }, *depth)));
             }
         }
@@ -238,9 +247,32 @@ fn insts(function: &Function) -> impl Iterator<Item = &InstKind> {
     function.blocks.iter().flat_map(|block| &block.insts).map(|inst| &inst.kind)
 }
 
+/// What a program declares that allocates where it's made or called, by name.
+struct Allocating<'p> {
+    /// The standard library's functions that may allocate.
+    library: HashSet<&'p str>,
+    /// The `shared` types, whose values are handles.
+    handles: HashSet<&'p str>,
+    generators: HashSet<&'p str>,
+    /// See [`Built::blocks`].
+    blocks: HashSet<&'p str>,
+}
+
+impl<'p> Allocating<'p> {
+    /// All of it but what the library's functions may allocate, which is worked out from this.
+    fn new(program: &'p Program, built: &'p Built) -> Allocating<'p> {
+        Allocating {
+            library: HashSet::new(),
+            handles: program.structs.iter().filter(|def| def.shared).map(|def| def.name.as_str()).collect(),
+            generators: program.generators.iter().map(|def| def.name.as_str()).collect(),
+            blocks: built.blocks.iter().map(String::as_str).collect(),
+        }
+    }
+}
+
 /// The standard library's functions that may allocate, or call one that does.
-fn library_allocating<'p>(program: &'p Program, unmade: &Unmade) -> HashSet<&'p str> {
-    let none = HashSet::new();
+fn library_allocating<'p>(program: &'p Program, built: &Built) -> HashSet<&'p str> {
+    let allocating = Allocating::new(program, built);
     let library: Vec<&Function> = program.functions.iter().filter(|function| !is_own(function)).collect();
     let mut found: HashSet<&str> = HashSet::new();
     for function in &library {
@@ -248,7 +280,7 @@ fn library_allocating<'p>(program: &'p Program, unmade: &Unmade) -> HashSet<&'p 
             block.insts.iter().enumerate().map(move |(at, inst)| ((block_at, at), &inst.kind))
         });
         if allocates.any(|(at, kind)| {
-            !never_made(unmade, function, at) && allocation(function, kind, (&none, &none)).is_some()
+            !built.never_makes(function, at) && allocation(function, kind, &allocating).is_some()
         }) {
             found.insert(&function.name);
         }
@@ -282,12 +314,8 @@ const GROWS: [&str; 7] = ["append", "insert", "extend", "add", "update", "set", 
 /// block: one more name for an item, one taken out of where it was, or a single character.
 fn gives_what_is_there(function: &Function, name: &str, args: &[Operand]) -> bool {
     match name {
-        "str.char_at_byte" | "Table.at_slot" | "list.pop" | "dict.pop" | "max" | "min" => true,
-        // By a key that's a number only the best so far is kept, not a list of every key.
-        "max.key" | "min.key" => matches!(
-            args.get(1).and_then(|key| function.type_of(key)),
-            Some(Type::Arrow(_, gives)) if matches!(*gives, Type::Int | Type::Float | Type::Bool | Type::Sized(_))
-        ),
+        "str.char_at_byte" | "Table.at_slot" | "list.pop" | "dict.pop" | "max" | "min" | "max.key"
+        | "min.key" => true,
         // Any of these given what it would make is one more name for it, until one changes.
         "list" | "parallel" => {
             matches!(args.first().and_then(|given| function.type_of(given)), Some(Type::List(_)))
@@ -298,21 +326,32 @@ fn gives_what_is_there(function: &Function, name: &str, args: &[Operand]) -> boo
     }
 }
 
+/// Whether a `key=` gives a number.
+fn gives_a_number(function: &Function, key: Option<&Operand>) -> bool {
+    matches!(
+        key.and_then(|key| function.type_of(key)),
+        Some(Type::Arrow(_, gives)) if matches!(*gives, Type::Int | Type::Float | Type::Bool | Type::Sized(_))
+    )
+}
+
 /// What an instruction may allocate, in a few words.
-fn allocation(
-    function: &Function,
-    inst: &InstKind,
-    (library, handles): (&HashSet<&str>, &HashSet<&str>),
-) -> Option<String> {
+fn allocation(function: &Function, inst: &InstKind, known: &Allocating<'_>) -> Option<String> {
     let of = |id: &crate::LocalId| function.locals.get(id.0).map(|local| &local.ty);
     match inst {
-        InstKind::Make { type_name, .. } if handles.contains(type_name.as_str()) => {
+        InstKind::Make { type_name, .. } if known.handles.contains(type_name.as_str()) => {
             // `shared T` is made as a hidden `Shared__[T]`.
             let held = type_name.strip_prefix(fennec_syntax::SHARED_DECLARATION);
             match held.and_then(|held| held.strip_prefix('[')?.strip_suffix(']')) {
                 Some(held) => Some(format!("this `shared {held}`")),
                 None => Some(format!("this `shared` {type_name}")),
             }
+        }
+        InstKind::Make { type_name, .. } if known.blocks.contains(type_name.as_str()) => {
+            Some(format!("this `{type_name}`, which can hold another,"))
+        }
+        // A generator's function only makes its block: the call to it is what a program can change.
+        InstKind::Call { function: callee, .. } if known.generators.contains(callee.as_str()) => {
+            Some("this generator".to_owned())
         }
         InstKind::MakeList { .. } | InstKind::ConstantList { .. } => Some("this list".to_owned()),
         InstKind::MakeSet { .. } => Some("this set".to_owned()),
@@ -326,9 +365,11 @@ fn allocation(
         InstKind::Binary { dest, op: BinOp::Add, .. } if of(dest).is_some_and(on_the_heap) => {
             Some(format!("joining these to make a {}", of(dest)?))
         }
-        InstKind::Slice { dest, .. } if matches!(of(dest), Some(Type::List(_))) => {
-            Some("this slice of a list".to_owned())
-        }
+        InstKind::Slice { dest, .. } => match of(dest) {
+            Some(Type::List(_)) => Some("this slice of a list".to_owned()),
+            Some(Type::Bytes) => Some("this slice of bytes".to_owned()),
+            _ => None,
+        },
         InstKind::Builtin { name, changes: true, .. }
             if GROWS.contains(&name.rsplit('.').next().unwrap_or(name)) =>
         {
@@ -338,6 +379,12 @@ fn allocation(
         InstKind::Builtin { name, .. } if name == "intrinsics.text_part" => {
             Some("this part of a split".to_owned())
         }
+        // By a key that's a number only the best so far is kept, not a list of every key.
+        InstKind::Builtin { name, args, .. }
+            if matches!(name.as_str(), "max.key" | "min.key") && !gives_a_number(function, args.get(1)) =>
+        {
+            Some(format!("the list of keys `{}` compares", name.trim_end_matches(".key")))
+        }
         InstKind::Builtin { dest: Some(dest), name, args, .. }
             if of(dest).is_some_and(on_the_heap) && !gives_what_is_there(function, name, args) =>
         {
@@ -345,7 +392,7 @@ fn allocation(
             let written = name.strip_suffix(".key").unwrap_or(name);
             Some(format!("what `{written}` gives back"))
         }
-        InstKind::Call { function: callee, .. } if library.contains(callee.as_str()) => {
+        InstKind::Call { function: callee, .. } if known.library.contains(callee.as_str()) => {
             let shown = shown_name(callee);
             // One the library keeps to itself, as what `<` calls on two lists, isn't a name the
             // program has written.

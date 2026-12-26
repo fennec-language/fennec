@@ -1,0 +1,16 @@
+# A failure is let through in a `@hot` function, though what it fails with is made as it fails.
+error Spent:
+    left: int
+
+@hot
+def spend(ref left: int, cost: int) fails Spent:
+    if cost > left:
+        fail Spent(left)
+    left -= cost
+
+def main(stdout: Stdout):
+    mut left = 5
+    for cost in [3, 4, 2]:
+        spend(ref left, cost) except why:
+            stdout.print("too much:", why)
+    stdout.print(left)

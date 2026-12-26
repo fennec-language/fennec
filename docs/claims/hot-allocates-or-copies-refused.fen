@@ -19,8 +19,42 @@ def snapshot(ref counts: list[int]) -> int:
         count += 5
     return len(held)
 
+struct Link:
+    value: int
+    next: Link?
+
+def counted(count: int) -> Iterator[int]:
+    for at in range(count):
+        yield at
+
+@hot
+def linked(value: int) -> int:
+    # error: this `Link`, which can hold another, may allocate in `@hot` `linked`
+    made = Link(value, None)
+    return made.value
+
+@hot
+def pairs(count: int) -> int:
+    mut found = 0
+    for a in counted(count):
+        # error: this generator may allocate in `@hot` `pairs`
+        for b in counted(a):
+            found += b
+    return found
+
+@hot
+def rest(data: bytes) -> int:
+    # error: this slice of bytes may allocate in `@hot` `rest`
+    return len(data[2:])
+
+@hot
+def longest_name(ids: list[int]) -> int:
+    # error: the list of keys `max` compares may allocate in `@hot` `longest_name`
+    return max(ids, key=(id) => str(id))
+
 def main(stdout: Stdout):
     mut units = [Unit(tags=[])]
     tick(ref units)
     mut counts = [1]
     stdout.print(units, snapshot(ref counts), counts)
+    stdout.print(linked(1), pairs(3), rest(bytes([1, 2, 3])), longest_name([1, 2]))

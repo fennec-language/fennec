@@ -178,8 +178,9 @@ impl<'m> Inputs<'m> {
                 let float = self.simpler_for(&plain("float"))?;
                 format!("{start}    for simpler in {float}(float(value)):\n        options.append(f32(simpler))\n    return options\n")
             }
-            // Empty, then each letter left out in turn, then each as an `a`.
-            ("str", []) => "    if len(value) == 0:\n        return []\n    mut options: list[str] = [\"\"]\n    for skip in range(len(value)):\n        options.append(value[:skip] + value[skip + 1:])\n    for at in range(len(value)):\n        if value[at] != \"a\":\n            options.append(value[:at] + \"a\" + value[at + 1:])\n    return options\n".to_owned(),
+            // Empty, then each letter left out in turn, then each as an `a`, a capital as an `A`, and
+            // one that isn't ASCII as an `é`.
+            ("str", []) => "    if len(value) == 0:\n        return []\n    mut options: list[str] = [\"\"]\n    for skip in range(len(value)):\n        options.append(value[:skip] + value[skip + 1:])\n    for at in range(len(value)):\n        if value[at] != \"a\":\n            options.append(value[:at] + \"a\" + value[at + 1:])\n        plain = \"A\" if \"A\" <= value[at] <= \"Z\" else \"é\" if value[at] > \"~\" else \"a\"\n        if value[at] != plain and plain != \"a\":\n            options.append(value[:at] + plain + value[at + 1:])\n    return options\n".to_owned(),
             ("bytes", []) => {
                 let list = self.simpler_for(&TypeExpr { name: "list".to_owned(), args: vec![plain("int")], ..ty.clone() })?;
                 format!("{start}    for simpler in {list}([item for item in value]):\n        options.append(bytes(simpler))\n    return options\n")
@@ -350,7 +351,9 @@ impl<'m> Inputs<'m> {
             ("i32", []) => sized("i32", "-2147483648", "2147483647", (2001, 1000)),
             ("u64", []) => sized("u64", "0", "9223372036854775807", (2001, 0)),
             ("bool", []) => "    return fennec_test_random(ref state, 2) == 0\n".to_owned(),
-            ("str", []) => "    letters = \"abcdefghijklmnopqrstuvwxyz\"\n    mut text = \"\"\n    for _ in range(fennec_test_length(ref state, depth)):\n        text += letters[fennec_test_random(ref state, 26)]\n    return text\n".to_owned(),
+            // Mostly small letters, with a capital, a space and a letter that isn't ASCII among them:
+            // what breaks `text.split(" ")`, `lower()`, and counting letters as bytes.
+            ("str", []) => format!("    small = \"abcdefghijklmnopqrstuvwxyz\"\n    other = \"éñßøλж日\"\n    mut text = \"\"\n{EACH}        kind = fennec_test_random(ref state, 10)\n        letter = small[fennec_test_random(ref state, 26)]\n        if kind < 7:\n            text += letter\n        elif kind == 7:\n            text += letter.upper()\n        elif kind == 8:\n            text += \" \"\n        else:\n            text += other[fennec_test_random(ref state, 7)]\n    return text\n"),
             ("bytes", []) => format!("    mut items: list[int] = []\n{EACH}        items.append(fennec_test_random(ref state, 256))\n    return bytes(items)\n"),
             ("list", [item]) => {
                 let item = self.function_for(item)?;

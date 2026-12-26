@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::keys::Key;
+use fennec_build::{Alongside, alongside};
 use fennec_check::Type;
 use fennec_ir::facts::{Facts, Range};
 use fennec_ir::{
@@ -6157,14 +6158,14 @@ pub(crate) fn whole_keeping<'p>(
     // What needs only the program is worked out on threads of its own beside the rest, each giving
     // what it would on its own. A panic in one is the build's, as it would be on this thread.
     let whole = std::thread::scope(|scope| {
-        let signs = scope.spawn(|| crate::signs::non_negative(program));
-        let builders = scope.spawn(|| crate::builders::builders(program, &functions));
-        let tasks = scope.spawn(|| {
+        let signs = alongside(scope, || crate::signs::non_negative(program));
+        let builders = alongside(scope, || crate::builders::builders(program, &functions));
+        let tasks = alongside(scope, || {
             let tasks = crate::ticks::tasks(program, &functions);
             let recurring = crate::ticks::recurring(program, &functions, &tasks);
             (tasks, recurring)
         });
-        let layouts = scope.spawn(|| crate::layouts_of(program).ok());
+        let layouts = alongside(scope, || crate::layouts_of(program).ok());
         let changes = |callee: &str| functions.get(callee).map_or_else(Vec::new, |f| f.mut_params.clone());
         let kept = parameters_kept(&functions);
         let keeps = |callee: &str, at: usize| {
@@ -6213,7 +6214,7 @@ pub(crate) fn whole_keeping<'p>(
             can_fail.extend(def.abandon.as_deref());
         }
         let (settles, lengths) = std::thread::scope(|inner| {
-            let lengths = inner.spawn(|| summarized(&functions, &analyses, Tracked::Lengths));
+            let lengths = alongside(inner, || summarized(&functions, &analyses, Tracked::Lengths));
             (summarized(&functions, &analyses, Tracked::Owners), joined(lengths))
         });
         let under_locks = crate::rollback::changing_under_locks(&functions);
@@ -6270,7 +6271,7 @@ type Found<'p> = (&'p str, std::sync::Arc<Analysis>, Option<(Key, Key)>, bool);
 type Keys<'p> = (HashMap<&'p str, Key>, HashMap<&'p str, Key>);
 
 /// What a thread of [`whole`]'s gave, or its panic, carried on in this thread.
-fn joined<T>(thread: std::thread::ScopedJoinHandle<'_, T>) -> T {
+fn joined<T>(thread: Alongside<'_, T>) -> T {
     thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
@@ -6356,7 +6357,7 @@ fn analyzed<'p>(
     let found: Vec<Found<'p>> = std::thread::scope(|scope| {
         let parts: Vec<_> = (0..threads)
             .map(|_| {
-                scope.spawn(|| {
+                alongside(scope, || {
                     let mut mine = Vec::new();
                     loop {
                         let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

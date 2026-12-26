@@ -856,7 +856,9 @@ mod unix {
             match listener.accept() {
                 Ok((stream, _)) => {
                     let state = Arc::clone(state);
-                    std::thread::spawn(move || answer(stream, &state, REQUEST_WAIT));
+                    // With no thread to answer on, the connection closes, and the command that
+                    // asked does the work itself.
+                    drop(std::thread::Builder::new().spawn(move || answer(stream, &state, REQUEST_WAIT)));
                 }
                 Err(err) if err.kind() == ErrorKind::WouldBlock => {
                     let done = {
@@ -1117,14 +1119,14 @@ mod unix {
     ) -> Option<std::thread::JoinHandle<()>> {
         let mut watched = client.try_clone().ok()?;
         let running = Arc::clone(running);
-        let watching = std::thread::spawn(move || {
+        let watching = std::thread::Builder::new().spawn(move || {
             let mut sent = [0; 64];
             while matches!(watched.read(&mut sent), Ok(1..)) {}
             if running.load(Ordering::Relaxed) {
                 stop();
             }
         });
-        Some(watching)
+        watching.ok()
     }
 
     /// Runs `run` with standard output and error going to files beside `printed`, or both to one

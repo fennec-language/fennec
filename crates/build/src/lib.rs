@@ -9,6 +9,7 @@
 // emits, or the order it checks in, differ from run to run. Iterate a sorted copy or a BTreeMap.
 #![deny(clippy::iter_over_hash_type)]
 
+mod alongside;
 mod cache;
 mod cancel;
 mod changes;
@@ -22,6 +23,7 @@ mod tree;
 mod unsaved;
 mod verdict;
 
+pub use alongside::{Alongside, alongside};
 pub use cache::{
     CLEANUP_EVERY, Cache, Cleanup, DEFAULT_CAP, FOLDER, HOLDS, KEPT_RECENT, RUN_PREFIX, UNUSED_BUILD,
     VERSION, set_time,

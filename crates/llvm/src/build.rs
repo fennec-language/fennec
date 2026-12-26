@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 
-use fennec_build::Cache;
+use fennec_build::{Cache, alongside};
 
 use crate::emit::Unit;
 
@@ -574,7 +574,7 @@ pub fn compile_whole(
         let quick: Vec<_> = apart
             .iter()
             .map(|(at, unit)| {
-                scope.spawn(move || one(tools, &unit.text, work, &format!("f{at}"), Way::Quickly))
+                alongside(scope, move || one(tools, &unit.text, work, &format!("f{at}"), Way::Quickly))
             })
             .collect();
         let mut objects = vec![Object::Bytes(whole_object(tools, &inputs, &kept, work, runtime)?)];
@@ -633,7 +633,7 @@ fn linked(
     let failed: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..workers().min(LINKING_AT_ONCE).min(groups.len()) {
-            scope.spawn(|| {
+            alongside(scope, || {
                 loop {
                     let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some((group, output)) = groups.get(at) else { return };
@@ -898,9 +898,9 @@ pub fn compile(
     // The entry is made fresh each build and needs nothing of the functions, so it's compiled
     // beside them rather than after.
     let entry = std::thread::scope(|scope| {
-        let entry = scope.spawn(|| one(tools, entry, work, "entry", Way::AsWritten));
+        let entry = alongside(scope, || one(tools, entry, work, "entry", Way::AsWritten));
         for _ in 0..threads.saturating_sub(1).max(1) {
-            scope.spawn(|| {
+            alongside(scope, || {
                 loop {
                     // A build asked to stop compiles nothing more (`fennec_build::cancel`).
                     if fennec_build::cancelled() {

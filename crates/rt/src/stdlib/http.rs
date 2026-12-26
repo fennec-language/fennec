@@ -8,8 +8,8 @@ use std::net::TcpStream;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use super::net::SecureStream;
 use super::net::{Failure, TlsServer, Waits, Wanted, connected_until, parked_out_on};
+use super::net::{SecureStream, Timed};
 
 /// How many redirects a request follows.
 const MOST_REDIRECTS: usize = 10;
@@ -310,7 +310,11 @@ fn once<'h>(
         opened_parked(url, deadline, timeout)?
     } else {
         let tcp = connect(url, deadline, timeout)?;
-        if url.secure { secured(tcp, &url.host, deadline, timeout, None)? } else { Stream::Plain(tcp) }
+        if url.secure {
+            secured(tcp, &url.host, deadline, timeout, None)?
+        } else {
+            Stream::Plain(Timed::new(tcp))
+        }
     };
     // A caller's `host` stands in for the URL's, as its `user-agent` and `accept` do for the
     // client's own, so a request has one either way. How the body's framed and whether the
@@ -384,7 +388,7 @@ fn opened_parked(url: &Url, deadline: Instant, timeout: Duration) -> Result<Stre
     // A request is its head and then its body, two writes, and each goes out at once: see `connect`.
     let _ = tcp.set_nodelay(true);
     if !url.secure {
-        return Ok(Stream::Plain(tcp));
+        return Ok(Stream::Plain(Timed::new(tcp)));
     }
     let mut waits = |socket: &TcpStream, wanted: Wanted| parked_out_on(socket, wanted, deadline);
     secured(tcp, &url.host, deadline, timeout, Some(&mut waits))
@@ -404,6 +408,9 @@ fn connect(url: &Url, deadline: Instant, timeout: Duration) -> Result<TcpStream,
 /// A connection with TLS over it.
 trait Secure: Read + Write + Send {
     fn tcp(&self) -> &TcpStream;
+
+    /// Has what it reads and writes from here on be over by `by`: see `Timed`.
+    fn be_done_by(&mut self, by: Instant);
 
     /// Whether it has something of its own to send before it can read any more.
     fn wants_write(&self) -> bool {
@@ -482,15 +489,23 @@ fn secured(
 
 /// A connection a request goes over.
 enum Stream {
-    Plain(TcpStream),
+    Plain(Timed),
     Secure(Box<dyn Secure>),
 }
 
 impl Stream {
     fn tcp(&self) -> &TcpStream {
         match self {
-            Stream::Plain(tcp) => tcp,
+            Stream::Plain(tcp) => tcp.socket(),
             Stream::Secure(stream) => stream.tcp(),
+        }
+    }
+
+    /// Has what it reads and writes from here on be over by `by`: see `Timed`.
+    fn be_done_by(&mut self, by: Instant) {
+        match self {
+            Stream::Plain(tcp) => tcp.be_done_by(Some(by)),
+            Stream::Secure(stream) => stream.be_done_by(by),
         }
     }
 
@@ -506,12 +521,11 @@ impl Stream {
         cut_off: &mut bool,
         parks: bool,
     ) -> Result<usize, Failure> {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
+        if deadline <= Instant::now() {
             return Err(Failure::TimedOut(timeout));
         }
         if !parks {
-            self.tcp().set_read_timeout(Some(left)).map_err(|error| Failure::of(&error, Some(timeout)))?;
+            self.be_done_by(deadline);
         }
         let read = loop {
             let read = match self {
@@ -550,14 +564,13 @@ impl Stream {
         parks: bool,
     ) -> Result<(), Failure> {
         crate::stdlib::net::wrote_to_a_connection();
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
+        if deadline <= Instant::now() {
             return Err(Failure::TimedOut(timeout));
         }
         if parks {
             return self.write_all_parking(data, (deadline, timeout));
         }
-        self.tcp().set_write_timeout(Some(left)).map_err(|error| Failure::of(&error, Some(timeout)))?;
+        self.be_done_by(deadline);
         let wrote = match self {
             Stream::Plain(tcp) => tcp.write_all(data).and_then(|()| tcp.flush()),
             Stream::Secure(stream) => stream.write_all(data).and_then(|()| stream.flush()),
@@ -893,12 +906,18 @@ pub(crate) mod tls {
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
     use rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection, StreamOwned};
 
-    use super::super::net::{Failure, SecureStream, ServerSession, TlsServer, Transport, Waits, Wanted};
+    use super::super::net::{
+        Failure, SecureStream, ServerSession, Timed, TlsServer, Transport, Waits, Wanted,
+    };
     use super::{Secure, failure_of};
 
-    impl Secure for StreamOwned<ClientConnection, TcpStream> {
+    impl Secure for StreamOwned<ClientConnection, Timed> {
         fn tcp(&self) -> &TcpStream {
-            &self.sock
+            self.sock.socket()
+        }
+
+        fn be_done_by(&mut self, by: Instant) {
+            self.sock.be_done_by(Some(by));
         }
 
         fn wants_write(&self) -> bool {
@@ -907,8 +926,8 @@ pub(crate) mod tls {
 
         fn say_closing(&mut self) {
             // One that blocks is made not to, as it's closed right after.
-            if self.sock.set_nonblocking(true).is_ok() {
-                say_closing(&mut self.conn, &mut self.sock);
+            if self.sock.socket().set_nonblocking(true).is_ok() {
+                say_closing(&mut self.conn, self.sock.socket_mut());
             }
         }
     }
@@ -1014,13 +1033,13 @@ pub(crate) mod tls {
 
     /// A TLS connection read through a buffer. It's only ever seen as a `SecureStream`, so a
     /// program that never asks for TLS links none of this.
-    struct Buffered<C>(BufReader<StreamOwned<C, TcpStream>>)
+    struct Buffered<C>(BufReader<StreamOwned<C, Timed>>)
     where
-        StreamOwned<C, TcpStream>: Read + Write;
+        StreamOwned<C, Timed>: Read + Write;
 
     impl<C> Read for Buffered<C>
     where
-        StreamOwned<C, TcpStream>: Read + Write,
+        StreamOwned<C, Timed>: Read + Write,
     {
         fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
             self.0.read(into)
@@ -1029,7 +1048,7 @@ pub(crate) mod tls {
 
     impl<C> BufRead for Buffered<C>
     where
-        StreamOwned<C, TcpStream>: Read + Write,
+        StreamOwned<C, Timed>: Read + Write,
     {
         fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
             self.0.fill_buf()
@@ -1042,22 +1061,26 @@ pub(crate) mod tls {
 
     impl<C: Send> SecureStream for Buffered<C>
     where
-        StreamOwned<C, TcpStream>: Read + Write,
+        StreamOwned<C, Timed>: Read + Write,
         C: std::ops::DerefMut<Target = rustls::ConnectionCommon<<C as Handshaking>::Data>> + Handshaking,
     {
         fn socket(&self) -> &TcpStream {
-            &self.0.get_ref().sock
+            self.0.get_ref().sock.socket()
+        }
+
+        fn be_done_by(&mut self, by: Option<Instant>) {
+            self.0.get_mut().sock.be_done_by(by);
         }
 
         fn say_closing(&mut self) {
             let StreamOwned { conn, sock } = self.0.get_mut();
-            say_closing(conn, sock);
+            say_closing(conn, sock.socket_mut());
         }
     }
 
     impl<C> Write for Buffered<C>
     where
-        StreamOwned<C, TcpStream>: Read + Write,
+        StreamOwned<C, Timed>: Read + Write,
     {
         fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
             self.0.get_mut().write(data)
@@ -1129,7 +1152,7 @@ pub(crate) mod tls {
                 Some(waits) => connection = shake_hands_waiting(connection, &mut tcp, timeout, waits)?,
                 None => shake_hands(&mut connection, &mut tcp, (Instant::now() + timeout, timeout))?,
             }
-            Ok(Box::new(Buffered(BufReader::new(StreamOwned::new(connection, tcp)))))
+            Ok(Box::new(Buffered(BufReader::new(StreamOwned::new(connection, Timed::new(tcp))))))
         }
     }
 
@@ -1404,7 +1427,7 @@ pub(crate) mod tls {
             Some(waits) => connection = shake_hands_waiting(connection, &mut tcp, timeout, waits)?,
             None => shake_hands(&mut connection, &mut tcp, (Instant::now() + timeout, timeout))?,
         }
-        Ok(Box::new(Buffered(BufReader::new(StreamOwned::new(connection, tcp)))))
+        Ok(Box::new(Buffered(BufReader::new(StreamOwned::new(connection, Timed::new(tcp))))))
     }
 
     /// A TCP connection with TLS over it, with its handshake done.
@@ -1422,10 +1445,10 @@ pub(crate) mod tls {
         let mut tcp = tcp;
         if let Some(waits) = waits {
             let connection = shake_hands_waiting(connection, &mut tcp, timeout, waits)?;
-            return Ok(Box::new(StreamOwned::new(connection, tcp)));
+            return Ok(Box::new(StreamOwned::new(connection, Timed::new(tcp))));
         }
         shake_hands(&mut connection, &mut tcp, (deadline, timeout))?;
-        Ok(Box::new(StreamOwned::new(connection, tcp)))
+        Ok(Box::new(StreamOwned::new(connection, Timed::new(tcp))))
     }
 }
 
@@ -1464,6 +1487,8 @@ mod tests {
         fn tcp(&self) -> &std::net::TcpStream {
             &self.tcp
         }
+
+        fn be_done_by(&mut self, _by: std::time::Instant) {}
     }
 
     /// An answer that lasts until the connection closes has only the closing to say it's whole, and
@@ -1526,6 +1551,8 @@ mod tests {
         fn tcp(&self) -> &std::net::TcpStream {
             &self.tcp
         }
+
+        fn be_done_by(&mut self, _by: std::time::Instant) {}
     }
 
     /// A response's status and headers, or why they couldn't be read.

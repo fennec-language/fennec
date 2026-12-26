@@ -245,6 +245,29 @@ thread_local! {
     static PASSED_UP: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// What a recording logs under a range: the round a `break` in another kept from starting.
+const KEPT_BACK: &str = "kept back";
+
+/// `fennec_unbroken()`: what a loop's rounds find where a `break` says so, before one has: 0, and in
+/// a replay something else, so each round asks `round_kept_back` before it starts.
+pub extern "C" fn unbroken() -> i64 {
+    i64::from(crate::replay::replaying()) * 2
+}
+
+/// `fennec_round_kept_back(at)`: whether the round at `at` doesn't start, as another has ended the
+/// loop with `break`, and 1 if so. Which rounds had started by then hangs on timing, so a
+/// recording logs each range's first that hadn't, under the range, and a replay keeps back those.
+#[cold]
+pub extern "C" fn round_kept_back(at: i64) -> i64 {
+    let at = at.cast_unsigned();
+    let Some(range) = crate::replay::running_name() else { return 1 };
+    if !crate::replay::replaying() {
+        crate::replay::log_numbers(&range, KEPT_BACK, &[at]);
+        return 1;
+    }
+    i64::from(crate::replay::logged_as(&range, KEPT_BACK, &[at]))
+}
+
 /// `fennec_parallel_failure()`: the value of the failure the last `parallel` call on this thread
 /// gave back 2 for, the caller's own.
 pub extern "C" fn parallel_failure() -> i64 {

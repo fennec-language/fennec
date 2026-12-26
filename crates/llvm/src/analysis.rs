@@ -43,6 +43,9 @@ pub(crate) struct Analysis {
     /// How many instructions read and write each local.
     reads: Vec<u32>,
     writes: Vec<u32>,
+    /// Locals of a generator that only its going on gives a value, each time out of the slot that
+    /// keeps it: one place the generator goes on from runs in a call, so it's one value there.
+    given_back: HashSet<usize>,
     /// Locals whose value something else can come to hold: copied from, or passed to a call.
     shared: HashSet<usize>,
     /// Lists changed here, by an index or an append.
@@ -199,6 +202,7 @@ impl Analysis {
             length_of,
             reads,
             writes,
+            given_back,
             shared,
             changed,
             maybe_marked,
@@ -255,6 +259,7 @@ impl Analysis {
         hash_map(length_of, state);
         reads.hash(state);
         writes.hash(state);
+        hash_set(given_back, state);
         hash_set(shared, state);
         hash_set(changed, state);
         hash_set(maybe_marked, state);
@@ -631,9 +636,15 @@ fn count_uses(
     known: &mut Analysis,
 ) -> HashSet<usize> {
     let mut grown = HashSet::new();
+    let mut given_back: HashMap<usize, u32> = HashMap::new();
     for block in &function.blocks {
         for inst in &block.insts {
             let (mut reads, mut writes) = (Vec::new(), Vec::new());
+            if let InstKind::GetSlot { dest, generator: Operand::Local(LocalId(0)), slot } = &inst.kind
+                && *slot >= fennec_ir::slot::LOCALS
+            {
+                *given_back.entry(dest.0).or_default() += 1;
+            }
             visit(&inst.kind, |operand| reads.push(operand.clone()), |local| writes.push(local));
             // Letting go of what a local holds at a lock's edge (`shared.drop`) isn't a use of it:
             // a local that only borrows owns nothing to let go of, so it can still borrow.
@@ -687,6 +698,12 @@ fn count_uses(
             && let Some(held) = known.reads.get_mut(local.0)
         {
             *held += 1;
+        }
+    }
+    #[expect(clippy::iter_over_hash_type, reason = "each goes in a set of its own")]
+    for (local, times) in given_back {
+        if known.writes.get(local) == Some(&times) {
+            known.given_back.insert(local);
         }
     }
     grown
@@ -3278,7 +3295,9 @@ fn find_path_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
     let steady = |operand: &Operand, known: &Analysis| match operand {
         // A number or a string written out: a list's position, or a dict's key.
         Operand::Int(_) | Operand::Str(_) => true,
-        Operand::Local(local) => known.writes.get(local.0).copied().unwrap_or(0) <= 1,
+        Operand::Local(local) => {
+            known.writes.get(local.0).copied().unwrap_or(0) <= 1 || known.given_back.contains(&local.0)
+        }
         _ => false,
     };
     // A lock's handle is a root only when the lock saves what it changes: the take asks its log.
@@ -4985,6 +5004,7 @@ impl Analysis {
             length_of: HashMap::new(),
             reads: vec![0; count],
             writes: vec![0; count],
+            given_back: HashSet::new(),
             shared: HashSet::new(),
             changed: HashSet::new(),
             maybe_marked: HashSet::new(),
@@ -5080,7 +5100,8 @@ impl Analysis {
         measured == list.0 || self.aliases.get(&measured) == Some(&list)
     }
 
-    /// Whether a local holds the one value it was given wherever it's read: written at most once,
+    /// Whether a local holds the one value it was given wherever it's read: written at most once (or
+    /// only as a generator goes on, see `given_back`),
     /// and never given by `ref` to a call, which changes it where it lies with no write of its own
     /// to count. "Nothing writes it again" alone isn't that: a slice read where it lies then read
     /// the text a call had changed, or past an end a call had moved (#2776). A `ref` parameter arrives
@@ -5089,7 +5110,7 @@ impl Analysis {
     pub(crate) fn stays_as_given(&self, function: &Function, local: LocalId) -> bool {
         let writes = self.writes.get(local.0).copied().unwrap_or(2);
         let given = u32::from(function.mut_params.contains(&local.0));
-        writes + given <= 1 && !self.given_mut.contains(&local.0)
+        (writes + given <= 1 || self.given_back.contains(&local.0)) && !self.given_mut.contains(&local.0)
     }
 
     /// Whether reading `from` is the only thing that ever reads what it holds, so a copy can
@@ -7357,6 +7378,7 @@ fennec_syntax::codec_fields!(Analysis {
     length_of,
     reads,
     writes,
+    given_back,
     shared,
     changed,
     maybe_marked,

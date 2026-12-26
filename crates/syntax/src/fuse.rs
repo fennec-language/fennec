@@ -573,8 +573,11 @@ fn can_copy(body: &[Stmt], locals: &mut Vec<String>) -> bool {
     })
 }
 
+/// The names an assignment gives. One that starts with `.` is the checker's, left where a `ref` name
+/// was for what it knows from there: nothing holds it, and it keeps its name, which says so.
 fn target_names(target: &Expr, locals: &mut Vec<String>) {
     match &target.kind {
+        ExprKind::Name(name) if name.starts_with('.') => {}
         ExprKind::Name(name) => locals.push(name.clone()),
         ExprKind::Tuple(items) => {
             for item in items {

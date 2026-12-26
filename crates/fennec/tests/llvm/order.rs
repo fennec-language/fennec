@@ -49,6 +49,20 @@ fn a_generator_stops_before_a_chain_of_comparisons() -> std::io::Result<()> {
     )
 }
 
+/// A generator with `ref` names of different types is one a loop can run in place: what's left where
+/// each name was took one name in the loop, so `main` had an `int` where a struct went and didn't build.
+#[test]
+fn a_loop_runs_a_generator_with_ref_names_of_its_own() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "refs_in_a_generator",
+        include_str!("../fixtures/refs_in_a_generator.fen"),
+        include_str!("../fixtures/refs_in_a_generator.out"),
+    )
+}
+
 /// A call given a generator works out its arguments left to right, the generator's own too, and the
 /// generator reads the names around it as they were when it was made: what's after it in the call can
 /// change one, as `bump(ref k)` does. The generator's were worked out last when a loop ran its body in

@@ -626,12 +626,33 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("store atomic i64 1, ptr {slot} monotonic, align 8"));
                 Ok(())
             }
-            ("parallel.stopped", [broke]) => {
+            ("parallel.stopped", [broke, at]) => {
                 let slot = self.broke_at(broke)?;
-                let (said, stopped) = (self.temp(), self.temp());
+                let (at, _) = self.operand(at)?;
+                let (said, maybe) = (self.temp(), self.temp());
                 self.line(&format!("{said} = load atomic i64, ptr {slot} monotonic, align 8"));
-                self.line(&format!("{stopped} = icmp ne i64 {said}, 0"));
+                self.line(&format!("{maybe} = icmp ne i64 {said}, 0"));
+                let (checked, ask, asked) =
+                    (self.label("round_checked"), self.label("round_ask"), self.label("round_asked"));
+                self.line(&format!("br label %{checked}"));
+                self.start_block(&checked);
+                self.line(&format!("br i1 {maybe}, label %{ask}, label %{asked}"));
+                self.start_block(&ask);
+                self.declare("declare i64 @fennec_round_kept_back(i64) cold nounwind");
+                let (kept, answer) = (self.temp(), self.temp());
+                self.line(&format!("{kept} = call i64 @fennec_round_kept_back(i64 {at})"));
+                self.line(&format!("{answer} = icmp ne i64 {kept}, 0"));
+                self.line(&format!("br label %{asked}"));
+                self.start_block(&asked);
+                let stopped = self.temp();
+                self.line(&format!("{stopped} = phi i1 [ false, %{checked} ], [ {answer}, %{ask} ]"));
                 self.assign(dest.ok_or("a test no one keeps")?, &stopped)
+            }
+            ("parallel.unbroken", []) => {
+                self.declare("declare i64 @fennec_unbroken() nounwind");
+                let none = self.temp();
+                self.line(&format!("{none} = call i64 @fennec_unbroken()"));
+                self.assign(dest.ok_or("a loop's `break` said nowhere")?, &none)
             }
             ("parallel.serve", [server, task]) => self.parallel_serve(dest, server, task),
             // A comprehension whose items can fail made no list when one failed with a value.

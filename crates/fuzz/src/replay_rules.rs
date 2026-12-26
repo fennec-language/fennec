@@ -1998,11 +1998,11 @@ fn crash_reports(said: &str) -> Option<usize> {
 }
 
 /// Whether `line` is one of the lines under an error saying where it happened: its place, its
-/// source line, and for a crashed task, where it was launched.
+/// source line, the functions it was in, and for a crashed task, where it was launched.
 fn says_where(line: &str) -> bool {
     let line = line.trim_start();
     line.starts_with("--> ")
-        || line.starts_with("= in a task launched ")
+        || ["= in a task launched ", "= in `", "= called from `"].iter().any(|start| line.starts_with(start))
         || line.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start().starts_with('|')
 }
 
@@ -2143,7 +2143,12 @@ mod tests {
             "error: a task crashed: index 99 is out of range for length 4\n{place}  = in a task launched at \
              /w/p.fen:12:17\n"
         );
+        let named = format!(
+            "error: a task crashed: index 99 is out of range for length 4\n{place}  = in `crashing`\n  = called from \
+             `job` at /w/p.fen:20:9\n  = in a task launched at /w/p.fen:12:17\n"
+        );
         assert_eq!(crash_reports(&before), Some(1));
+        assert_eq!(crash_reports(&named), Some(1));
         assert_eq!(crash_reports(&task), Some(1));
         assert_eq!(crash_reports(&format!("{task}{task}")), Some(2));
         assert_eq!(crash_reports(""), Some(0));

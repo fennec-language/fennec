@@ -619,7 +619,7 @@ fn word_in_place_from(
 /// Calls `found` with each place `part`, of one to eight bytes, is in `whole`, in bytes, from the
 /// first at or after byte `start` on, none overlapping the one before: where a `split` on it cuts.
 /// One pass over the words `whole`'s bytes are in, a word at a time to each place `part`'s first
-/// and last bytes are as far apart as they are in it, then whether the rest follows.
+/// byte is, then whether the rest follows, as [`word_in_place`] looks for the first.
 #[expect(
     clippy::inline_always,
     reason = "a whole text's `split` passes a start of 0, which inlined folds away, so it costs what it did before a slice's split shared it"
@@ -635,8 +635,6 @@ fn each_place_of_from(
     let used = whole.get(..length.div_ceil(8)).unwrap_or(whole);
     let mask = if size >= WORD_BYTES { u64::MAX } else { (1 << (size * 8)) - 1 };
     let (part, first) = (part & mask, part & 0xff);
-    let end_shift = (size.saturating_sub(1) % WORD_BYTES) * 8;
-    let last = (part >> end_shift) & 0xff;
     // Where the next one may start: after the last found.
     let mut from = start;
     for (at, word) in used.iter().enumerate() {
@@ -644,10 +642,6 @@ fn each_place_of_from(
         // Each byte that's `first` has its top bit set here, and no other, so a separator of one
         // byte, as most are, needs no second look.
         let mut places = bytes_that_are(word, first);
-        if size > 1 && places != 0 {
-            let next = used.get(at + 1).map_or(0, |next| u64::from_le(*next));
-            places &= bytes_that_are((word >> end_shift) | (next << (64 - end_shift)), last);
-        }
         while places != 0 {
             let byte = usize::try_from(places.trailing_zeros() / 8).unwrap_or(0);
             places &= places - 1;

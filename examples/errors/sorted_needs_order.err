@@ -4,4 +4,4 @@ error: `sorted` compares its items with `<`, but `Color` can't be ordered
 6 |     stdout.print(sorted([Color.Blue, Color.Red], reverse=True))
   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: define `def <(self, other: ...)` for `Color`
+  = help: define `def <(self, other: ...)` for `Color`, or say what to order by, as `key=(item) => item.name` does

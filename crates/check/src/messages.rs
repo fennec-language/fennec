@@ -895,6 +895,9 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
         (Type::Generic(wanted, held), given) if wanted == "Secret" && held.first() == Some(given) => {
             diagnostic.with_help("make a `Secret` of it, as `Secret.of(text)`")
         }
+        (Type::None, given) if given.is_known() => diagnostic.with_help(format!(
+            "what holds only `None` takes nothing else: say what it may hold, as `mut found: list[{given}?] = [None] * 3`"
+        )),
         (wanted, given) if let Some(help) = member_said_first(wanted, given) => diagnostic.with_help(help),
         _ => match another_collection(expected, actual).or_else(|| another_kind(expected, actual)) {
             Some(help) => diagnostic.with_help(help),

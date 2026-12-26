@@ -799,6 +799,7 @@ impl<'a> Loader<'a> {
         self.stack.push(name.to_owned());
         for (wanted, span) in imports {
             let (real, shown) = wanted.place.path(&wanted.module);
+            self.sources.add_import(span, shown.clone());
             self.visit(&wanted.place, &wanted.name, &real, shown, Some(span));
         }
         self.stack.pop();

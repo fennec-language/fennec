@@ -287,7 +287,7 @@ fn run_plan(
         match &outcome.failure {
             None => {
                 if options.verbose {
-                    println!("  ✓ {}{cases}", outcome.name);
+                    println!("  ✓ {}{cases}", fennec_syntax::as_shown(&outcome.name));
                 }
                 let ran = ran_through_llvm.remove(&outcome.name);
                 passing.extend(record_of((&graph, &program, &modules), &outcome.name, ran));
@@ -383,10 +383,11 @@ fn say_failure(
     after_another: bool,
 ) {
     let gap = if after_another { "\n" } else { "" };
+    let name = fennec_syntax::as_shown(&outcome.name);
     if options.before_a_run {
-        eprintln!("{gap}  ✗ {}", outcome.name);
+        eprintln!("{gap}  ✗ {name}");
     } else {
-        println!("{gap}  ✗ {}", outcome.name);
+        println!("{gap}  ✗ {name}");
     }
     eprint!("{}", sources.render(diagnostic));
     // Past a call outside the program's own files, the chain is what runs the test, a property
@@ -404,6 +405,7 @@ fn say_failed(options: Options, failed: &[&str]) {
         return;
     }
     for name in failed {
+        let name = fennec_syntax::as_shown(name);
         if options.before_a_run {
             eprintln!("  ✗ {name}");
         } else {

@@ -183,6 +183,13 @@ fn a_shared_values_fields_change_only_in_a_lock() {
     assert_eq!(problems(&text), ["`account` is `shared`, so it's reached inside a `lock` @ account.total"]);
 }
 
+/// One given as `ref` outside a `lock` is told to change it in one, and not of reading it as well.
+#[test]
+fn a_shared_value_given_as_ref_is_told_once() {
+    let text = "def add(ref total: int, size: int):\n    total += size\n\ndef main():\n    shared total = 0\n    add(ref total, 1)\n";
+    assert_eq!(problems(text), ["`total` is `shared`, so it's changed inside a `lock` @ total"]);
+}
+
 /// A `shared` value holds itself through what's in it too, as a `shared list[Folder]` whose folders
 /// each hold one: it built, and one that held itself was never freed. What a generic type is given
 /// is looked in, and an `Id`, a function that takes a type or a list with nothing `shared` isn't.

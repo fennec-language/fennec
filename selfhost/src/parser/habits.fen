@@ -45,7 +45,10 @@ extend Parser:
         found = self.number_or_quoted_type(expected) else in_type(near, expected) else made(
             near,
             expected,
-        ) else in_case(near, expected) else mark(near, expected)
+        ) else in_case(near, expected) else names(near, expected) else values(
+            near,
+            expected,
+        ) else mark(near, expected)
         if found is not None: return Diagnostic(message=found[0], span=self.span(), help=found[1])
         if not near.goes_on or expected != "the end of the line": return None
         # `mut` and a type may come between: `let mut count`, `final int count`.
@@ -347,6 +350,62 @@ def made(near: Near, expected: str) -> (str, str)?:
         )
     return None
 
+## A value made, made another type or picked, as another language does it.
+def values(near: Near, expected: str) -> (str, str)?:
+    before, here = near.before, near.here
+    line_ends = expected == "the end of the line"
+    if line_ends and here == "{" and before != "" and "A" <= before[0] <= "Z":
+        return (
+            "a value is made with `(` and `)`",
+            f"write `{before}(...)`, with `=` after each field's name, as `{before}(name=\"Ada\")`",
+        )
+    if line_ends and before == ")" and near.goes_on and is_type(near.earlier):
+        return (
+            "a value isn't made another type with brackets before it",
+            f"write the type as a call, as `{near.earlier}(count)`",
+        )
+    if here == "else" and expected in ["`]`", "`}`", "`)`"]:
+        return (
+            "the `if` after a `for` picks which items to keep, with no `else`",
+            "to choose what each becomes, write it in front, as `[x if x > 0 else 0 for x in items]`",
+        )
+    return None
+
+## The names a loop, a `with` or an arrow function gives, written as other languages take them.
+def names(near: Near, expected: str) -> (str, str)?:
+    before, here = near.before, near.here
+    if expected == "a loop variable" and before == "," and (here == "(" or here == "["):
+        return (
+            "a pair inside a pair has one name in a loop",
+            "write `for at, pair in enumerate(pairs):`, then take it apart in the loop, as `x, y = pair`, or read a part, as `pair[0]`",
+        )
+    if expected == "a loop variable" and here == "*":
+        return (
+            "Fennec doesn't unpack with `*`",
+            "name each part, as `for x, y in pairs:`, or give them one name and read its parts, as `pair[1:]`",
+        )
+    if expected == "`in`" and (here == ":" or is_type(before)):
+        return (
+            "a loop's name has no type written on it",
+            "write `for x in items:`: `x` takes its type from the items",
+        )
+    if expected == "a name after `as`" and before == "as" and (here == "(" or here == "["):
+        return (
+            "the names after `as` have no brackets around them",
+            "write `with left, right as x, y:`, or `with split() as x, y:` for one source that lends a pair",
+        )
+    if before == ")" and here == "=>":
+        return (
+            "an arrow function takes names alone, with nothing inside one",
+            "give each value one name and read its parts, as `pair => pair[0]`, or `(at, pair) => pair[0]`",
+        )
+    if before == "for" and (here == "(" or here == "["):
+        return (
+            "a loop's names have no brackets around them",
+            "write `for x in items:`, or `for x, y in pairs:`, and take a pair inside a pair apart in the loop",
+        )
+    return None
+
 ## A mark other languages have, where the parser stopped inside it.
 def mark(near: Near, expected: str) -> (str, str)?:
     line_ends = expected == "the end of the line"
@@ -418,11 +477,6 @@ def mark(near: Near, expected: str) -> (str, str)?:
     if here == "=" and near.line == "assert":
         return "`=` gives a name its value, and `==` compares", "write `==`, as `assert count == 3`"
     if here == "of" and expected == "`in`": return no("of"), "write `for x in items:`"
-    if before == "for" and here == "(":
-        return (
-            "a loop's names have no brackets around them",
-            "write `for x in items:`, or `for x, y in pairs:`, and take a pair inside a pair apart in the loop",
-        )
     if (earlier == "loop" or earlier == "do") and before == ":" and here == "":
         return no(earlier), "write `while True:`, and `break` where it ends"
     return None

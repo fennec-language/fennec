@@ -109,7 +109,7 @@ fn measure_each(
         built(path, name, &executable)?;
         let measured = measure(&executable, counter).map_err(|said| stopped(name, &said))?;
         let before = previous.iter().find(|(old, _)| old == name).map(|(_, measured)| *measured);
-        println!("{}", line(name, measured, before));
+        println!("{}", line(&fennec_syntax::as_shown(name), measured, before));
         now.push((name.clone(), measured));
     }
     Ok(now)

@@ -17,6 +17,8 @@ use crate::span::Span;
 #[derive(Clone, Debug, Default)]
 pub struct Sources {
     files: Vec<File>,
+    /// Each import that loads files of the program or its kits, with a file it loads, by its path.
+    imports: Vec<(Span, String)>,
 }
 
 /// How far apart files start, while there's room for slots: 256 KiB, past nearly any file a
@@ -218,7 +220,7 @@ impl Sources {
         if !rendered.contains(&test) {
             let _ = writeln!(rendered, "{pad} = in {test}");
         }
-        rendered
+        crate::as_shown(&rendered)
     }
 
     /// How a call chain under `failure` starts, as `render_trace` says: the padding that puts
@@ -389,11 +391,24 @@ impl Sources {
         self.file(span).map(|file| (file.path.as_str(), file.text.as_str(), file.base))
     }
 
+    /// Notes that the import at `import` loads the file at `path`.
+    pub fn add_import(&mut self, import: Span, path: String) {
+        self.imports.push((import, path));
+    }
+
+    /// Each import that loads files of the program or its kits, with a file it loads, by its path.
+    pub fn imports(&self) -> impl Iterator<Item = (Span, &str)> {
+        self.imports.iter().map(|(import, path)| (*import, path.as_str()))
+    }
+
     /// Just the files `keep` says, by path, each at the offsets it has here, so spans into them
     /// still point where they did.
     #[must_use]
     pub fn only(&self, keep: &dyn Fn(&str) -> bool) -> Sources {
-        Sources { files: self.files.iter().filter(|file| keep(&file.path)).cloned().collect() }
+        Sources {
+            files: self.files.iter().filter(|file| keep(&file.path)).cloned().collect(),
+            imports: self.imports.clone(),
+        }
     }
 
     /// A file's text and the offset its spans start at, by its path.

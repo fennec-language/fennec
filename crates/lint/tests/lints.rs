@@ -1422,6 +1422,11 @@ fn an_import_nothing_uses_goes() {
 fn a_name_in_an_fstring_or_a_type_is_a_use() {
     assert_eq!(rules("from std.math import PI\n\ndef f() -> str:\n    return f\"{PI}\"\n"), NONE);
     assert_eq!(rules("from std.math import Vec3\n\ndef f(v: Vec3) -> int:\n    return 1\n"), NONE);
+    assert_eq!(
+        rules("from std.math import PI\n\ndef f(at: int) -> str:\n    return f\"PI {at.PI}\"\n"),
+        ["unused-import"],
+        "a text's word and a field are no use"
+    );
     assert_eq!(rules("import std.json\n\ndef f() -> str:\n    return std.json.dumps([1])\n"), NONE);
     assert_eq!(rules("from std import json\n\ndef f() -> str:\n    return json.dumps([1])\n"), NONE);
 }

@@ -403,8 +403,15 @@ struct Lexer:
     ## `:=`, Python's way to name a value inside an expression, at character `start`.
     def walrus(self, start: int) -> Diagnostic:
         mut help = "give the value a name on a line of its own first, then use the name"
+        mut again = False
+        for token in reversed(self.tokens):
+            if token.tok == .Newline: break
+            if token.tok == .Keyword("while"):
+                again = True
         if len(self.tokens) > 0:
             match self.tokens[-1].tok:
+                case .Name(name) if again:
+                    help = f"write `while True:`, with `{name} = ...` as its first line, then an `if` that leaves with `break`"
                 case .Name(name):
                     help = f"give `{name}` its value on a line of its own first, as `{name} = ...`, then use it"
                 case _: pass

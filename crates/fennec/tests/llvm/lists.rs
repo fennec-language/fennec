@@ -3042,3 +3042,84 @@ def main(stdout: Stdout):
     assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
     Ok(())
 }
+
+/// A loop over what's in a place holds it only while it runs: a change to it after the loop copied
+/// it whole when the body changed something beside it, or when the place was in a list or a dict.
+#[test]
+fn a_loop_lets_go_of_what_it_went_through_as_it_ends() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"from std.collections import Table
+
+struct Unit:
+    hp: int
+
+struct World:
+    nums: list[int]
+    units = Table[Unit]()
+    score = 0
+
+def scored(ref world: World, by: int):
+    world.score += by
+
+def filled() -> World:
+    mut world = World(list(range(300)))
+    for n in range(300): _ = world.units.add(Unit(hp=n))
+    return world
+
+struct Shop:
+    names: dict[str, str]
+    sold = 0
+
+def sold(ref shop: Shop, by: int):
+    shop.sold += by
+
+def total(xs: list[int], early: bool) -> int:
+    mut found = 0
+    for x in xs:
+        if early and x == 200: return found
+        found += x
+    return found
+
+def main(stdout: Stdout):
+    mut world = filled()
+    for turn in range(20):
+        for n in world.nums: scored(ref world, n)
+        world.nums.append(turn)
+    stdout.print(world.score, len(world.nums))
+    mut worlds = [filled()]
+    for turn in range(20):
+        for n in worlds[0].nums: worlds[0].score += n
+        worlds[0].nums.append(turn)
+        for unit in worlds[0].units: worlds[0].score += unit.hp
+        _ = worlds[0].units.add(Unit(hp=turn))
+        for unit in worlds[0].units:
+            if unit.hp == 250: break
+            scored(ref worlds[0], 1)
+        for ref unit in worlds[0].units: unit.hp += 1
+    stdout.print(worlds[0].score, len(worlds[0].nums), len(worlds[0].units))
+    mut named = {"a": filled()}
+    for turn in range(20):
+        for unit in named["a"].units: named["a"].score += unit.hp
+        _ = named["a"].units.add(Unit(hp=turn))
+        named["a"].nums[turn] = total(named["a"].nums, turn % 2 == 0)
+    stdout.print(named["a"].score, named["a"].nums[:3])
+    mut shop = Shop({f"item {n}, by its whole name": f"held under {n}, at length" for n in range(100)})
+    for turn in range(20):
+        key = f"item {turn}, by its whole name"
+        names = shop.names
+        for at in range(100):
+            if names[key] == "nothing": break
+            sold(ref shop, len(names[key]))
+        shop.names[key] = f"changed at {turn}, at length too"
+    stdout.print(shop.sold, len(shop.names))
+"#;
+    assert_eq!(
+        printed_by("loop_lets_go", source)?,
+        "898140 320\n1859420 320 320\n898140 [19900, 64750, 104549]\n47000 100\n"
+    );
+    let counts = counts_of("loop_lets_go_counts", source)?;
+    assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}

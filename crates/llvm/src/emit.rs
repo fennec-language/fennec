@@ -4892,12 +4892,10 @@ impl Emit<'_, '_, '_> {
         if self.module.reads.generator(name).is_some() {
             return crate::dying::Dying::default();
         }
-        let (stands, leaned_on) = crate::dying::standing(function, self.known);
-        let eligible = |at: usize| {
+        let owned = |at: usize| {
             at >= function.params
                 && (self.owns(LocalId(at)) || self.owns_inline(LocalId(at)))
                 && !untracked.contains(&at)
-                && !leaned_on.contains(&at)
                 && !self.on_crash.contains(&at)
                 && !self.saving.contains(&at)
                 && self
@@ -4905,6 +4903,8 @@ impl Emit<'_, '_, '_> {
                     .get(at)
                     .is_some_and(|kind| crate::dying::lets_go_quietly(self.module.layouts, kind))
         };
+        let (stands, leaned_on) = crate::dying::standing(function, self.known, &owned);
+        let eligible = |at: usize| owned(at) && !leaned_on.contains(&at);
         crate::dying::dying(function, &eligible, &stands)
     }
 

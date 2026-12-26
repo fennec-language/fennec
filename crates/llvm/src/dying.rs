@@ -33,10 +33,30 @@ pub(crate) struct Dying {
 /// of a dict's keys or of an `enumerate`'s pairs, never made, each pair of one, and what's read out
 /// of those with no owner of its own. And the locals that something else leans on some other way: read
 /// in its place, borrowed from or taken from.
-pub(crate) fn standing(function: &Function, known: &Analysis) -> (HashMap<usize, LocalId>, BTreeSet<usize>) {
+///
+/// What a loop reads turn after turn is gone through too, if `owned` says it's the function's to let
+/// go of: the list of `for e in world.nums`, or what that was read out of.
+pub(crate) fn standing(
+    function: &Function,
+    known: &Analysis,
+    owned: &dyn Fn(usize) -> bool,
+) -> (HashMap<usize, LocalId>, BTreeSet<usize>) {
     let mut stands: HashMap<usize, LocalId> =
         known.map_walks.iter().chain(&known.enumerated).map(|(made, held)| (*made, *held)).collect();
     let mut walked: BTreeSet<usize> = stands.values().map(|held| held.0).collect();
+    for local in (0..function.locals.len()).map(LocalId) {
+        if known.read_once(local) {
+            continue;
+        }
+        let mut held = local;
+        for _ in 0..function.locals.len() {
+            let Some(whole) = known.lender(held).or_else(|| known.alias(held)) else { break };
+            held = whole;
+        }
+        if owned(held.0) {
+            walked.insert(held.0);
+        }
+    }
     // A loop over a local that is another one goes through that one.
     for held in walked.clone() {
         let mut held = LocalId(held);
@@ -62,10 +82,17 @@ pub(crate) fn standing(function: &Function, known: &Analysis) -> (HashMap<usize,
         .flat_map(|block| &block.insts)
         .flat_map(|inst| {
             let (mut reads, mut writes) = (Vec::new(), Vec::new());
+            // An item read with no owner of its own leans on what holds it, not on its key.
+            let holder = match &inst.kind {
+                InstKind::GetIndex { dest, object, .. } if only_borrowed(known, *dest) => Some(object),
+                _ => None,
+            };
             visit(
                 &inst.kind,
                 |operand| {
-                    if let Operand::Local(local) = operand {
+                    if let Operand::Local(local) = operand
+                        && holder.is_none_or(|holder| holder == operand)
+                    {
                         reads.push(*local);
                     }
                 },
@@ -119,8 +146,22 @@ pub(crate) fn standing(function: &Function, known: &Analysis) -> (HashMap<usize,
             local = lender;
         }
     }
-    let stands = stands.keys().filter_map(|at| Some((*at, whole_of(&stands, LocalId(*at))?))).collect();
+    // What's gone through stands for itself, though nothing else may.
+    let stands =
+        stands.keys().chain(&walked).filter_map(|at| Some((*at, whole_of(&stands, LocalId(*at))?))).collect();
     (stands, leaned_on)
+}
+
+/// Whether a local is read out of something with no owner of its own, and stands for nothing else.
+fn only_borrowed(known: &Analysis, local: LocalId) -> bool {
+    known.is_borrowed(local)
+        && !known.is_taken(local)
+        && known.alias(local).is_none()
+        && !known.unmade.contains(&local.0)
+        && !known.enumerated.contains_key(&local.0)
+        && !known.map_walks.contains_key(&local.0)
+        && !known.walk_items.contains_key(&local.0)
+        && !known.pairs.contains_key(&local.0)
 }
 
 /// The locals `eligible` allows that `function` reads for the last time at each instruction, and

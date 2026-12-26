@@ -267,7 +267,7 @@ impl Diagnostic {
 /// `text` as a terminal can show it: a control character, which could move the cursor, clear the
 /// screen or change its colors, and one that changes the direction text is shown in are each
 /// U+FFFD, so a line of source reads as it's written, with the carets under what they point at.
-fn as_shown(text: &str) -> String {
+pub fn as_shown(text: &str) -> String {
     let hidden = |c: char| {
         (c.is_control() && !matches!(c, '\n' | '\t')) || crate::lexer::HIDDEN_DIRECTION.contains(&c)
     };

@@ -458,7 +458,8 @@ fn loaded(path: &str, cache: &fennec_build::Cache) -> Result<(Reached, Option<St
     // still be being found from all of it. The whole program is let go of beside the run.
     let loaded = program;
     let mut program = loaded.with_module(fennec_build::what_main_reaches(&loaded.module));
-    std::thread::spawn(move || drop(loaded));
+    // With no thread to do it on, it's let go of here.
+    drop(std::thread::Builder::new().spawn(move || drop(loaded)));
     // The image keeps the constants as worked out while compiling, so a cached run skips that.
     if let Err(diagnostics) = crate::copy_rule::bake(&mut program.module) {
         return Err(reject(&program, &diagnostics));

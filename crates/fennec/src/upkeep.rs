@@ -26,7 +26,7 @@ pub(crate) fn start_if_due() {
     if let Ok(mut child) = started {
         // Waited for, so it isn't left a zombie by a command that runs a long time, like the
         // language server. A command that ends first leaves it to finish by itself.
-        std::thread::spawn(move || child.wait());
+        drop(std::thread::Builder::new().spawn(move || child.wait()));
     }
 }
 

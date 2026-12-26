@@ -248,19 +248,25 @@ impl Git {
         let mut child = command
             .spawn()
             .map_err(|err| Stopped::Failed(format!("couldn't run git, which fetching a kit needs: {err}")))?;
-        if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        let writing = input.zip(child.stdin.take()).map(|(input, mut stdin)| {
             // Left to finish on its own: a git that's stopped closes the pipe.
-            std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-        }
+            std::thread::Builder::new().spawn(move || stdin.write_all(input.as_bytes())).map(drop)
+        });
         // Read on a thread of its own. Each helper git starts holds the pipe too, so it ends only
         // once git and every helper have ended.
         let (said_to, said) = std::sync::mpsc::channel();
-        if let Some(mut stderr) = child.stderr.take() {
-            std::thread::spawn(move || {
+        let reading = child.stderr.take().map(|mut stderr| {
+            let read = std::thread::Builder::new().spawn(move || {
                 let mut text = Vec::new();
                 let _ = stderr.read_to_end(&mut text);
                 let _ = said_to.send(text);
             });
+            read.map(drop)
+        });
+        if let Some(Err(err)) = writing.into_iter().chain(reading).find(Result::is_err) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Stopped::Failed(no_thread(&err)));
         }
         let mut held = 0;
         let mut grew = Instant::now();
@@ -344,7 +350,15 @@ impl Git {
         let asked: String = objects.iter().flat_map(|object| [*object, "\n"]).collect();
         let mut input = child.stdin.take().ok_or("git took no input")?;
         // Written from a thread of its own, so git's answers never fill the pipe while it waits.
-        let writer = std::thread::spawn(move || input.write_all(asked.as_bytes()));
+        let writer = std::thread::Builder::new().spawn(move || input.write_all(asked.as_bytes()));
+        let writer = match writer {
+            Ok(writer) => writer,
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(no_thread(&err));
+            }
+        };
         let mut output = Vec::new();
         child
             .stdout
@@ -388,6 +402,11 @@ impl Stopped {
             Stopped::Failed(said) | Stopped::Bounded(said) => said,
         }
     }
+}
+
+/// Why git was stopped as soon as it started: nothing could talk with it.
+fn no_thread(why: &std::io::Error) -> String {
+    format!("the system wouldn't start a thread to talk with git: {why}")
 }
 
 fn too_much(url: &str, bounds: Bounds) -> Stopped {

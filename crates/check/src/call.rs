@@ -2027,12 +2027,24 @@ impl FnCx<'_> {
         if !args.is_empty() {
             let message =
                 format!("`{}()` makes an empty one, so it takes nothing", crate::program::written(&written));
-            self.error(
-                Diagnostic::new(message, span)
-                    .with_help("fill it in afterwards, or write the items in `[...]`"),
-            );
-            self.ignore_args(args);
-            return Type::Unknown;
+            let filled = match args {
+                [Arg { name: None, value, .. }] => Some(value).filter(|value| is_filled(value)),
+                _ => None,
+            };
+            let help = match filled {
+                Some(_) => {
+                    format!("give the name its type, as `items: {} = ...`", crate::program::written(&written))
+                }
+                None => "fill it in afterwards, or write the items in `[...]`".to_owned(),
+            };
+            self.error(Diagnostic::new(message, span).with_help(help));
+            let Some(items) = filled else {
+                self.ignore_args(args);
+                return Type::Unknown;
+            };
+            let ty = self.resolve(&written);
+            self.expr_as(items, &ty);
+            return ty;
         }
         let ty = self.resolve(&written);
         if !ty.is_known() {
@@ -2548,4 +2560,9 @@ fn left_out(
 fn operator_of(key: &str) -> &str {
     let written = key.split(crate::extend::OTHER_RIGHT).next().unwrap_or(key);
     written.rsplit('.').next().unwrap_or(written)
+}
+
+/// Whether an expression is a list, a dict or a set with its items written out.
+fn is_filled(expr: &Expr) -> bool {
+    matches!(expr.kind, ExprKind::List(_) | ExprKind::Dict(_) | ExprKind::Set(_))
 }

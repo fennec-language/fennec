@@ -6,3 +6,11 @@ error: Fennec doesn't have `try`
   |
   = help: a failure is handled at the call. Here: `count = int.parse(text) except InvalidValue(): 0`
   = change: write `count = int.parse(text) except InvalidValue(): 0`
+
+error: `except` goes after the call it handles
+ --> examples/errors/try_except.fen:5:5
+  |
+5 |     except InvalidValue:
+  |     ^^^^^^
+  |
+  = help: write it on the call's line, as `x = f() except why:`, with the block under it, or a `case` arm under it for each failure

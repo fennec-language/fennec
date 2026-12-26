@@ -130,7 +130,7 @@ fn names_self(tok: &Tok) -> bool {
 
 /// Parses a whole `.fen` file, where only declarations may sit at the top level.
 pub fn parse(source: &str) -> Result<Module, Diagnostic> {
-    Parser::new(written_by_hand(lex(source, 0)?)?).module()
+    parse_at(source, 0)
 }
 
 /// Parses text the compiler writes in, whose names may hold two underscores in a row, as no
@@ -334,7 +334,42 @@ pub fn parse_prelude_at(source: &str, base: u32) -> Result<Module, Diagnostic> {
 /// Parses one file of a program with several, its spans starting at byte `base` so they
 /// don't overlap another file's. `Sources` turns them back into a file and line.
 pub fn parse_at(source: &str, base: u32) -> Result<Module, Diagnostic> {
-    Parser::new(written_by_hand(lex(source, base)?)?).module()
+    let parsed = Parser::new(written_by_hand(lex(source, base)?)?).module();
+    parsed.map_err(|problem| never_closed(source, base, problem))
+}
+
+/// Says that a bracket isn't closed where that's why parsing `source` stopped at `problem`: the
+/// lines after it are read as a part of what it holds, so one that's no further in than the line
+/// it's on is told of what's wrong with it there.
+fn never_closed(source: &str, base: u32, problem: Diagnostic) -> Diagnostic {
+    let Ok(tokens) = lex(source, base) else { return problem };
+    let mut open = Vec::new();
+    for token in &tokens {
+        match &token.tok {
+            Tok::P(Punct::LParen) => open.push(('(', ')', token.span)),
+            Tok::P(Punct::LBracket) => open.push(('[', ']', token.span)),
+            Tok::P(Punct::LBrace) => open.push(('{', '}', token.span)),
+            Tok::P(Punct::RParen | Punct::RBracket | Punct::RBrace) => {
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    let Some((opens, closes, at)) = open.into_iter().rfind(|(_, _, at)| at.start < problem.span.start) else {
+        return problem;
+    };
+    let line = |at: u32| {
+        let before = usize::try_from(at - base).ok().and_then(|at| source.get(..at)).unwrap_or(source);
+        let start = before.rfind('\n').map_or(0, |end| end + 1);
+        let written = source.get(start..).unwrap_or_default();
+        (start, written.len() - written.trim_start_matches(' ').len())
+    };
+    let ((bracket_line, bracket_in), (line, further_in)) = (line(at.start), line(problem.span.start));
+    if line == bracket_line || further_in > bracket_in {
+        return problem;
+    }
+    Diagnostic::new(format!("this `{opens}` is never closed"), at)
+        .with_help(format!("write its `{closes}`: the lines after it are read as a part of what's in it"))
 }
 
 /// Parses statements standing alone, like the code in a doc example. They're indented as they

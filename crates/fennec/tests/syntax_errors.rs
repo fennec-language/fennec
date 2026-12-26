@@ -448,3 +448,20 @@ fn the_commands_take_the_deepest_program_that_reads() {
         }
     });
 }
+
+/// `fennec check` tells of every line that doesn't parse, and not only of the first.
+#[test]
+fn check_tells_of_every_line_that_doesnt_parse() {
+    let dir = std::env::temp_dir().join(format!("fennec-more-mistakes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let folder = fennec_temp::Temp::at(dir);
+    let file = folder.path().join("main.fen");
+    let source =
+        "def main(stdout: Stdout):\n    let x = 3\n    x++\n    stdout.print(two(), x\n    stdout.print(x)\n";
+    std::fs::write(&file, source).unwrap();
+    let ran = crate::executables::fennec_command().arg("check").arg(&file).output().unwrap();
+    let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+    let told: Vec<&str> = said.lines().filter_map(|line| line.strip_prefix("error: ")).collect();
+    let expected = ["Fennec doesn't have `let`", "Fennec doesn't have `++`", "this `(` is never closed"];
+    assert_eq!(told, expected, "{said}");
+}

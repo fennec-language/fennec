@@ -13,7 +13,44 @@ def parse(source: str) -> Module fails Diagnostic:
     tokens = lex(source, 0)?
     no_double_underscores(tokens)?
     mut parser = Parser.over(tokens)
-    return parser.module()?
+    return parser.module() except problem: fail never_closed(source, tokens, problem)
+
+## Says that a bracket isn't closed where that's why parsing `source` stopped at `problem`: the
+## lines after it are read as a part of what it holds, so one that's no further in than the line
+## it's on is told of what's wrong with it there.
+def never_closed(source: str, tokens: list[Token], problem: Diagnostic) -> Diagnostic:
+    mut open: list[(str, str, Span)] = []
+    for token in tokens:
+        match token.tok:
+            case .Punct("("): open.append(("(", ")", token.span))
+            case .Punct("["): open.append(("[", "]", token.span))
+            case .Punct("{"): open.append(("{", "}", token.span))
+            case .Punct(")" | "]" | "}"):
+                if len(open) > 0:
+                    _ = open.pop()
+            case _: pass
+    held = [bracket for bracket in open if bracket[2].start < problem.span.start]
+    if len(held) == 0: return problem
+    opens, closes, at = held[-1]
+    bracket_line, bracket_in = line_of(source, at.start)
+    line, further_in = line_of(source, problem.span.start)
+    if line == bracket_line or further_in > bracket_in: return problem
+    return Diagnostic(
+        message=f"this `{opens}` is never closed",
+        span=at,
+        help=f"write its `{closes}`: the lines after it are read as a part of what's in it",
+    )
+
+## Where the line that holds the byte at `at` starts, and how many spaces it starts with.
+def line_of(source: str, at: int) -> (int, int):
+    mut start = 0
+    mut spaces = 0
+    for line in source.split("\n"):
+        spaces = len(line) - len(line.lstrip(" "))
+        after = start + byte_length(line) + 1
+        if after > at: break
+        start = after
+    return start, spaces
 
 ## Refuses a name with two underscores in a row in what a program writes: only names the compiler
 ## writes in have them, as `conn__lend1` or `SAVED__NAMES_0_`, so one written by hand would meet

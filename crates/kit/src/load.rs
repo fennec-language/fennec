@@ -788,7 +788,11 @@ impl<'a> Loader<'a> {
         let parsed = match parsed {
             Ok(parsed) => parsed,
             Err(diagnostic) => {
-                self.errors.push(diagnostic);
+                let file = self.sources.file_at(diagnostic.span);
+                self.errors.extend(match file {
+                    Some((_, text, base)) => fennec_syntax::all_mistakes(text, base, diagnostic),
+                    None => vec![diagnostic],
+                });
                 return;
             }
         };

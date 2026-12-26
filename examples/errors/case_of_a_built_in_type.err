@@ -5,3 +5,11 @@ error: `case int` doesn't test for a type
   |              ^^^
   |
   = help: a built-in type is tested with `is`, as `if value is int:`
+
+error: `case str` doesn't test for a type
+ --> examples/errors/case_of_a_built_in_type.fen:4:14
+  |
+4 |         case str: return value
+  |              ^^^
+  |
+  = help: a built-in type is tested with `is`, as `if value is str:`

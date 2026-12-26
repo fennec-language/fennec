@@ -1503,3 +1503,25 @@ fn a_chain_of_calls_that_each_change_a_value_is_told_once_of_each() {
     let said = "`add` changes its value, so call it on something held in a mut name @ pile.add(1)";
     assert_eq!(chained, [said, &format!("{said}.add(2)")]);
 }
+
+/// `list[Shape]([Square()])` says how a list given its items says its type, and what's in it is
+/// checked as that type, so a list that mixes a union's types isn't told of as well.
+#[test]
+fn a_collection_given_its_items_says_where_its_type_goes() {
+    let program = "struct Square:\n    side: int\n\nstruct Circle:\n    size: int\n\n\
+        def main(stdout: Stdout):\n    \
+        for shape in list[Square | Circle]([Square(1), Circle(2)]): stdout.print(shape)\n    \
+        ages = dict[str, int]({\"ada\": \"old\"})\n    stdout.print(len(ages))\n";
+    assert_eq!(
+        problems(program),
+        [
+            "`list[Square | Circle]()` makes an empty one, so it takes nothing @ \
+             list[Square | Circle]([Square(1), Circle(2)])",
+            "`dict[str, int]()` makes an empty one, so it takes nothing @ dict[str, int]({\"ada\": \"old\"})",
+        ]
+    );
+    assert_eq!(
+        helps(program).first().map(String::as_str),
+        Some("give the name its type, as `items: list[Square | Circle] = ...`")
+    );
+}

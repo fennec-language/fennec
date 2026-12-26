@@ -1,5 +1,7 @@
-error: expected `)`, found `stdout`
- --> examples/errors/missing_paren.fen:3:5
+error: this `(` is never closed
+ --> examples/errors/missing_paren.fen:2:17
   |
-3 |     stdout.print(3)
-  |     ^^^^^^
+2 |     stdout.print(1, 2
+  |                 ^
+  |
+  = help: write its `)`: the lines after it are read as a part of what's in it

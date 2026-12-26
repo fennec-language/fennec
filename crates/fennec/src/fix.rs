@@ -134,15 +134,14 @@ fn parse_fixes(path: &str) -> Result<(), ExitCode> {
     for file in files {
         let Ok(source) = std::fs::read_to_string(&file) else { continue };
         let mut text = source.clone();
-        // Each round fixes everything up to the first mistake without a fix, so a round can
-        // only show more when it changed something.
+        // A mistake can stand in the way of the ones after it, so a round can show more once it
+        // changed something.
         for _ in 0..ROUNDS {
-            let problem = match fennec_syntax::parse(&text) {
-                Ok(_) => fennec_syntax::doc_examples(&text, 0, "").err(),
-                Err(diagnostic) => Some(diagnostic),
+            let problems = match fennec_syntax::parse(&text) {
+                Ok(_) => fennec_syntax::doc_examples(&text, 0, "").err().into_iter().collect(),
+                Err(first) => fennec_syntax::all_mistakes(&text, 0, first),
             };
-            let Some(diagnostic) = problem else { break };
-            let Some(fixed) = fennec_syntax::apply_fixes(&text, 0, &[diagnostic]) else { break };
+            let Some(fixed) = fennec_syntax::apply_fixes(&text, 0, &problems) else { break };
             text = fixed;
         }
         if text != source {

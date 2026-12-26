@@ -4,4 +4,4 @@ error: a `case` can't name the value it matches
 9 |         case Circle as round: return round.radius
   |                     ^^
   |
-  = help: name the value before the `match`, as `match shape:`: inside `case Circle:`, `shape` is a `Circle`
+  = help: name the value before the `match`, as `match shape:`: inside `case Circle:`, `shape` is a `Circle`. Line 10 has the same mistake

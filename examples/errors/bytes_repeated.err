@@ -1,0 +1,7 @@
+error: can't use `*` on bytes and an int
+ --> examples/errors/bytes_repeated.fen:3:18
+  |
+3 |     stdout.print(header * 3)
+  |                  ^^^^^^^^^^
+  |
+  = help: repeat them as a list, as `bytes(list(data) * 3)`

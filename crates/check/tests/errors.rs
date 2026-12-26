@@ -290,6 +290,17 @@ fn except_drops_no_failure_without_a_word() {
     );
 }
 
+/// An `except _:` inside another's block is told what the outer one is, never about the name nobody
+/// wrote that holds its failure.
+#[test]
+fn an_except_of_everything_inside_another_is_told_the_same() {
+    let program = "def main(stdout: Stdout):\n    x = int.parse(\"a\") except _:\n        \
+        y = int.parse(\"b\") except _:\n            return\n        y\n    stdout.print(x)\n";
+    let found = problems(program);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().all(|one| one.starts_with("`except _` drops every failure @ ")), "{found:?}");
+}
+
 /// A function that can fail says so in its signature, with `fails`, and `fennec fix` writes
 /// it: with its return type, with nothing given back, and with several errors. `main` doesn't,
 /// since nothing calls it.
@@ -1439,10 +1450,19 @@ def main(stdout: Stdout):
     one = find('a') except LookupError(): None else 'nobody'
     two = find('b') except LookupError():
         None else 'either'
-    stdout.print(one, two)
+    three = find('c') except LookupError():
+        four = find('d') except LookupError(): None else 'none'
+        four
+    stdout.print(one, two, three)
 "
     .replace('\'', "\"");
-    assert_eq!(problems(&source), ["`except` and `else` don't go on one line @ None else \"nobody\""]);
+    assert_eq!(
+        problems(&source),
+        [
+            "`except` and `else` don't go on one line @ None else \"nobody\"",
+            "`except` and `else` don't go on one line @ None else \"none\""
+        ]
+    );
 }
 
 /// A whole number written after `else` is a float where it stands in for one, and that's all: an int

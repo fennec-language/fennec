@@ -245,8 +245,9 @@ impl FnCx<'_> {
                 Type::Unknown
             }
             other => {
-                let help = match other {
+                let help = match &other {
                     Type::Array(..) => "make a list of it first, as `list(items)[1:3]`",
+                    Type::Named(name) if name == "Args" => "make a list of it first, as `list(args)[1:]`",
                     _ => "slice a list, str, bytes or tuple, as `items[1:3]`",
                 };
                 let message = format!("{} can't be sliced", article(&other.kind()));

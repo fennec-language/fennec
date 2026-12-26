@@ -322,6 +322,13 @@ impl Stream {
     }
 }
 
+/// What a generator expression goes over, worked out as it's made.
+enum Over {
+    /// The rounds of a `parallel` call, by the item each takes.
+    Rounds(Vec<Value>),
+    Items(Value),
+}
+
 /// What a loop goes over.
 pub(crate) enum Items {
     List(std::vec::IntoIter<Value>),
@@ -457,26 +464,26 @@ impl Interp {
         let ExprKind::Comprehension { elem, names, iter, cond, .. } = &expr.kind else {
             return unsupported("a generator that isn't one");
         };
-        let call = self.parallel_call(iter)?;
         let mut reads: Vec<&'static Expr> = vec![elem];
         reads.extend(cond.as_deref());
-        reads.extend(call.is_some().then_some(&**iter));
         // The source first: what it changes by `ref`, the rest reads as changed.
-        let over = if call.is_some() { None } else { Some(self.eval(iter)?) };
+        let over = match self.parallel_call(iter)? {
+            Some(call) => Over::Rounds(self.parallel_items(call)?),
+            None => Over::Items(self.eval(iter)?),
+        };
         let captured = self.captured(&reads, &[])?;
         let shown = self.program.type_at(expr.span).map(super::calls::shown_type);
         let link = self.spawn(move |interp| {
             let vars = captured.into_iter().map(|(name, value)| (name, Binding::Value(value))).collect();
             let previous = interp.push_frame(vars, None)?;
-            let ran = match (call, over) {
-                (Some(call), _) => interp.yield_parallel(elem, names, call, cond.as_deref()),
-                (None, Some(over)) => {
+            let ran = match over {
+                Over::Rounds(items) => interp.yield_parallel(elem, names, items, cond.as_deref()),
+                Over::Items(over) => {
                     interp.each_over(elem, names, (over, iter.span), cond.as_deref(), &mut |interp, item| {
                         interp.yield_value(item)?;
                         Ok(true)
                     })
                 }
-                (None, None) => unsupported("a generator over nothing"),
             };
             interp.pop_frame(previous);
             ran

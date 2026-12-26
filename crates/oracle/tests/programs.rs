@@ -8144,3 +8144,55 @@ fn a_rule_broken_in_a_ref_case_is_said_where_it_broke() {
     let said = "this breaks the `where` rule on `Unit.nums`\n  --> test.fen:14:13\n";
     assert!(matches!(&ended, Ended::Stopped(stopped) if stopped.contains(said)), "{ended:?}");
 }
+
+/// `f(g()?) except 0` handles what `f` fails with. What `g` fails with is passed up past it.
+#[test]
+fn an_except_leaves_what_a_question_mark_in_its_call_passes_up() {
+    prints(
+        "
+        error Bad:
+            k: int
+
+        def risk(n: int) -> int fails Bad:
+            if n > 2:
+                fail Bad(n)
+            return n
+
+        def twice(n: int, by: int) -> int fails Bad:
+            got = risk(risk(n)? * by) except Bad(k): k + 100
+            return got
+
+        def main(stdout: Stdout):
+            inner = twice(5, 1) except Bad(k): -k
+            outer = twice(2, 3) except Bad(k): -k
+            neither = twice(1, 1) except Bad(k): -k
+            stdout.print(inner, outer, neither)
+        ",
+        "-5 106 1\n",
+    );
+}
+
+/// What a generator goes over is worked out as the generator is made, over `parallel` too, and
+/// before the arguments after it.
+#[test]
+fn what_a_generator_goes_over_is_worked_out_as_its_made() {
+    prints(
+        "
+        def said(stdout: Stdout, name: str, n: int) -> int:
+            stdout.print(name)
+            return n
+
+        def next_up(ref n: int) -> int:
+            n += 1
+            return n
+
+        def main(stdout: Stdout):
+            kept = (i * 2 for i in parallel(range(said(stdout, 'source', 3))))
+            stdout.print('made')
+            stdout.print(sum(kept, start=said(stdout, 'start', 1)))
+            mut n = 3
+            stdout.print(sum((i for i in range(next_up(ref n))), start=n))
+        ",
+        "source\nmade\nstart\n7\n10\n",
+    );
+}

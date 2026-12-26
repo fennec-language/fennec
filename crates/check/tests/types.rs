@@ -1514,6 +1514,11 @@ fn a_dict_or_set_cant_hold_what_might_be_missing() {
         let found = in_main(body);
         assert!(found.iter().any(|one| one.starts_with(dict)), "{body}: {found:?}");
     }
+    // Said once, though the dict written doesn't go where it's put either.
+    assert_eq!(
+        in_main("ages: dict[str, int] = {\"a\": None}\nstdout.print(ages)"),
+        ["a dict can't hold optional values @ {\"a\": None}"]
+    );
     let found = in_main("names: dict[str?, int] = {}\nstdout.print(names)");
     assert!(found.iter().any(|one| one.starts_with("a dict's keys can't be optional")), "{found:?}");
     let found = in_main("seen: set[int?] = set()\nstdout.print(seen)");

@@ -12,10 +12,11 @@ from std.re import is_regex, pattern_problem
 ## that isn't valid, a `Regex` stops the program, as any value that breaks a `where` rule does.
 ## Patterns follow Python's `re`: `.`, classes like `[a-z]` and `\d`, anchors `^ $ \b`, repeats
 ## `* + ? {m,n}` (lazy with a `?` after), groups, `(?:...)` and `|`. Write them as raw strings,
-## like `Regex(r"\d+")`. Three things differ: `\d` is only 0 to 9; `$` is only the end of the text,
-## not also the place before a line break that ends it; and where a part that can take nothing is
-## itself repeated, as in `(a*|b)*`, a match may go on further than Python's, its group holding the
-## last text it took.
+## like `Regex(r"\d+")`. Four things differ: `\d` is only 0 to 9; `\w` also takes the vowel signs
+## that Hindi and other scripts write as marks, as in `कि`; `$` is only the end of the text, not
+## also the place before a line break that ends it; and where a part that can take nothing is itself
+## repeated, as in `(a*|b)*`, a match may go on further than Python's, its group holding the last
+## text it took. A pattern has no `\x41`, `\u00e9`, `(?i)`, `(?=...)` or `\1`.
 ##
 ## Its methods: `match(text)` at the start, `fullmatch(text)` for all of it, `search(text)`
 ## anywhere (each gives a `Match?`); `find_all(text)`; `replace(text, with)`, where `\1` in

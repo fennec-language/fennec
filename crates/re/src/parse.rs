@@ -61,12 +61,13 @@ impl Named {
         match self {
             Named::Digit => c.is_ascii_digit(),
             Named::Word => is_word(c),
-            Named::Space => c.is_whitespace(),
+            // As a text's `isspace` and Python take it, with the four separators before a space.
+            Named::Space => c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c),
         }
     }
 }
 
-/// What `\w` matches: letters, digits and `_`.
+/// What `\w` matches: letters, numbers and `_`, and the vowel signs that some scripts write as marks.
 pub(crate) fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }

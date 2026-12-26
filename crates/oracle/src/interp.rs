@@ -405,6 +405,9 @@ pub(crate) struct Interp {
     /// it breaks is said there, as compiled code says it.
     /// Rests on: unpromised rule-stop-said-at-return.
     returned_at: Span,
+    /// The `?` the failure on its way out was passed up by last, and how deep in calls. One inside
+    /// what an `except` handles passes its failure up past it, as `f(g()?) except 0` handles `f`.
+    pub(crate) passed_up: Option<(usize, Span)>,
     /// The local list a `reserve(n)` was just called on, by its frame and name, and the room it
     /// promised: `n` more than it held. Any write anywhere forgets it, so it holds only until the
     /// list, or anything else, changes.
@@ -436,6 +439,7 @@ impl Interp {
             generators: HashMap::new(),
             holding: 0,
             write_backs: Vec::new(),
+            passed_up: None,
             giving: 0,
             could_change: Vec::new(),
             parts_read: 0,

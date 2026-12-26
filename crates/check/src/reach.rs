@@ -164,8 +164,10 @@ impl FnCx<'_> {
     /// the help on using one that isn't imported.
     pub(crate) fn std_exporters(&self, name: &str, span: Span) -> Vec<String> {
         let owners = self.std_owners(name);
-        let exported =
-            owners.into_iter().filter(|owner| fennec_syntax::std_member(owner, name, span).is_ok());
+        // `std.intrinsics` is for the library's own code, whatever it exports.
+        let exported = owners
+            .into_iter()
+            .filter(|owner| *owner != "intrinsics" && fennec_syntax::std_member(owner, name, span).is_ok());
         exported.map(str::to_owned).collect()
     }
 
@@ -177,7 +179,7 @@ impl FnCx<'_> {
             return None;
         }
         let owners = self.std_owners(name);
-        if owners.iter().any(|owner| fennec_syntax::std_member(owner, name, span).is_ok()) {
+        if !self.std_exporters(name, span).is_empty() {
             return None;
         }
         let owner = owners.first()?;

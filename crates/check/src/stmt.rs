@@ -999,6 +999,9 @@ impl FnCx<'_> {
                             "a list can hold any number, so say what to do with the others: `match items:` and `case [{taken}]:`, or `first = items[0]`"
                         ))
                     }
+                    Type::Named(name) if name == "Args" => problem.with_help(
+                        "a program can be given any number, so look at `len(args)` first, then write `first = args[0]`",
+                    ),
                     Type::Named(_) | Type::Generic(..) => {
                         problem.with_help("read its fields by name, as `spot.x`")
                     }

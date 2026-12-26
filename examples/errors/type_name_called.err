@@ -1,0 +1,7 @@
+error: `Names` is a name for the type `list[str]`, not a value
+ --> examples/errors/type_name_called.fen:4:19
+  |
+4 |     mut invited = Names()
+  |                   ^^^^^
+  |
+  = help: make an empty one with `list[str]()`

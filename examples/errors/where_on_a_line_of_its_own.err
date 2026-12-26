@@ -1,0 +1,7 @@
+error: a `where` rule goes on its field's own line
+ --> examples/errors/where_on_a_line_of_its_own.fen:4:5
+  |
+4 |     where low < high
+  |     ^^^^^
+  |
+  = help: write it after the field's type, as `low: int where low > 0`. It looks only at that field, so check several in a function that builds the value

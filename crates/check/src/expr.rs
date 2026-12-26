@@ -406,7 +406,9 @@ impl FnCx<'_> {
         }
         let ty = self.checker.with_function_types(&ty);
         if let Some(problem) = self.checker.program.optional_inside(&self.checker.settled(&ty), expr.span) {
+            // What it goes in would only say that it's no dict of what can't be missing.
             self.error(problem);
+            return Type::Unknown;
         }
         ty
     }
@@ -892,6 +894,8 @@ impl FnCx<'_> {
             fennec_syntax::short_module(name, span)
         } else if self.checker.program.is_type_name(name) {
             self.checker.program.type_as_value(name, span)
+        } else if let Some(problem) = self.checker.program.name_for_types(name, span) {
+            problem
         } else if builtins::is_builtin(name) || self.checker.program.imported(name, span).is_some() {
             Diagnostic::new(format!("`{name}` can only be called"), span)
                 .with_help(format!("call it, like `{name}(...)`, or pass an arrow function that calls it"))
@@ -1419,8 +1423,12 @@ impl FnCx<'_> {
             }
             other => {
                 let message = format!("`in` looks inside a collection, but this is {}", a(other));
-                let help =
-                    "look in a list, set, dict or str, as `x in [1, 2]`, or compare one value with `==`";
+                let help = match other {
+                    Type::Named(name) if name == "Args" => {
+                        "make a list of it first, as `\"--quiet\" in list(args)`"
+                    }
+                    _ => "look in a list, set, dict or str, as `x in [1, 2]`, or compare one value with `==`",
+                };
                 self.error(Diagnostic::new(message, span).with_help(help));
                 return;
             }
@@ -1895,6 +1903,7 @@ impl FnCx<'_> {
             let holds = matches!(ty, Type::Str | Type::LiteralStr) || ty.is_collection();
             match name {
                 "length" | "size" | "len" | "count" if holds => "write `len(x)`".to_owned(),
+                _ if let Some(help) = crate::habits::std_type_help(ty, name) => help.to_owned(),
                 _ => format!("take `.{name}` off: {} has no fields", describe(ty)),
             }
         };
@@ -2571,6 +2580,8 @@ fn operator_help(op: BinOp, left: &Type, right: &Type) -> &'static str {
         (Type::List(_), _) if op == BinOp::Mul => {
             "work on a list's items, as `[item * 2 for item in items]`, or repeat it, as `items * 3`"
         }
+        (Type::Bytes, Type::Int) if op == BinOp::Mul => "repeat them as a list, as `bytes(list(data) * 3)`",
+        (Type::Bytes, Type::Bytes) => "join bytes with `+`, or go through their numbers with `for`",
         (Type::Int, Type::List(_) | Type::Str) if op == BinOp::Mul => {
             "put the number after what it repeats, as `[0] * 3`"
         }

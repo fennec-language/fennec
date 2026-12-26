@@ -73,7 +73,7 @@ pub(crate) fn unknown_name(name: &str, span: Span) -> Diagnostic {
             .with_help("write `lock count:` to read it, or `lock ref count:` to change it, with what uses it under that"),
         "shared" => diagnostic.with_help("write `shared count = 0`, on a line of its own"),
         "embed" => diagnostic.with_help("`embed` is now `embed_file`: `fennec fix` makes this change").with_fix(span, "embed_file"),
-        _ => match crate::builtins::modules_with(name).as_slice() {
+        _ => match crate::builtins::modules_with(name, span).as_slice() {
             [] => diagnostic,
             modules @ [module, ..] => diagnostic.with_help(format!(
                 "import it from std.{}, like `from std.{module} import {name}`",

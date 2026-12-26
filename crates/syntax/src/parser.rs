@@ -88,6 +88,13 @@ fn not_a_field(name: &str, next: &Tok, after: &Tok) -> Option<(String, String)> 
                 "a type holds only its fields and its methods: put what's to be done in a method".to_owned(),
             )
         }
+        // `where low < high` on a line of its own, as a rule about the whole type would be.
+        ("where", Tok::Name(field), _) => (
+            "a `where` rule goes on its field's own line".to_owned(),
+            format!(
+                "write it after the field's type, as `{field}: int where {field} > 0`. It looks only at that field, so check several in a function that builds the value"
+            ),
+        ),
         (_, Tok::P(Punct::LParen), after) if !names_a_type(name) && names_self(after) => {
             (starts_with_def(), format!("write `def {name}(`"))
         }

@@ -1,7 +1,7 @@
 //! `@intrinsic` functions: std's machine operations, written as a signature with no body,
 //! which the compiler provides. A program's own code can't write or import one.
 
-use crate::{problems, problems_as_written};
+use crate::{helps, problems, problems_as_written};
 
 #[test]
 fn only_the_standard_library_has_intrinsics() {
@@ -12,6 +12,21 @@ fn only_the_standard_library_has_intrinsics() {
     assert_eq!(
         problems("from std.intrinsics import int_add\n\ndef main(stdout: Stdout):\n    pass\n"),
         ["`std.intrinsics` is for the standard library @ from std.intrinsics import int_add"]
+    );
+}
+
+/// `stop` is a likely name to try, and the one std has is for its own code.
+#[test]
+fn a_name_only_intrinsics_has_is_never_said_to_be_imported() {
+    assert_eq!(
+        helps("def main(stdout: Stdout):\n    stop(\"no fuel\")\n"),
+        ["fail with an error the caller handles, as `fail Failed(why=\"...\")`"]
+    );
+    assert_eq!(
+        helps("def main(stdout: Stdout):\n    stdout.print(type_name(3))\n"),
+        [
+            "give it a value first, as `type_name = ...`, or check the spelling: the `type_name` in `std.intrinsics` is for its own code only"
+        ]
     );
 }
 

@@ -213,7 +213,13 @@ extend Parser:
         start = self.advance().span
         value = self.or_expr()?
         mut otherwise = list[Stmt]()
-        if self.eat_keyword("else") or self.eat_keyword("except"):
+        if self.at_keyword("else"):
+            fail Diagnostic(
+                message="a `with` source's cleanup is written `lend x except:`",
+                span=self.span(),
+                help="write `except` for `else`",
+            )
+        if self.eat_keyword("except"):
             _ = self.expect_punct(":")?
             otherwise = self.block()?
         else:

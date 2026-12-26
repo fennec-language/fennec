@@ -332,9 +332,17 @@ impl Interp {
         let mut given = Vec::with_capacity(args.len());
         for (at, arg) in args.iter().enumerate() {
             // A builtin reads a generator expression straight away, so nothing needs copying for it,
-            // unless an argument after it could change what it reads.
+            // unless an argument after it could change what it reads, or read what it changes.
             let mut after = args.iter().skip(at + 1);
-            let lazy = builtin && after.all(|later| !later.is_mut && later.value.is_steady());
+            let lazy = builtin
+                && after.all(|later| {
+                    !later.is_mut
+                        && later.value.is_steady()
+                        && (!holds(&later.value, |part| matches!(part.kind, ExprKind::Name(_)))
+                            || !holds(source_of(&arg.value), |part| {
+                                matches!(part.kind, ExprKind::Call { .. })
+                            }))
+                });
             given.push(self.arg_value(arg, lazy)?);
         }
         Ok((target, given))
@@ -1372,4 +1380,16 @@ fn lent_here(args: &[Arg], given: &[ArgVal]) -> Vec<Place> {
         .filter(|(arg, _)| !matches!(arg.value.kind, ExprKind::Name(_)))
         .map(|(_, place)| place.clone())
         .collect()
+}
+
+/// What a generator expression goes over, and any other value as it is.
+fn source_of(value: &Expr) -> &Expr {
+    if let ExprKind::Comprehension { iter, .. } = &value.kind { iter } else { value }
+}
+
+/// Whether `is` is so of an expression or of one inside it.
+fn holds(value: &Expr, is: fn(&Expr) -> bool) -> bool {
+    let mut found = false;
+    fennec_syntax::read::in_expr(value, &mut |part| found = found || is(part));
+    found
 }

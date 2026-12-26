@@ -1,0 +1,6 @@
+type Names = list[str]
+
+def main(stdout: Stdout):
+    mut invited = Names()
+    invited.append("Ana")
+    stdout.print(invited)

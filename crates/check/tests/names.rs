@@ -1275,6 +1275,7 @@ fn a_mistake_from_another_language_says_what_to_write() {
 fn a_mistake_with_a_type_of_stds_says_what_reads_it() {
     let unit = "write its unit after the number, as `2s` or `500ms`, or for one worked out `1s * count`";
     let bool_added = "a bool isn't a number: write `int(ready)`, which is 1 or 0";
+    let args = "`args[0]` is the first the program was given, `len(args)` is how many, and `list(args)` holds them all";
     let seeds = "make a generator from it, as `mut rng = Random(entropy.seed())`, after `from std.random import Random`";
     for (body, help) in [
         ("clock.sleep(1)", unit),
@@ -1286,6 +1287,14 @@ fn a_mistake_with_a_type_of_stds_says_what_reads_it() {
             "read a variable with `env.get(\"HOME\")`, which gives `None` where it isn't set",
         ),
         ("for line in stdin: stdout.print(line)", "loop over `stdin.lines()`"),
+        ("stdout.print(args.get(0))", args),
+        ("stdout.print(args.first)", args),
+        ("stdout.print(args[1:])", "make a list of it first, as `list(args)[1:]`"),
+        ("stdout.print(\"-q\" in args)", "make a list of it first, as `\"--quiet\" in list(args)`"),
+        (
+            "one, two = args\n    stdout.print(one, two)",
+            "a program can be given any number, so look at `len(args)` first, then write `first = args[0]`",
+        ),
         ("stdout.print(entropy.randint(1, 6))", seeds),
         ("stdout.print(job[\"id\"])", "read a field as `job.id`"),
         ("stdout.print(job[0])", "define `def [](self, index: ...)` to index it"),
@@ -1315,7 +1324,7 @@ fn a_mistake_with_a_type_of_stds_says_what_reads_it() {
             "from std import json\n\nstruct Job:\n    id: int\n\nstruct Held:\n    work: () -> int\n\n\
              def made[T]() -> list[T]:\n    return list[T]()\n\ndef take(data: bytes) -> int:\n    return len(data)\n\n\
              def told(text: str) -> int:\n    return len(text)\n\n\
-             def main(stdout: Stdout, clock: Clock, env: Env, stdin: Stdin, entropy: Entropy):\n    \
+             def main(args: Args, stdout: Stdout, clock: Clock, env: Env, stdin: Stdin, entropy: Entropy):\n    \
              job = Job(1)\n    {body}\n    _ = job\n"
         );
         assert!(helps(&program).iter().any(|said| said == help), "{body}: {:?}", helps(&program));
@@ -1428,5 +1437,86 @@ fn a_comparison_after_an_else_is_told_to_go_round_it() {
     );
     for fine in ["(find(name) else 0) == 5", "ready else len(name) == 5"] {
         assert_eq!(problems(&program(fine)), Vec::<String>::new(), "{fine}");
+    }
+}
+
+/// Every name declared in the standard library, used without an import: an import that's told to
+/// be written is one a program can write, and with it the name is no longer one that doesn't exist.
+#[test]
+fn an_import_a_hint_says_to_write_works() {
+    let std = concat!(env!("CARGO_MANIFEST_DIR"), "/../syntax/src/stdlib");
+    let mut names = std::collections::BTreeSet::new();
+    for file in std::fs::read_dir(std).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "fen") {
+            continue;
+        }
+        let source = std::fs::read_to_string(path).unwrap();
+        for line in source.lines() {
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            let declared = ["def ", "struct ", "enum ", "error ", "interface ", "type "]
+                .iter()
+                .find_map(|keyword| line.strip_prefix(keyword));
+            let name = declared.unwrap_or("").split(|c: char| !c.is_alphanumeric() && c != '_').next();
+            names.extend(name.filter(|name| !name.is_empty()).map(str::to_owned));
+        }
+    }
+    let mut imports = 0;
+    for name in names {
+        let using = format!("def main(stdout: Stdout):\n    _ = {name}\n");
+        for help in helps(&using) {
+            let Some((_, import)) = help.split_once("like `from ") else { continue };
+            let import = import.trim_end_matches('`');
+            let found = problems(&format!("from {import}\n\n{using}"));
+            let refused = [" doesn't exist", " for the standard library", " has nothing called"];
+            assert!(
+                !found.iter().any(|each| refused.iter().any(|refused| each.contains(refused))),
+                "{found:?}"
+            );
+            imports += 1;
+        }
+    }
+    assert!(imports > 100, "{imports}");
+}
+
+/// A name a `type` line gives, or an interface's, where a value goes: it exists, and isn't one.
+#[test]
+fn a_name_for_a_type_is_no_value() {
+    let declared = "type Names = list[str]\ntype Pair = int | str\ntype Hero = Unit\ntype Held = Names\n\
+                    type Rule = (int) -> bool\n\ninterface Named:\n    def called(self) -> str\n\n\
+                    struct Unit:\n    hp = 1\n";
+    let told = |value: &str| {
+        let source = format!("{declared}\ndef main(stdout: Stdout):\n    stdout.print({value})\n");
+        (problems(&source), helps(&source))
+    };
+    for (value, problem, help) in [
+        (
+            "Names()",
+            "`Names` is a name for the type `list[str]`, not a value @ Names",
+            "make an empty one with `list[str]()`",
+        ),
+        (
+            "Pair(1)",
+            "`Pair` is a name for the type `int | str`, not a value @ Pair",
+            "a value is written as one of its types, with nothing around it",
+        ),
+        ("Hero()", "`Hero` is a name for the type `Unit`, not a value @ Hero", "make one with `Unit(...)`"),
+        (
+            "Held",
+            "`Held` is a name for the type `list[str]`, not a value @ Held",
+            "make an empty one with `list[str]()`",
+        ),
+        (
+            "Rule",
+            "`Rule` is a name for the type `(int) -> bool`, not a value @ Rule",
+            "it goes where a type does, as `value: Rule`",
+        ),
+        (
+            "Named()",
+            "`Named` is an interface, not a value @ Named",
+            "make a value of a type that has its methods, as `Unit(...)` for a `struct Unit:`",
+        ),
+    ] {
+        assert_eq!(told(value), (vec![problem.to_owned()], vec![help.to_owned()]));
     }
 }

@@ -314,6 +314,22 @@ fn arguments_run_left_to_right_around_a_question_mark() -> std::io::Result<()> {
     )
 }
 
+/// What a `sum` goes over is worked out before its `start`: a `range`, a list, a dict's view, a
+/// `zip`, a generator that can fail, a type with its own `iter` and `parallel`. A `start` that
+/// changes the list gone over leaves the sum as it was, and one that's a name is read after what's
+/// gone over changed it.
+#[test]
+fn a_sums_start_is_worked_out_after_what_it_goes_over() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "sum_start_after_items",
+        include_str!("../fixtures/sum_start_after_items.fen"),
+        include_str!("../fixtures/sum_start_after_items.out"),
+    )
+}
+
 /// Evaluation runs left to right: an operand keeps the value it had when it was read, even if one
 /// after it changes what it names.
 #[test]

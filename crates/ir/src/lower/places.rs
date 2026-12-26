@@ -389,14 +389,14 @@ impl Lowering<'_> {
         value: Operand,
         span: Span,
     ) -> Lowered<()> {
-        self.store_unruled(local, steps, &value, span)?;
+        self.store_unruled(local, steps, value, span)?;
         self.check_rules(local, steps, span)
     }
 
     /// Changes a place as `store` does, and runs no `where` rule.
-    fn store_unruled(&mut self, local: LocalId, steps: &[Step], value: &Operand, span: Span) -> Lowered<()> {
-        if !self.store_inside(local, steps, value, span)? {
-            self.write_place(local, steps, value.clone(), span)?;
+    fn store_unruled(&mut self, local: LocalId, steps: &[Step], value: Operand, span: Span) -> Lowered<()> {
+        if !self.store_inside(local, steps, &value, span)? {
+            self.write_place(local, steps, value, span)?;
         }
         Ok(())
     }
@@ -869,10 +869,10 @@ impl Lowering<'_> {
             match entered {
                 Leaving::Item { place, item, index } => {
                     let steps = [place.steps.clone(), vec![Step::Index(index.clone())]].concat();
-                    self.store_unruled(place.local, &steps, &Operand::Local(*item), span)?;
+                    self.store_unruled(place.local, &steps, Operand::Local(*item), span)?;
                 }
                 Leaving::Place { place, item } => {
-                    self.store_unruled(place.local, &place.steps, &Operand::Local(*item), span)?;
+                    self.store_unruled(place.local, &place.steps, Operand::Local(*item), span)?;
                 }
                 _ => self.undo(entered, span)?,
             }

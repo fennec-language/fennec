@@ -3880,3 +3880,25 @@ def main(stdout: Stdout):
          None None [None]\nDesk(pens=[None, None], pen=Pen(text=None))\n",
     )
 }
+
+/// A call given two or three places of one struct changes each where it is, whether they're fields,
+/// an item's field, a list in a dict or fields of one item or of two. Putting the first back copied
+/// the next whole at each call. What's copied is each list the lock changes, once, to put it back.
+#[test]
+fn two_places_of_one_struct_change_where_they_are_in_one_call() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = include_str!("../fixtures/two_places_changed_at_once.fen");
+    prints_holding_nothing(
+        "two_places_changed_at_once",
+        source,
+        include_str!("../fixtures/two_places_changed_at_once.out"),
+    )?;
+    let counts = counts_of("two_places_copies", source)?;
+    assert_eq!(count(&counts, "copies"), Some(10), "{counts}");
+    let (unlocked, _) = source.split_once("    shared held").unwrap_or_default();
+    let counts = counts_of("two_places_copies_nothing", unlocked)?;
+    assert_eq!(count(&counts, "copies"), Some(0), "{counts}");
+    Ok(())
+}

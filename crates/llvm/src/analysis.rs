@@ -3282,10 +3282,64 @@ fn place_between<'f>(function: &'f Function, place: &ChangedPlace) -> Option<&'f
     ends.then(|| rest.get(..back_at)).flatten()
 }
 
+/// Whether an instruction puts another place of the same root back, one that's taken out as well and
+/// that this one stays clear of, as `world.units` is after `step(ref world.units, ref world.log)`
+/// while `world.log` is still out: each goes back to where it was, and the root isn't written.
+fn puts_another_back(function: &Function, place: &ChangedPlace, inst: &InstKind, known: &Analysis) -> bool {
+    function
+        .places
+        .iter()
+        .filter(|other| {
+            other.root == place.root
+                && known.places_taken.contains_key(&other.value.0)
+                && part_ways(&place.steps, &other.steps)
+        })
+        .any(|other| {
+            let on_the_way = |local: LocalId| other.back.contains(&local);
+            let goes_back = |object: LocalId, value: &Operand| {
+                (object == other.root || on_the_way(object))
+                    && matches!(value, Operand::Local(value) if *value == other.value || on_the_way(*value))
+            };
+            match inst {
+                InstKind::GetField { dest, .. } | InstKind::GetIndex { dest, .. } => on_the_way(*dest),
+                InstKind::SetField { object, value, .. } | InstKind::SetIndex { object, value, .. } => {
+                    goes_back(*object, value)
+                }
+                _ => false,
+            }
+        })
+}
+
+/// Whether an instruction writes another field of a place's root than the one the place is in, or
+/// something held there, as `world.scores["ann"] = score` does while `world.log` is out.
+fn writes_another_field(place: &ChangedPlace, inst: &InstKind) -> bool {
+    let root = Operand::Local(place.root);
+    let (object, path, given) = match inst {
+        InstKind::SetField { object, path, value } => (object, path, [value, value]),
+        InstKind::SetIndex { object, path, index, value } => (object, path, [index, value]),
+        _ => return false,
+    };
+    let (Some(PlaceStep::Field(ours)), Some(theirs)) = (place.steps.first(), path.first()) else {
+        return false;
+    };
+    *object == place.root && ours != theirs && given.iter().all(|given| **given != root)
+}
+
+/// Whether two places of one root lie in two fields of one struct or of two in the same list, as
+/// `world.units[0].tags` and `world.units[at].marks` do, so neither holds any of the other whatever
+/// the indexes are.
+fn part_ways(one: &[PlaceStep], other: &[PlaceStep]) -> bool {
+    let both_items =
+        |pair: &(&PlaceStep, &PlaceStep)| matches!(pair, (PlaceStep::Item(_), PlaceStep::Item(_)));
+    let apart = one.iter().zip(other).find(|pair| pair.0 != pair.1 && !both_items(pair));
+    matches!(apart, Some((PlaceStep::Field(_), PlaceStep::Field(_))))
+}
+
 /// Whether a call or a built-in changes a place, given it once. What's worked out for the call's
 /// other arguments can read the root, but not change it, and owns what it reads, so it can leave
 /// taking the place out until just before the call. After the call, nothing reads the root or
-/// writes what the place is reached by.
+/// writes what the place is reached by, but to put another place the call changed back or to write
+/// another field.
 fn place_stays_apart(
     function: &Function,
     place: &ChangedPlace,
@@ -3317,6 +3371,10 @@ fn place_stays_apart(
         .collect();
     let mut changed = false;
     for inst in between {
+        if changed && puts_another_back(function, place, &inst.kind, known) {
+            continue;
+        }
+        let elsewhere = changed && writes_another_field(place, &inst.kind);
         let (mut read, mut written) = (Vec::new(), Vec::new());
         visit(&inst.kind, |operand| read.push(operand.clone()), |local| written.push(local));
         let reads_local = |local: LocalId| read.contains(&Operand::Local(local));
@@ -3324,11 +3382,14 @@ fn place_stays_apart(
         let grown = grows(inst);
         if reads_part
             || written.iter().any(|local| {
-                *local == place.root || indexes.contains(local) || (parts.contains(local) && !grown)
+                (*local == place.root && !elsewhere)
+                    || indexes.contains(local)
+                    || (parts.contains(local) && !grown)
             })
             || may_change(&inst.kind, &indexes, changes, &Roots::new())
-            || may_change(&inst.kind, std::slice::from_ref(&place.root), changes, &Roots::new())
-            || (changed && (reads_local(place.root) || (read.contains(&held) && !narrowed)))
+            || (!elsewhere
+                && may_change(&inst.kind, std::slice::from_ref(&place.root), changes, &Roots::new()))
+            || (changed && ((reads_local(place.root) && !elsewhere) || (read.contains(&held) && !narrowed)))
         {
             return false;
         }
@@ -3399,8 +3460,10 @@ fn note_place_paths(function: &Function, place: &ChangedPlace, known: &mut Analy
 }
 
 /// Lets a place go back to being copied if what changes it, or anything after that, reads a local
-/// leaning on what holds it: what a call is given mustn't change under it. And says which are
-/// taken out only when they're needed, as other arguments are worked out first.
+/// leaning on what holds it: what a call is given mustn't change under it. So does one whose call
+/// changed another field too, if that one goes back to being copied, as it's then written into what
+/// holds both. And says which are taken out only when they're needed, as other arguments are worked
+/// out first.
 fn settle_place_takes(function: &Function, known: &mut Analysis) {
     for place in &function.places {
         if !known.places_taken.contains_key(&place.value.0) {
@@ -3422,11 +3485,16 @@ fn settle_place_takes(function: &Function, known: &mut Analysis) {
         let mut reached = false;
         let mut first_things = false;
         for inst in between {
-            let mut read = Vec::new();
-            visit(&inst.kind, |operand| read.push(operand.clone()), |_| {});
+            let (mut read, mut written) = (Vec::new(), Vec::new());
+            visit(&inst.kind, |operand| read.push(operand.clone()), |local| written.push(local));
+            let puts_another_back = puts_another_back(function, place, &inst.kind, known);
+            leaning |= written.contains(&place.root)
+                && !puts_another_back
+                && !writes_another_field(place, &inst.kind);
             reached |= read.contains(&held);
             first_things |= !reached;
-            if reached {
+            // What's read to put another place back is that one's own way, which stays clear of this.
+            if reached && !puts_another_back {
                 leaning |= read.iter().any(|operand| {
                     matches!(operand, Operand::Local(local) if *local != place.value && leans_on_root(*local))
                 });

@@ -2292,10 +2292,14 @@ fn find_reads_again(function: &Function, known: &mut Analysis) {
             read_in.entry(local.0).or_default().insert(at);
         }
     }
+    // Only a block in a loop is ever come back to.
+    let looped = blocks_in_loops(function);
     for (local, reads) in read_in {
         let written = written_in.get(&local).copied().unwrap_or(usize::MAX);
         if known.writes.get(local) == Some(&1)
-            && reads.into_iter().any(|read| read != written && comes_back(function, read, written))
+            && reads
+                .into_iter()
+                .any(|read| read != written && looped.contains(&read) && comes_back(function, read, written))
         {
             known.read_again.insert(local);
         }
@@ -2378,6 +2382,9 @@ struct Candidate {
 fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known: &mut Analysis) {
     let is_param = |local: LocalId| local.0 < function.params;
     let roots = roots(function, known);
+    let locals = (0..function.locals.len()).map(LocalId);
+    let aliases: Vec<(LocalId, LocalId)> =
+        locals.filter_map(|local| Some((local, known.alias(local)?))).collect();
     let mut candidates: HashMap<usize, Candidate> = HashMap::new();
     let mut copies: HashSet<usize> = HashSet::new();
     for (at, block) in function.blocks.iter().enumerate() {
@@ -2404,7 +2411,7 @@ fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, 
             let id_map = matches!(source_ty, Some(Type::Table(_)));
             // A string's character is a string of its own, made by the indexing, not one held
             // inside what it came from, so there's nothing to borrow.
-            let text = matches!(source_ty, Some(Type::Str));
+            let text = matches!(source_ty, Some(Type::Str)) || makes_its_items(function, source);
             if known.writes.get(dest.0) != Some(&1)
                 || dest == source
                 || known.borrowed.contains(&dest.0)
@@ -2439,10 +2446,8 @@ fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, 
                 }
             }
             // Anything that is one of them changes them too.
-            let aliased: Vec<LocalId> = (0..function.locals.len())
-                .map(LocalId)
-                .filter(|local| known.alias(*local).is_some_and(|of| lenders.contains(&of)))
-                .collect();
+            let aliased: Vec<LocalId> =
+                aliases.iter().filter(|(_, of)| lenders.contains(of)).map(|(local, _)| *local).collect();
             lenders.extend(aliased);
             if lasting {
                 candidates.insert(dest.0, Candidate { defined: (at, index), source, lenders, root });
@@ -2467,34 +2472,49 @@ fn find_live_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, 
             }
             _ => {}
         }
+        // The candidates among those, still to be read after here.
+        let mut in_use: BTreeSet<usize> =
+            live.iter().copied().filter(|local| candidates.contains_key(local)).collect();
         for (index, inst) in block.insts.iter().enumerate().rev() {
             let (mut reads, mut writes) = (Vec::new(), Vec::new());
             visit(&inst.kind, |operand| reads.extend(local_of(operand)), |local| writes.push(local.0));
-            candidates.retain(|dest, Candidate { defined, lenders, root, .. }| {
-                // Borrowed from a local, which has to be read again after anywhere this is in
-                // use: until then it's neither given away nor let go.
-                if let Some(root) = root
-                    && (live.contains(dest) || reads.contains(dest))
-                    && !live.contains(&root.0)
-                {
-                    return false;
-                }
-                // Copied to a local borrowing it in turn, like the list a loop goes over.
-                let copied = matches!(&inst.kind, InstKind::Copy { dest: to, value: Operand::Local(from) }
-                    if from.0 == *dest && copies.contains(&to.0));
-                if reads.contains(dest)
-                    && !copied
-                    && !reads_without_owning(&inst.kind, LocalId(*dest), changes)
-                {
-                    return false;
-                }
-                // Nor changed by what reads it last, like a call given both it and the place it
-                // was read from to change.
-                let changing = *defined != (at, index) && may_change(&inst.kind, lenders, changes, &roots);
-                !(changing && (live.contains(dest) || reads.contains(dest)))
-            });
+            // Only one in use here can be lost here.
+            in_use.extend(reads.iter().filter(|local| candidates.contains_key(local)));
+            let lost: Vec<usize> = in_use
+                .iter()
+                .filter(|dest| {
+                    let Some(Candidate { defined, lenders, root, .. }) = candidates.get(dest) else {
+                        return false;
+                    };
+                    // Borrowed from a local, which has to be read again after anywhere this is in
+                    // use: until then it's neither given away nor let go.
+                    if root.is_some_and(|root| !live.contains(&root.0)) {
+                        return true;
+                    }
+                    // Copied to a local borrowing it in turn, like the list a loop goes over.
+                    let copied = matches!(&inst.kind, InstKind::Copy { dest: to, value: Operand::Local(from) }
+                        if from.0 == **dest && copies.contains(&to.0));
+                    if reads.contains(dest)
+                        && !copied
+                        && !reads_without_owning(&inst.kind, LocalId(**dest), changes)
+                    {
+                        return true;
+                    }
+                    // Nor changed by what reads it last, like a call given both it and the place it
+                    // was read from to change.
+                    *defined != (at, index) && may_change(&inst.kind, lenders, changes, &roots)
+                })
+                .copied()
+                .collect();
+            for dest in lost {
+                candidates.remove(&dest);
+                in_use.remove(&dest);
+            }
             for write in writes {
                 live.remove(&write);
+                if !reads.contains(&write) {
+                    in_use.remove(&write);
+                }
             }
             live.extend(reads);
         }
@@ -2572,6 +2592,13 @@ fn roots(function: &Function, known: &Analysis) -> Roots {
     from
 }
 
+/// Whether each read of an item makes a new value, which nothing else holds, so it's let go of like
+/// any other: a program's arguments are the runtime's, and `args[0]` is a new string. Taken as
+/// borrowed from `args`, one past 23 bytes was never let go of.
+fn makes_its_items(function: &Function, held: LocalId) -> bool {
+    matches!(function.locals.get(held.0).map(|local| &local.ty), Some(Type::Named(name)) if name == "Args")
+}
+
 /// The local `local` was read out of at the start, following `roots` back.
 fn root_of(roots: &Roots, local: usize) -> usize {
     let mut at = local;
@@ -2633,7 +2660,9 @@ fn find_only_looked_for(function: &Function, known: &mut Analysis) {
             | InstKind::GetIndex { dest, object: Operand::Local(from), .. }
             | InstKind::GetSome { dest, value: Operand::Local(from) }
             | InstKind::GetMember { dest, value: Operand::Local(from), .. }
-                if known.writes.get(dest.0) == Some(&1) && dest != from =>
+                if known.writes.get(dest.0) == Some(&1)
+                    && dest != from
+                    && !makes_its_items(function, *from) =>
             {
                 Some((*dest, *from))
             }
@@ -2717,7 +2746,7 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
             if known.writes.get(dest.0) != Some(&1) || dest == source {
                 continue;
             }
-            if known.borrowed.contains(&dest.0) {
+            if known.borrowed.contains(&dest.0) || makes_its_items(function, source) {
                 continue;
             }
             let later = block.insts.get(at + 1..).unwrap_or_default();
@@ -5177,51 +5206,28 @@ impl Analysis {
     }
 }
 
-/// Which locals each block's end, and each block's start, may still read before writing:
-/// worked out back from where they're read, round loops until nothing changes.
+/// Which locals each block's end may still read before writing.
 fn live_after_blocks(function: &Function) -> Vec<HashSet<usize>> {
-    let reads_of_end = |end: &Terminator| -> Vec<usize> {
-        match end {
-            Terminator::Return(Some(Operand::Local(local)))
-            | Terminator::Branch { cond: Operand::Local(local), .. }
-            | Terminator::NoMatch { value: Operand::Local(local), .. } => vec![local.0],
-            _ => Vec::new(),
+    fennec_ir::read_after(function, |block| {
+        let mut read = HashSet::new();
+        if let Terminator::Return(Some(Operand::Local(local)))
+        | Terminator::Branch { cond: Operand::Local(local), .. }
+        | Terminator::NoMatch { value: Operand::Local(local), .. } = &block.end
+        {
+            read.insert(local.0);
         }
-    };
-    let count = function.blocks.len();
-    let mut live_in: Vec<HashSet<usize>> = vec![HashSet::new(); count];
-    let mut live_out: Vec<HashSet<usize>> = vec![HashSet::new(); count];
-    loop {
-        let mut changed = false;
-        for (at, block) in function.blocks.iter().enumerate().rev() {
-            let mut out = HashSet::new();
-            for next in block.end.targets() {
-                out.extend(live_in.get(next.0).into_iter().flatten().copied());
+        let mut written = HashSet::new();
+        for inst in block.insts.iter().rev() {
+            let (mut reads, mut writes) = (Vec::new(), Vec::new());
+            visit(&inst.kind, |operand| reads.extend(local_of(operand)), |local| writes.push(local.0));
+            for write in writes {
+                read.remove(&write);
+                written.insert(write);
             }
-            let mut live = out.clone();
-            live.extend(reads_of_end(&block.end));
-            for inst in block.insts.iter().rev() {
-                let (mut reads, mut writes) = (Vec::new(), Vec::new());
-                visit(&inst.kind, |operand| reads.extend(local_of(operand)), |local| writes.push(local.0));
-                for write in writes {
-                    live.remove(&write);
-                }
-                live.extend(reads);
-            }
-            if live_out.get(at) != Some(&out) || live_in.get(at) != Some(&live) {
-                changed = true;
-                if let Some(slot) = live_out.get_mut(at) {
-                    *slot = out;
-                }
-                if let Some(slot) = live_in.get_mut(at) {
-                    *slot = live;
-                }
-            }
+            read.extend(reads);
         }
-        if !changed {
-            return live_out;
-        }
-    }
+        (read, written)
+    })
 }
 
 fn local_of(operand: &Operand) -> Option<usize> {

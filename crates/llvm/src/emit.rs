@@ -2181,6 +2181,9 @@ impl Emit<'_, '_, '_> {
     /// A value to go where this kind goes: `None` needs telling what it's `None` of. The second
     /// half says the value is new, and already has an owner for its new home.
     pub(crate) fn value_for(&mut self, operand: &Operand, kind: &Kind) -> Result<(String, bool), String> {
+        if self.is_gone(operand) {
+            return Ok((self.nothing_of(kind), true));
+        }
         if *operand != Operand::None {
             let (value, held) = self.operand(operand)?;
             if self.is_enum_there(&held, kind) {
@@ -2207,6 +2210,28 @@ impl Emit<'_, '_, '_> {
             Kind::Boxed(id) => Ok((self.new_block(*id)?, true)),
             other => Err(format!("it uses `None` as a {other}, which the compiler can't build yet")),
         }
+    }
+
+    /// Whether this is a value that holds nothing, made just before for a place that's written over
+    /// before anything reads it (see `fennec_ir::GONE`).
+    pub(crate) fn is_gone(&self, operand: &Operand) -> bool {
+        let made = || {
+            let block = self.function.blocks.get(self.at.0)?;
+            block.insts.get(self.at.1.checked_sub(1)?)
+        };
+        matches!(operand, Operand::Local(local) if made().is_some_and(|inst| matches!(&inst.kind,
+            InstKind::Builtin { dest: Some(dest), name, .. } if dest == local && name == fennec_ir::GONE)))
+    }
+
+    /// A value of a kind that holds nothing, all zero: in memory, or as it's held.
+    fn nothing_of(&mut self, kind: &Kind) -> String {
+        if !kind.in_memory() {
+            return "zeroinitializer".to_owned();
+        }
+        let at = self.place_for(kind);
+        let zero = self.zero_line(kind, &at);
+        self.line(&zero);
+        at
     }
 
     /// A value taken out of a place of this kind to change, as it goes back there: the place takes
@@ -4151,6 +4176,8 @@ impl Emit<'_, '_, '_> {
             "random.random_int" | "random.random_float" | "random_choice" | "random.random_choice" => {
                 self.random_builtin(dest, name, args, span)
             }
+            // Written where it's put, holding nothing (see `value_for`).
+            fennec_ir::GONE => Ok(()),
             loops if loops.starts_with("parallel.") || matches!(loops, "list.own" | "list.put_back") => {
                 self.parallel_builtin(dest, (name, changes), args, span)
             }
@@ -4273,6 +4300,17 @@ impl Emit<'_, '_, '_> {
         // `x = x` changes nothing. Written as a copy, it would let go of what `x` held before
         // taking it again, or hand it over and clear `x`.
         if *value == Operand::Local(dest) {
+            return Ok(());
+        }
+        if self.is_gone(value) {
+            let kind = self.kind_of(dest)?.clone();
+            if !kind.in_memory() {
+                return self.assign(dest, "zeroinitializer");
+            }
+            self.release_held(dest)?;
+            let slot = self.slot(dest);
+            let zero = self.zero_line(&kind, &slot);
+            self.line(&zero);
             return Ok(());
         }
         // The local is the list, so there's nothing to copy, or it's an `enumerate` never made.

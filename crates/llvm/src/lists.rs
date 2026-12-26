@@ -1132,7 +1132,7 @@ impl Emit<'_, '_, '_> {
                 self.release_inline(&kind, &place);
             }
             self.store_field(&kind, &value, &place, access);
-            if !put_back {
+            if !put_back && !fresh {
                 self.retain_inline(&kind, &place);
             }
         }

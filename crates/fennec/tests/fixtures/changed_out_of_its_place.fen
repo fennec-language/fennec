@@ -1,0 +1,295 @@
+struct Bag:
+    held: list[int]
+    label: str
+
+enum Mode:
+    Empty
+    Many(held: list[int])
+    Bags(bag: Bag, more: list[int])
+    Maybe(some: list[int]?, text: str?)
+
+struct Room:
+    mode: Mode
+    size: int
+
+struct World:
+    mode: Mode
+    modes: list[Mode]
+    room: Room
+    rooms: list[Room]
+    maybe: Mode?
+    pairs: list[(Mode, int)]
+    bags: list[Bag]
+    either: Bag | int
+    named: dict[str, Bag]
+    fixed: array[Mode, 2]
+    text: str
+    nums: list[int]
+    more: list[int]?
+
+def many() -> Mode:
+    return .Many([0])
+
+def begun() -> World:
+    return World(
+        many(),
+        [many()],
+        Room(many(), 1),
+        [Room(many(), 1)],
+        many(),
+        [(many(), 1)],
+        [Bag([0], "a")],
+        Bag([0], "a"),
+        {"a": Bag([0], "a")},
+        [many(), many()],
+        "",
+        [0],
+        [0],
+    )
+
+def add(ref mode: Mode, n: int):
+    match mode:
+        case .Many(ref held): held.append(n)
+        case _: pass
+
+def field_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        match world.mode:
+            case .Many(ref held): held.append(n)
+            case _: pass
+    return world
+
+def item_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        match world.modes[0]:
+            case .Many(ref held): held.append(n)
+            case _: pass
+    return world
+
+def itemname_changed(rounds: int) -> World:
+    mut world = begun()
+    at = 0
+    for n in range(rounds):
+        match world.modes[at]:
+            case .Many(ref held): held.append(n)
+            case _: pass
+    return world
+
+def deep_field_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        match world.room.mode:
+            case .Many(ref held): held.append(n)
+            case _: pass
+    return world
+
+def maybe_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        if world.maybe is not None:
+            match world.maybe:
+                case .Many(ref held): held.append(n)
+                case _: pass
+    return world
+
+def array_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        match world.fixed[1]:
+            case .Many(ref held): held.append(n)
+            case _: pass
+    return world
+
+def loop_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        for ref mode in world.modes:
+            match mode:
+                case .Many(ref held): held.append(n)
+                case _: pass
+    return world
+
+def loop_field_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        for ref room in world.rooms:
+            match room.mode:
+                case .Many(ref held): held.append(n)
+                case _: pass
+    return world
+
+def call_item_field_changed(rounds: int) -> World:
+    mut world = begun()
+    at = 0
+    for n in range(rounds):
+        add(ref world.rooms[at].mode, n)
+    return world
+
+def call_maybe_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        if world.maybe is not None:
+            add(ref world.maybe, n)
+    return world
+
+def hand_nums_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        mut nums = world.nums
+        if n > 1:
+            nums.append(n)
+        world.nums = nums
+    return world
+
+def hand_bag_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        mut bag = world.bags[0]
+        if n > 1:
+            bag.held.append(n)
+        world.bags[0] = bag
+    return world
+
+def hand_bag_straight_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        mut bag = world.bags[0]
+        bag.held.append(n)
+        world.bags[0] = bag
+    return world
+
+def hand_named_changed(rounds: int) -> World:
+    mut world = begun()
+    key = "a"
+    for n in range(rounds):
+        mut bag = world.named[key]
+        bag.held.append(n)
+        world.named[key] = bag
+    return world
+
+def hand_named_if_changed(rounds: int) -> World:
+    mut world = begun()
+    key = "a"
+    for n in range(rounds):
+        mut bag = world.named[key]
+        if n > 1:
+            bag.held.append(n)
+        world.named[key] = bag
+    return world
+
+def hand_text_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        mut text = world.text
+        if n > 1:
+            text += "abcdefgh"
+        world.text = text
+    return world
+
+def hand_maybe_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        mut more = world.more
+        if more is not None:
+            more.append(n)
+        world.more = more
+    return world
+
+def hand_more_else_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        mut more = world.more else []
+        more.append(n)
+        world.more = more
+    return world
+
+def union_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        if world.either is Bag:
+            world.either.held.append(n)
+    return world
+
+def rebuilt_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        world.room = Room(world.room.mode, n)
+    return world
+
+def rebuilt_held_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        mut held = world.bags[0].held
+        held.append(n)
+        world.bags[0] = Bag(held, "b")
+    return world
+
+def rebuilt_match_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        match world.mode:
+            case .Many(held):
+                mut more = held
+                more.append(n)
+                world.mode = .Many(more)
+            case _: pass
+    return world
+
+def swap_changed(rounds: int) -> World:
+    mut world = begun()
+    for n in range(rounds):
+        mut held = world.nums
+        world.nums = []
+        held.append(n)
+        world.nums = held
+    return world
+
+def main(stdout: Stdout):
+    stdout.print("field", field_changed(3))
+    stdout.print("item", item_changed(3))
+    stdout.print("itemname", itemname_changed(3))
+    stdout.print("deep_field", deep_field_changed(3))
+    stdout.print("maybe", maybe_changed(3))
+    stdout.print("array", array_changed(3))
+    stdout.print("loop", loop_changed(3))
+    stdout.print("loop_field", loop_field_changed(3))
+    stdout.print("call_item_field", call_item_field_changed(3))
+    stdout.print("call_maybe", call_maybe_changed(3))
+    stdout.print("hand_nums", hand_nums_changed(3))
+    stdout.print("hand_bag", hand_bag_changed(3))
+    stdout.print("hand_bag_straight", hand_bag_straight_changed(3))
+    stdout.print("hand_named", hand_named_changed(3))
+    stdout.print("hand_named_if", hand_named_if_changed(3))
+    stdout.print("hand_text", hand_text_changed(3))
+    stdout.print("hand_maybe", hand_maybe_changed(3))
+    stdout.print("hand_more_else", hand_more_else_changed(3))
+    stdout.print("union", union_changed(3))
+    stdout.print("rebuilt", rebuilt_changed(3))
+    stdout.print("rebuilt_held", rebuilt_held_changed(3))
+    stdout.print("rebuilt_match", rebuilt_match_changed(3))
+    stdout.print("swap", swap_changed(3))
+    stdout.print("field", len(f"{field_changed(1000)}"))
+    stdout.print("item", len(f"{item_changed(1000)}"))
+    stdout.print("itemname", len(f"{itemname_changed(1000)}"))
+    stdout.print("deep_field", len(f"{deep_field_changed(1000)}"))
+    stdout.print("maybe", len(f"{maybe_changed(1000)}"))
+    stdout.print("array", len(f"{array_changed(1000)}"))
+    stdout.print("loop", len(f"{loop_changed(1000)}"))
+    stdout.print("loop_field", len(f"{loop_field_changed(1000)}"))
+    stdout.print("call_item_field", len(f"{call_item_field_changed(1000)}"))
+    stdout.print("call_maybe", len(f"{call_maybe_changed(1000)}"))
+    stdout.print("hand_nums", len(f"{hand_nums_changed(1000)}"))
+    stdout.print("hand_bag", len(f"{hand_bag_changed(1000)}"))
+    stdout.print("hand_bag_straight", len(f"{hand_bag_straight_changed(1000)}"))
+    stdout.print("hand_named", len(f"{hand_named_changed(1000)}"))
+    stdout.print("hand_named_if", len(f"{hand_named_if_changed(1000)}"))
+    stdout.print("hand_text", len(f"{hand_text_changed(1000)}"))
+    stdout.print("hand_maybe", len(f"{hand_maybe_changed(1000)}"))
+    stdout.print("hand_more_else", len(f"{hand_more_else_changed(1000)}"))
+    stdout.print("union", len(f"{union_changed(1000)}"))
+    stdout.print("rebuilt", len(f"{rebuilt_changed(1000)}"))
+    stdout.print("rebuilt_held", len(f"{rebuilt_held_changed(1000)}"))
+    stdout.print("rebuilt_match", len(f"{rebuilt_match_changed(1000)}"))
+    stdout.print("swap", len(f"{swap_changed(1000)}"))

@@ -2658,6 +2658,30 @@ def main(stdout: Stdout):
     stdout.print(marks, longer)
 "#;
 
+/// What's read out of a place, changed and put back there copies nothing, however it's written: a
+/// `ref` case's field, in a field, a list's item, an array's, an optional's or a loop's; a value
+/// read out by hand, changed and put back, only `if` something holds too; a union's member; and a
+/// struct made again from its own parts. Until it was put back, the place held the list too, so
+/// each change copied it whole: 15,041 copies and 60 MB here, in place of none.
+#[test]
+fn a_value_changed_out_of_its_place_and_put_back_copies_nothing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("changed_out_of_its_place")?;
+    std::fs::write(
+        dir.join("changed_out_of_its_place.fen"),
+        include_str!("../fixtures/changed_out_of_its_place.fen"),
+    )?;
+    for how in [&[][..], &["--release"][..]] {
+        let (printed, counts) = printed_and_counts(&dir, "changed_out_of_its_place", how)?;
+        assert_eq!(printed, include_str!("../fixtures/changed_out_of_its_place.out"), "{how:?}");
+        assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{how:?}: {counts}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// `ref` in a loop never copies, items that hold blocks of their own included: a dict, a list
 /// and a string. A `Table` gone through as a local, a parameter or a field, or by `enumerate`,
 /// a list in a field, an item changed through `units[id]`, and one copied out with `mut`,

@@ -50,8 +50,10 @@ pub mod facts;
 mod guard;
 mod lower;
 mod print;
+mod read_after;
 mod taken;
 mod validate;
+mod written_over;
 
 use fennec_check::Type;
 use fennec_syntax::{BinOp, Span, UnaryOp};
@@ -61,8 +63,10 @@ pub use costs::{
 };
 pub use guard::guard_shared;
 pub use lower::{MAIN_SHOWN, Options, SHARED_IN_STD, lower, lower_some, lower_with};
+pub use read_after::read_after;
 pub use taken::{change_in_place, only_taken};
 pub use validate::validate;
+pub use written_over::GONE;
 
 /// A program's functions: those lowered so far, and those that couldn't be yet.
 #[derive(Clone, Debug, Default, PartialEq)]

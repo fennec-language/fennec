@@ -11,7 +11,9 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use fennec_check::Type;
 
 use crate::costs::insts::{reads, terminator_reads};
-use crate::{FormatPart, Function, Inst, InstKind, Local, LocalId, Operand, PlaceStep, Program, Terminator};
+use crate::{
+    Block, FormatPart, Function, Inst, InstKind, Local, LocalId, Operand, PlaceStep, Program, Terminator,
+};
 
 /// What marks the copy of a function that changes these parameters where they are, by position:
 /// `step@taken0`. A function's shown name stops at the `@`.
@@ -30,15 +32,24 @@ enum Way {
     GivenOn,
 }
 
-/// Gives each call whose argument is read for the last time there, and whose function changes that
-/// value, a copy of the function that changes it where it is.
+/// Has a program change where it is what nothing reads there again: what a call is given (see
+/// [`give_away`]), and what's read out of a place that's written over next (see
+/// [`crate::written_over`]).
 pub fn change_in_place(program: &mut Program) {
-    let left_out: HashSet<&str> = program
+    let left_out: HashSet<String> = program
         .generators
         .iter()
-        .flat_map(|def| std::iter::once(def.resume.as_str()).chain(def.abandon.as_deref()))
+        .flat_map(|def| std::iter::once(def.resume.clone()).chain(def.abandon.clone()))
+        .chain(program.functions.iter().filter(|function| locks(function)).map(|held| held.name.clone()))
         .collect();
-    let plain = |function: &&Function| !left_out.contains(function.name.as_str()) && !locks(function);
+    give_away(program, &left_out);
+    crate::written_over::let_go_of(program, &left_out);
+}
+
+/// Gives each call whose argument is read for the last time there, and whose function changes that
+/// value, a copy of the function that changes it where it is.
+fn give_away(program: &mut Program, left_out: &HashSet<String>) {
+    let plain = |function: &&Function| !left_out.contains(&function.name);
     let mut ways: HashMap<String, Vec<(usize, Way)>> = HashMap::new();
     for function in program.functions.iter().filter(plain) {
         let named: Vec<(usize, Way)> =
@@ -327,31 +338,21 @@ fn its_own(function: &Function, local: LocalId, own: &BTreeSet<usize>) -> bool {
 }
 
 /// The locals read after each block, before they're written again.
-fn read_later(function: &Function) -> Vec<HashSet<LocalId>> {
-    let mut starts: Vec<HashSet<LocalId>> = vec![HashSet::new(); function.blocks.len()];
-    let mut ends = starts.clone();
-    let mut grown = true;
-    while grown {
-        grown = false;
-        for (at, block) in function.blocks.iter().enumerate().rev() {
-            let later: HashSet<LocalId> =
-                block.end.targets().iter().filter_map(|to| starts.get(to.0)).flatten().copied().collect();
-            let mut live = later.clone();
-            live.extend(terminator_reads(&block.end));
-            for inst in block.insts.iter().rev() {
-                step_back(&inst.kind, &mut live);
-            }
-            if let (Some(start), Some(end)) = (starts.get_mut(at), ends.get_mut(at)) {
-                grown |= start.len() != live.len();
-                (*start, *end) = (live, later);
-            }
-        }
+pub(crate) fn read_later(function: &Function) -> Vec<HashSet<LocalId>> {
+    crate::read_after(function, uses)
+}
+
+/// What a block reads that it hasn't written by then, and what it writes.
+pub(crate) fn uses(block: &Block) -> (HashSet<LocalId>, HashSet<LocalId>) {
+    let mut read: HashSet<LocalId> = terminator_reads(&block.end).into_iter().collect();
+    for inst in block.insts.iter().rev() {
+        step_back(&inst.kind, &mut read);
     }
-    ends
+    (read, block.insts.iter().filter_map(|inst| inst.kind.dest()).collect())
 }
 
 /// What's read later before an instruction, given what is after it.
-fn step_back(inst: &InstKind, live: &mut HashSet<LocalId>) {
+pub(crate) fn step_back(inst: &InstKind, live: &mut HashSet<LocalId>) {
     if let Some(dest) = inst.dest() {
         live.remove(&dest);
     }

@@ -261,10 +261,13 @@ fn named(known: &Known<'_>, called: &str, path: &str) -> Vec<Shape> {
         imported(known.sources).into_iter().any(|(listed, span)| listed.name() == name && in_file(span));
     let qualified =
         |declared: &str| imports && declared.rsplit_once('.').is_some_and(|(_, last)| last == name);
+    // One the file imports, before one of the same name that the program declares elsewhere.
+    let library = |item: &Item| matches!(item, Item::Function(def) if qualified(&def.name));
+    let listed = known.items().any(|(item, _)| library(item));
     let mut shapes = Vec::new();
-    for (item, place) in known.items() {
+    for (item, place) in known.items().filter(|(item, _)| !listed || library(item)) {
         match item {
-            Item::Function(def) if def.name == name || qualified(&def.name) => {
+            Item::Function(def) if listed || def.name == name => {
                 shapes.push(function(known, called, def, place));
             }
             Item::Struct(def) | Item::Error(def) if def.name == name => {

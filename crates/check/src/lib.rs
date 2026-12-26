@@ -102,6 +102,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Item, Module, Span};
 
+pub use annotations::ANNOTATIONS;
 pub use builtins::{Builtin, builtin, builtins, only_in_tests};
 pub use call::FAILURE_METHODS;
 pub use messages::missing_method;

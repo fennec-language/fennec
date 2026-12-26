@@ -95,6 +95,8 @@ enum Completing {
     Member { dot: usize },
     /// An enum case, after a dot with no object.
     Case,
+    /// What's written above a function or a field, after its `@`.
+    Annotation,
     /// A name.
     Name,
 }
@@ -153,6 +155,7 @@ fn completing(text: &str, offset: usize) -> Option<(usize, usize, Completing)> {
     let kind = match text.get(..start)?.strip_suffix('.') {
         Some(object) if object.ends_with(ends_an_object) => Completing::Member { dot: start - 1 },
         Some(_) => Completing::Case,
+        None if text.get(..start)?.ends_with('@') => Completing::Annotation,
         None => Completing::Name,
     };
     Some((start, offset + rest, kind))
@@ -171,6 +174,13 @@ fn mended(text: &str, start: usize, end: usize, kind: Completing) -> Option<Vec<
         Completing::Member { dot } => {
             let object = object_start(text, dot);
             (object, past_group(text, end), text.get(object..dot)?)
+        }
+        // It stands above what it's for on a line of its own, which goes.
+        Completing::Annotation => {
+            let line = text.get(..start)?.rfind('\n').map_or(0, |newline| newline + 1);
+            let below = text.get(end..)?;
+            let below = below.get(below.find('\n').unwrap_or(below.len())..)?;
+            return Some(vec![(format!("{}{below}", text.get(..line)?), line)]);
         }
         Completing::Case | Completing::Name => (start, end, PLACEHOLDER),
     };
@@ -197,12 +207,14 @@ fn mended(text: &str, start: usize, end: usize, kind: Completing) -> Option<Vec<
     // A case is written after its dot, which stays.
     let dot = if matches!(kind, Completing::Case) { "." } else { "" };
     // A line that a block hangs from, as `cost = prices.get(na` with the lines of an `else:` under
-    // it, keeps the block.
-    let deeper = below
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .is_some_and(|next| next.len() - next.trim_start().len() > indent.len());
-    let (given, body) = if deeper { ("if ", ":") } else { ("_ = ", "") };
+    // it, keeps the block, which may be cases.
+    let next = below.lines().find(|line| !line.trim().is_empty()).unwrap_or("");
+    let deeper = next.len() - next.trim_start().len() > indent.len();
+    let (given, body) = match deeper {
+        true if next.trim_start().starts_with("case ") => ("match ", ":"),
+        true => ("if ", ":"),
+        false => ("_ = ", ""),
+    };
     let alone = format!("{}{indent}{given}{dot}", text.get(..line)?);
     let place = alone.len() + within;
     ways.push((format!("{alone}{written}{body}{below}"), place));
@@ -565,6 +577,11 @@ pub(crate) fn offer(mend: &Mend, path: &str, known: &Known<'_>) -> Vec<Json> {
             }
         }
         Completing::Case => cases(&mut offered, known),
+        Completing::Annotation => {
+            for (name, what) in fennec_check::ANNOTATIONS {
+                offered.add(name, KEYWORD, None, Some(what.to_owned()));
+            }
+        }
         Completing::Name => {
             if let Some(at) = at(mend.at + 1) {
                 names(&mut offered, known, path, at);
@@ -708,17 +725,22 @@ fn members(offered: &mut Offered, known: &Known<'_>, at: u32) {
             }
             failure_members(offered);
         }
-        Some(Object::Value(ty)) => {
-            if let Some(owner) = owner(&ty) {
-                value_members(offered, known, owner);
-                if known.items().any(|(item, _)| matches!(item, Item::Error(def) if def.name == owner)) {
-                    failure_members(offered);
-                }
-                if !known.is_own(owner) {
-                    built_in_members(offered, owner, in_a_test(known, at));
+        // What every type of a union has can be called on a value of it.
+        Some(Object::Value(Type::Union(types))) => {
+            let mut each = types.iter().map(|ty| {
+                let mut has = Offered::default();
+                of_a_type(&mut has, known, ty, at);
+                has
+            });
+            let Some(first) = each.next() else { return };
+            let rest: Vec<Offered> = each.collect();
+            for candidate in first.candidates {
+                if candidate.kind == METHOD && rest.iter().all(|has| has.labels.contains(&candidate.label)) {
+                    offered.add(&candidate.label, METHOD, candidate.detail, candidate.doc);
                 }
             }
         }
+        Some(Object::Value(ty)) => of_a_type(offered, known, &ty, at),
         Some(Object::Bounded(interfaces)) => {
             for interface in &interfaces {
                 value_members(offered, known, interface);
@@ -736,6 +758,18 @@ fn members(offered: &mut Offered, known: &Known<'_>, at: u32) {
             }
         }
         None => {}
+    }
+}
+
+/// What a value of this type has, where the object ends at `at`.
+fn of_a_type(offered: &mut Offered, known: &Known<'_>, ty: &Type, at: u32) {
+    let Some(owner) = owner(ty) else { return };
+    value_members(offered, known, owner);
+    if known.items().any(|(item, _)| matches!(item, Item::Error(def) if def.name == owner)) {
+        failure_members(offered);
+    }
+    if !known.is_own(owner) {
+        built_in_members(offered, owner, in_a_test(known, at));
     }
 }
 

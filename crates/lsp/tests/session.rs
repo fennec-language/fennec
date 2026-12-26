@@ -1447,12 +1447,16 @@ fn completion_offers_what_can_be_written_there() {
     const PROGRAM: &str = "from std import json as data\nfrom std.json import loads as read\nfrom std.log import Log\n\n\
         error Lost:\n    Gone(name: str)\n    Late\n\n\
         struct Unit:\n    name: str\n    hp = 10\n\n    def hurt(ref self, by: int): self.hp -= by\n\n\
+        struct Door:\n    name: str\n\n    def hurt(ref self, by: int): pass\n\n    def shut(self): pass\n\n\
+        def either(units: list[Unit]) -> Unit | Door:\n    return units[0]\n\n\
         def broken() -> int:\n    return \"not an int\"\n\n\
         def find(units: list[Unit], name: str) -> Unit fails Lost:\n    for unit in units:\n        \
         if unit.name == name: return unit\n    fail .Gone(name)\n\n\
         def main(stdout: Stdout, net: Net):\n    units = [Unit(name=\"ash\")]\n    LINE\n    stdout.print(units)\n\n\
         test \"it prints\"(stdout: Stdout):\n    IN_A_TEST\n    assert stdout.captured() == \"\"\n";
-    let lines: [(&str, &[&str], &[&str]); 22] = [
+    let lines: [(&str, &[&str], &[&str]); 24] = [
+        ("either(units).|", &["hurt"], &["name", "shut"]),
+        ("@h|", &["hot", "skip", "serialize"], &["units", "hurt"]),
         ("stdout.|", &["print", "writer"], &["captured", "_given"]),
         ("shown = [unit.name for unit in units if unit.|", &["name", "hp", "hurt"], &["print"]),
         ("shown = [unit.name for unit in units if un|", &["unit", "units", "stdout"], &["hp"]),
@@ -1483,8 +1487,8 @@ fn completion_offers_what_can_be_written_there() {
     let mut editor = Editor::new("complete-anywhere").unwrap();
     let mut wrong = Vec::new();
     let mut check = |marked: &str, line: &str, wanted: &[&str], unwanted: &[&str]| {
-        let text = marked.replacen('|', "", 1);
         let needle = line.replacen('|', "", 1);
+        let text = marked.replacen(line, &needle, 1);
         editor.change("src/main.fen", &text);
         let into = line.find('|').unwrap();
         let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &text, &needle, into));
@@ -1652,7 +1656,7 @@ fn a_calls_unwritten_parameters_are_offered_and_its_signature_shown() {
 /// three showed nothing, and `copy` offered `field=` and `...=`.
 #[test]
 fn what_a_call_takes_is_shown_whatever_it_calls() {
-    let start = "from std.math import lerp as blend\n\nstruct Unit:\n    name: str\n    hp = 100\n\ndef main(stdout: Stdout):\n    mut units = [Unit(name=\"a\"), Unit(name=\"b\")]\n";
+    let start = "from std.math import lerp as blend\n\ndef lerp(text: str) -> str:\n    return text\n\nstruct Unit:\n    name: str\n    hp = 100\n\ndef main(stdout: Stdout):\n    mut units = [Unit(name=\"a\"), Unit(name=\"b\")]\n";
     let calls: [(&str, &str, &[&str]); 9] = [
         ("units.sort(", "sort(key: ((T) -> K)? = None, reverse = False)", &["key=", "reverse="]),
         (

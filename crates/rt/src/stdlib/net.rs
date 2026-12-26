@@ -165,6 +165,8 @@ pub(crate) struct Timed {
 
 impl Timed {
     pub(crate) fn new(socket: TcpStream) -> Timed {
+        // Windows would take all of a write at once otherwise, and its time would never come.
+        bound_send_buffer(&socket);
         Timed { socket, by: None, set: (false, false) }
     }
 
@@ -221,7 +223,7 @@ impl Write for Timed {
                 told(self.socket.set_write_timeout(left))?;
                 self.set.1 = left.is_some();
             }
-            match self.socket.write(data) {
+            match self.socket.write(piece(data)) {
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 done => return done,
             }

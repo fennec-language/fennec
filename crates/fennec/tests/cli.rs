@@ -7063,6 +7063,62 @@ fn a_kit_exports_what_is_declared_so() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A test's name reaches the terminal without the control characters it's written with.
+#[test]
+fn a_tests_name_is_shown_without_control_characters() {
+    let dir = scratch("test_names").unwrap();
+    let file = dir.join("named.fen");
+    std::fs::write(
+        &file,
+        "def main():\n    pass\n\ntest \"clear \u{1b}[2J\":\n    assert 1 == 2\n\n\
+         bench \"red \u{1b}[31m\":\n    assert 1 == 1\n",
+    )
+    .unwrap();
+    for (command, name) in [("test", "clear \u{fffd}[2J"), ("bench", "red \u{fffd}[31m")] {
+        let ran = fennec(&[command, &file.to_string_lossy()], "").unwrap();
+        let said = format!("{}{}", text(&ran.stdout), text(&ran.stderr));
+        assert!(said.contains(name) && !said.contains('\u{1b}'), "{said:?}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An import that nothing names goes only when the program doesn't need the file for the methods an
+/// `extend` in it gives a type, or in one it imports itself.
+#[test]
+fn fix_keeps_an_import_for_what_its_file_extends() {
+    let dir = scratch("import_extends").unwrap();
+    let path = dir.to_string_lossy().into_owned();
+    let shapes = "struct Box:\n    size: int\n";
+    let more = "from shapes import Box\n\nextend Box:\n    def area(self) -> int:\n        \
+                return self.size * self.size\n\ndef helper() -> int:\n    return 3\n";
+    let through = "import more\n\ndef unused() -> int:\n    return 4\n";
+    let plain = "def other() -> int:\n    return 5\n";
+    let body = "\n\ndef main(stdout: Stdout):\n    stdout.print(Box(size=3).area())\n";
+    for (written, fixed) in [
+        ("from more import helper\n", "import more\n"),
+        ("from through import unused\n", "import through\n"),
+        ("import through\n", "import through\n"),
+        ("import more\nfrom plain import other\n", "import more\n"),
+        ("from world import extra\n", "from world import extra\n"),
+    ] {
+        let main = |imports: &str| format!("from shapes import Box\n{imports}{body}");
+        let files = [
+            ("shapes.fen", shapes),
+            ("more.fen", more),
+            ("through.fen", through),
+            ("plain.fen", plain),
+            ("world/extra.fen", more),
+            ("main.fen", &main(written)),
+        ];
+        write_kit(&dir, "boxes", "", &files).unwrap();
+        fennec(&["fix", &path], "").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("src/main.fen")).unwrap(), main(fixed));
+        let checked = fennec(&["check", &path], "").unwrap();
+        assert!(checked.status.success(), "{written}: {}", text(&checked.stderr));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A kit's names are its own, in every place a name can be written, another kit reaches only what
 /// it exports, and only the kits a kit names itself; its tests and lints stay with it.
 #[test]

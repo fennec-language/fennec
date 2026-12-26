@@ -142,14 +142,14 @@ pub fn across_files(module: &Module, sources: &Sources) -> Vec<Lint> {
     rewrites::with_whole_fixes(found, sources)
 }
 
-/// What the lints of one file at a time take from all of a program: which files extend a type,
-/// whose imports are used for that, and whether it declares an `expect` of its own, which
+/// What the lints of one file at a time take from all of a program: which file imports which for an
+/// `extend` in it or in what it imports, by their paths, and whether it declares an `expect` of its own, which
 /// `expect-in-kit` then leaves alone, and whether it may hold a type whose items are read only
 /// from a `mut` value, which `needless-mut` allows for. A nested function can be named `expect`, so an edit to a body
 /// can change these, and then every file's lints have to be found again.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Facts {
-    pub extending: Vec<String>,
+    pub extending: Vec<(String, String)>,
     pub declares_expect: bool,
     pub items_by_ref: bool,
 }
@@ -157,12 +157,8 @@ pub struct Facts {
 impl Facts {
     #[must_use]
     pub fn of(module: &Module, sources: &Sources) -> Facts {
-        let mut extending: Vec<String> =
-            dead::extending(module, sources).into_iter().map(str::to_owned).collect();
-        extending.sort();
-        extending.dedup();
         Facts {
-            extending,
+            extending: dead::extending(module, sources),
             declares_expect: asserts::declares_expect(module),
             items_by_ref: dead::reads_items_by_ref(module, sources),
         }
@@ -170,11 +166,10 @@ impl Facts {
 }
 
 fn in_each_file(module: &Module, sources: &Sources, facts: &Facts) -> Vec<Lint> {
-    let extending: Vec<&str> = facts.extending.iter().map(String::as_str).collect();
     let mut found = sizes::of(module, sources);
     found.extend(rewrites::of(module, sources));
     found.extend(flow::of(module, sources));
-    found.extend(dead::of(module, sources, &extending, facts.items_by_ref));
+    found.extend(dead::of(module, sources, facts));
     found.extend(loops::of(module, sources));
     found.extend(parallel::of(module));
     found.extend(names::of(module, sources));

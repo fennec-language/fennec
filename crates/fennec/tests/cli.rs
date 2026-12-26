@@ -2168,12 +2168,32 @@ fn dev_copies_names_the_copies_the_native_code_makes() {
     };
     let put_back = report("put_back", PUT_BACK);
     assert!(!put_back.contains("copied"), "{put_back}");
+    // A field's list let go of there before it's changed copies nothing, and one read there again
+    // first does.
+    let let_go = report("let_go", LET_GO);
+    assert!(!let_go.contains("copied"), "{let_go}");
+    let shown = "    stdout.print(world)\n    world.nums = nums";
+    let read_again = report("read_again", &LET_GO.replace("    world.nums = nums", shown));
+    assert!(read_again.contains("in `main`: `nums` is copied here"), "{read_again}");
     let sends = report("sends", SENDS);
     assert!(sends.contains("sends.fen:11:13 in `main`: what this sends is copied as it's sent"), "{sends}");
     let numbers = report("numbers", NUMBERS_SENT);
     assert!(!numbers.contains("copied"), "{numbers}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+const LET_GO: &str = "struct World:
+    nums: list[int]
+    count: int
+
+def main(stdout: Stdout):
+    mut world = World([1], 2)
+    mut nums = world.nums
+    if world.count > 1:
+        nums.append(2)
+    world.nums = nums
+    stdout.print(world)
+";
 
 const PUT_BACK: &str = r#"from std.collections import Id, Table
 

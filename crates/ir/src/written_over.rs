@@ -107,6 +107,27 @@ impl<'p> Holds<'p> {
 /// Lets go of what each place holds from where nothing can read it there before it's written over,
 /// where something read out of it is changed meanwhile.
 pub(crate) fn let_go_of(program: &mut Program, left_out: &HashSet<String>) {
+    for (at, (places, _)) in found(program, left_out) {
+        if let Some(function) = program.functions.get_mut(at) {
+            write_in(function, places);
+        }
+    }
+}
+
+/// The locals read out of a place and changed with nothing else holding what they do, as the place
+/// is let go of first: each function's, by its place in the program. No change copies one.
+pub(crate) fn alone_when_changed(program: &Program, left_out: &HashSet<String>) -> Vec<(String, LocalId)> {
+    let named = |at: usize| program.functions.get(at).map(|function| function.name.clone());
+    let found = found(program, left_out).into_iter();
+    found.filter_map(|(at, (_, alone))| Some((named(at)?, alone))).flat_map(each_with).collect()
+}
+
+fn each_with((function, locals): (String, BTreeSet<LocalId>)) -> Vec<(String, LocalId)> {
+    locals.into_iter().map(|local| (function.clone(), local)).collect()
+}
+
+/// What's found in each function, by its place in the program.
+fn found(program: &Program, left_out: &HashSet<String>) -> Vec<(usize, Found)> {
     let changed_by: HashMap<String, Vec<usize>> = program
         .functions
         .iter()
@@ -114,21 +135,14 @@ pub(crate) fn let_go_of(program: &mut Program, left_out: &HashSet<String>) {
         .map(|function| (function.name.clone(), function.mut_params.clone()))
         .collect();
     let holds = Holds::new(program);
-    let found: Vec<(usize, Vec<Gone>)> = program
+    program
         .functions
         .iter()
         .enumerate()
         .filter(|(_, function)| !left_out.contains(&function.name))
-        .filter_map(|(at, function)| {
-            let places = to_let_go(function, &holds, &changed_by);
-            (!places.is_empty()).then_some((at, places))
-        })
-        .collect();
-    for (at, places) in found {
-        if let Some(function) = program.functions.get_mut(at) {
-            write_in(function, places);
-        }
-    }
+        .map(|(at, function)| (at, to_let_go(function, &holds, &changed_by)))
+        .filter(|(_, (places, _))| !places.is_empty())
+        .collect()
 }
 
 /// Before an instruction: its block, and its place in it, which is after the last at the block's end.
@@ -136,6 +150,10 @@ type At = (usize, usize);
 
 /// A place to let go of early, its type and where.
 type Gone = (Place, Type, Vec<At>);
+
+/// A function's places to let go of early, and of the locals changed out of one, those no change
+/// copies: by each, whatever it was read out of is let go of.
+type Found = (Vec<Gone>, BTreeSet<LocalId>);
 
 /// Puts a value that holds nothing in each place where it's let go of.
 fn write_in(function: &mut Function, places: Vec<Gone>) {
@@ -168,7 +186,7 @@ fn write_in(function: &mut Function, places: Vec<Gone>) {
 }
 
 /// The places of `function` to let go of early, each with its type and where.
-fn to_let_go(function: &Function, holds: &Holds<'_>, changed_by: &HashMap<String, Vec<usize>>) -> Vec<Gone> {
+fn to_let_go(function: &Function, holds: &Holds<'_>, changed_by: &HashMap<String, Vec<usize>>) -> Found {
     let writes = Writes::of(function);
     let mut places: Vec<(&Place, &Type)> = Vec::new();
     let mut of_root: HashMap<LocalId, Vec<&Place>> = HashMap::new();
@@ -181,16 +199,24 @@ fn to_let_go(function: &Function, holds: &Holds<'_>, changed_by: &HashMap<String
         }
     }
     if places.is_empty() {
-        return Vec::new();
+        return Found::default();
     }
     let looked = Looked::at(function, &writes, changed_by);
-    places
-        .into_iter()
-        .filter_map(|(place, ty)| {
-            let at = looked.where_let_go(place, holds, changed_by);
-            (!at.is_empty()).then(|| (place.clone(), ty.clone(), at))
-        })
-        .collect()
+    let (mut alone, mut copied) = (BTreeSet::new(), BTreeSet::new());
+    let mut found = Vec::new();
+    for (place, ty) in places {
+        let Some(taken) = looked.taken_from(place, holds) else { continue };
+        let (at, held) = looked.where_let_go(place, &taken, changed_by);
+        // One that may have been read out of somewhere else too has that for an owner.
+        let only_here = |local: &&LocalId| !held.contains(local) && looked.only_from(**local, &taken.reads);
+        let (fine, not) = taken.changed.iter().partition::<Vec<&LocalId>, _>(only_here);
+        alone.extend(fine);
+        copied.extend(not);
+        if !at.is_empty() {
+            found.push((place.clone(), ty.clone(), at));
+        }
+    }
+    (found, alone.difference(&copied).copied().collect())
 }
 
 fn insts(function: &Function) -> impl Iterator<Item = &Inst> {
@@ -424,22 +450,23 @@ impl<'f> Looked<'f> {
         Some(TakenFrom { whole, along, steps, reads, changed, leading, waits_for })
     }
 
+    /// Where a place is let go of, and the locals read out of it that are changed somewhere while
+    /// it isn't.
     fn where_let_go(
         &self,
         place: &Place,
-        holds: &Holds<'_>,
+        taken: &TakenFrom,
         changed_by: &HashMap<String, Vec<usize>>,
-    ) -> Vec<At> {
-        let Some(taken) = self.taken_from(place, holds) else { return Vec::new() };
+    ) -> (Vec<At>, BTreeSet<LocalId>) {
         let after = self.what_comes_after(place);
-        let there = Steps { looked: self, place, taken: &taken, changed_by };
+        let there = Steps { looked: self, place, taken, changed_by };
         let starts = there.at_starts();
-        let mut found = Vec::new();
+        let (mut found, mut held) = (Vec::new(), BTreeSet::new());
         // Whether it's let go of by then, at each block's start and end.
         let mut gone_at: BTreeMap<usize, (bool, bool)> = BTreeMap::new();
         let used: BTreeSet<usize> =
             taken.leading.iter().filter_map(|local| self.in_use.get(local)).flatten().copied().collect();
-        let to_change = self.still_to_change(place, &taken, &used, changed_by);
+        let to_change = self.still_to_change(place, taken, &used, changed_by);
         for at in used {
             let Some(block) = self.function.blocks.get(at) else { continue };
             // Whether something read out of the place still holds what's there, before each
@@ -469,10 +496,13 @@ impl<'f> Looked<'f> {
             for (index, inst) in block.insts.iter().enumerate().rev() {
                 stands = self.stand_before(&inst.kind, place, stands);
                 live_before(&inst.kind, &mut live, watched);
-                ahead = self.change_ahead(&inst.kind, place, &taken, changed_by, ahead);
+                ahead = self.change_ahead(&inst.kind, place, taken, changed_by, ahead);
                 let gone = is_gone(stands, ahead, &live, read_there.pop());
                 if next && !gone {
                     found.push((at, index + 1));
+                }
+                if !gone {
+                    held.extend(changed(&inst.kind, changed_by));
                 }
                 next = gone;
             }
@@ -485,7 +515,23 @@ impl<'f> Looked<'f> {
                 found.push((*at, 0));
             }
         }
-        found
+        (found, held)
+    }
+
+    /// Whether a local can only have been read out of one of `reads`, step by step.
+    fn only_from(&self, local: LocalId, reads: &BTreeSet<LocalId>) -> bool {
+        let (mut at, mut steps) = (local, 0);
+        while !reads.contains(&at) {
+            let made = self.written_by.get(&at).map(Vec::as_slice).unwrap_or_default();
+            let Some(&[from]) = self.from.get(&at).map(Vec::as_slice) else { return false };
+            let grown = |inst: &&InstKind| matches!(inst, InstKind::Binary { .. });
+            steps += 1;
+            if made.iter().filter(|inst| !grown(inst)).count() != 1 || steps > self.from.len() {
+                return false;
+            }
+            at = from;
+        }
+        true
     }
 
     /// The blocks, of those `used`, after which something read out of a place is changed before the

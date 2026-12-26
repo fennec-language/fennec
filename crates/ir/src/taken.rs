@@ -36,14 +36,26 @@ enum Way {
 /// [`give_away`]), and what's read out of a place that's written over next (see
 /// [`crate::written_over`]).
 pub fn change_in_place(program: &mut Program) {
-    let left_out: HashSet<String> = program
+    let left_out = left_out(program);
+    give_away(program, &left_out);
+    crate::written_over::let_go_of(program, &left_out);
+}
+
+/// The locals a program changes with nothing else holding what they do, though they were read out
+/// of a place that did: [`change_in_place`] lets go of what's there first. Each by its function.
+pub fn alone_when_changed(program: &Program) -> HashSet<(String, LocalId)> {
+    crate::written_over::alone_when_changed(program, &left_out(program)).into_iter().collect()
+}
+
+/// The functions to leave as they are: a generator's steps, and those a `lock` or a crash's cleanup
+/// is in.
+fn left_out(program: &Program) -> HashSet<String> {
+    program
         .generators
         .iter()
         .flat_map(|def| std::iter::once(def.resume.clone()).chain(def.abandon.clone()))
         .chain(program.functions.iter().filter(|function| locks(function)).map(|held| held.name.clone()))
-        .collect();
-    give_away(program, &left_out);
-    crate::written_over::let_go_of(program, &left_out);
+        .collect()
 }
 
 /// Gives each call whose argument is read for the last time there, and whose function changes that

@@ -48,6 +48,8 @@ pub enum Why {
 #[must_use]
 pub fn copies_made(program: &Program) -> Vec<CopyMade> {
     let everything = whole(program);
+    // What its place lets go of before it's changed.
+    let alone = fennec_ir::alone_when_changed(program);
     // A program whose layouts disagree doesn't build, which says why.
     let Ok(layouts) = crate::layouts_of(program) else { return Vec::new() };
     let mut found = Vec::new();
@@ -68,7 +70,8 @@ pub fn copies_made(program: &Program) -> Vec<CopyMade> {
                 if known.is_taken(read) || known.is_taken(item) {
                     continue;
                 }
-                if changed(program, function, item) && put_back(function, item) {
+                let let_go = alone.contains(&(function.name.clone(), item));
+                if !let_go && changed(program, function, item) && put_back(function, item) {
                     found.push(CopyMade {
                         function: function.name.clone(),
                         span: inst.span,
@@ -97,17 +100,18 @@ pub fn copies_made(program: &Program) -> Vec<CopyMade> {
 }
 
 /// The locals the native code changes where they are, by function and name: an item taken out of
-/// its place and put back with nothing copied. A model of the language sees each as shared with
+/// its place and put back with nothing copied, or read out of a place that's let go of first. A model of the language sees each as shared with
 /// the place it came from, so one of these isn't a copy, whatever that model says.
 #[must_use]
 pub fn changed_in_place(program: &Program) -> std::collections::HashSet<(String, String)> {
     let everything = whole(program);
+    let alone = fennec_ir::alone_when_changed(program);
     let mut found = std::collections::HashSet::new();
     for function in program.functions.iter().chain(&program.constants) {
         let Some(known) = everything.analyses.get(function.name.as_str()) else { continue };
         for (at, local) in function.locals.iter().enumerate() {
             if let Some(name) = &local.name
-                && known.is_taken(LocalId(at))
+                && (known.is_taken(LocalId(at)) || alone.contains(&(function.name.clone(), LocalId(at))))
             {
                 found.insert((function.name.clone(), name.clone()));
             }

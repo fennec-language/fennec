@@ -1509,6 +1509,29 @@ fn completion_offers_what_can_be_written_there() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A module of the program's own offers what it declares after its dot, by its name, its path or a
+/// name given with `as`, and a call through it shows what it takes. All three offered nothing.
+#[test]
+fn a_module_of_the_programs_own_offers_what_it_declares() {
+    let mut editor = Editor::new("own-modules").unwrap();
+    for (import, name) in
+        [("import combat", "combat"), ("import combat as arena", "arena"), ("import combat as c", "c")]
+    {
+        let start = MAIN.replace("from combat import Fighter, hit\n", &format!("{import}\n"));
+        let line = format!("shown = {name}.");
+        let typing = start.replace("fighter = Fighter(name=\"Kit\")", &line);
+        editor.change("src/main.fen", &typing);
+        let offered =
+            labels(&editor.at("textDocument/completion", "src/main.fen", &typing, &line, line.len()));
+        assert_eq!(offered, ["Fighter", "hit"], "{import}");
+        let line = format!("{line}hit(");
+        let typing = start.replace("fighter = Fighter(name=\"Kit\")", &line);
+        editor.change("src/main.fen", &typing);
+        let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typing, &line, line.len());
+        assert!(signatures(&help).0.first().is_some_and(|shown| shown.starts_with("hit(")), "{import}");
+    }
+}
+
 /// `serialize` and `deserialize` are hooks the compiler's own code calls, so after a dot they wait
 /// until three letters of one are typed, and the editor is told to ask again until then.
 #[test]

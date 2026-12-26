@@ -350,6 +350,16 @@ fn method(known: &Known<'_>, at: u32, name: &str) -> Vec<Shape> {
         }
         // A module's function, as `math.sqrt(`, is declared in its module's own file.
         Some(Object::Module(module)) => module_function(module, name).into_iter().collect(),
+        Some(Object::OwnModule(module)) => {
+            let declared = module.items.iter().filter_map(|item| match item {
+                Item::Function(def) if def.name == name => Some(function(known, name, def, Written::Program)),
+                Item::Struct(def) | Item::Error(def) if def.name == name => {
+                    Some(fields(known, name, &def.fields, def.span, Written::Program))
+                }
+                _ => None,
+            });
+            declared.collect()
+        }
         None => Vec::new(),
     }
 }
@@ -524,7 +534,7 @@ fn shapes(
     let Some(loaded) = as_written.into_iter().chain(finished).find_map(|(end, added)| {
         let mended = format!("{}{kept}{added}{}", text.get(..cut)?, text.get(end..)?);
         overlay.insert(file.to_path_buf(), mended);
-        fennec_kit::load_with(program, &text::shown(program), Entry::Everything, &overlay).ok()
+        fennec_kit::load_despite_names(program, &text::shown(program), Entry::Everything, &overlay)
     }) else {
         return Vec::new();
     };

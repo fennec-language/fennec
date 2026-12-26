@@ -319,10 +319,28 @@ pub type Overlay = HashMap<PathBuf, String>;
 /// Like `load`, reading the files in `overlay` from it rather than from disk, and giving
 /// back what went wrong as diagnostics rather than rendered.
 pub fn load_with(path: &Path, shown_as: &str, entry: Entry, overlay: &Overlay) -> Result<Program, Problems> {
+    load_either(path, shown_as, entry, overlay, load::Keeping::default())
+}
+
+/// Like `load_with`, giving the program back even when its files use names they don't import, or
+/// import what isn't there: an editor still has something to say about the rest of it. None when
+/// a file doesn't parse or can't be found.
+pub fn load_despite_names(path: &Path, shown_as: &str, entry: Entry, overlay: &Overlay) -> Option<Program> {
+    let keeping = load::Keeping { despite_names: true, ..load::Keeping::default() };
+    load_either(path, shown_as, entry, overlay, keeping).ok()
+}
+
+fn load_either(
+    path: &Path,
+    shown_as: &str,
+    entry: Entry,
+    overlay: &Overlay,
+    keeping: load::Keeping<'_>,
+) -> Result<Program, Problems> {
     let loaded = if path.is_dir() {
-        load::kit(path, shown_as, entry, overlay, load::Keeping::default())
+        load::kit(path, shown_as, entry, overlay, keeping)
     } else {
-        load::file(path, shown_as, entry, overlay, load::Keeping::default())
+        load::file(path, shown_as, entry, overlay, keeping)
     };
     loaded.map(|(program, _)| program)
 }

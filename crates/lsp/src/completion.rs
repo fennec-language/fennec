@@ -131,22 +131,67 @@ pub(crate) fn ends_an_object(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '_' | ')' | ']' | '}' | '"' | '\'' | '?')
 }
 
-/// Whether the end of `line` is in a comment: after a `#` that isn't in text.
-fn in_comment(line: &str) -> bool {
-    let mut in_text = false;
-    line.chars().any(|ch| {
-        in_text ^= ch == '"';
-        ch == '#' && !in_text
-    })
+/// What the end of a line is in.
+#[derive(PartialEq, Eq)]
+enum Within {
+    Code,
+    /// A text's own words, not the `{value}` of an f-string.
+    Words,
+    Comment,
+}
+
+/// A text a scan of a line is in, as its quote and whether it's an f-string, or a `{` of one, with
+/// how many brackets of its own are open in it.
+enum In {
+    Words(char, bool),
+    Value(usize),
+}
+
+/// What of `line` is code, leaving out comments and the words of texts, and what its end is in.
+fn code_in(line: &str) -> (String, Within) {
+    let mut code = String::new();
+    let mut within: Vec<In> = Vec::new();
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match (within.last_mut(), ch) {
+            (Some(In::Words(..)), '\\') => {
+                chars.next();
+            }
+            (Some(In::Words(quote, _)), _) if ch == *quote => {
+                within.pop();
+            }
+            // `{{` is a `{` in the words.
+            (Some(In::Words(_, true)), '{') if chars.next_if_eq(&'{').is_none() => within.push(In::Value(0)),
+            (Some(In::Words(..)), _) => {}
+            (_, '#') => return (code, Within::Comment),
+            (_, '"' | '\'') => {
+                let holds_values = code.ends_with('f')
+                    && !code.trim_end_matches('f').ends_with(|ch: char| ch.is_alphanumeric() || ch == '_');
+                within.push(In::Words(ch, holds_values));
+            }
+            (Some(In::Value(0)), '}') => {
+                within.pop();
+            }
+            (inside, _) => {
+                if let Some(In::Value(open)) = inside {
+                    *open += usize::from(ch == '{');
+                    *open -= usize::from(ch == '}');
+                }
+                code.push(ch);
+            }
+        }
+    }
+    let end = if matches!(within.last(), Some(In::Words(..))) { Within::Words } else { Within::Code };
+    (code, end)
 }
 
 /// The word being typed at `offset`, as where it starts and ends, and what it is. None in a
-/// comment.
+/// comment or a text's words.
 fn completing(text: &str, offset: usize) -> Option<(usize, usize, Completing)> {
     let word = |ch: char| ch.is_ascii_alphanumeric() || ch == '_';
     let before = text.get(..offset)?;
     let line = before.rsplit('\n').next().unwrap_or(before);
-    if in_comment(line) {
+    if code_in(line).1 != Within::Code {
         return None;
     }
     let typed: usize = before.chars().rev().take_while(|ch| word(*ch)).map(char::len_utf8).sum();
@@ -224,15 +269,12 @@ fn mended(text: &str, start: usize, end: usize, kind: Completing) -> Option<Vec<
 /// What closes the brackets a line leaves open, innermost first.
 pub(crate) fn left_open(line: &str) -> String {
     let mut open = Vec::new();
-    let mut in_text = false;
-    for ch in line.chars() {
+    for ch in code_in(line).0.chars() {
         match ch {
-            '"' => in_text = !in_text,
-            '#' if !in_text => break,
-            '(' if !in_text => open.push(')'),
-            '[' if !in_text => open.push(']'),
-            '{' if !in_text => open.push('}'),
-            ')' | ']' | '}' if !in_text => {
+            '(' => open.push(')'),
+            '[' => open.push(']'),
+            '{' => open.push('}'),
+            ')' | ']' | '}' => {
                 open.pop();
             }
             _ => {}
@@ -456,6 +498,24 @@ impl<'a> Known<'a> {
         self.module.items.iter().filter_map(type_named).any(|name| name == owner)
     }
 
+    /// What the program's own module that `name` names where `span` is declares, as `physics` does
+    /// after `from game import physics`, and `game.physics` after `import game.physics`.
+    fn own_module(&self, name: &str, span: Span) -> Option<Module> {
+        let (path, ..) = self.sources.file_at(span)?;
+        let named = self.imports(path).into_iter().find_map(|import| {
+            let whole = import.names.is_empty() && import.module.join(".") == name;
+            if whole || import.alias.as_deref() == Some(name) {
+                return Some(import.module);
+            }
+            let (listed, _) = import.bound().find(|(_, bound)| *bound == name)?;
+            Some(import.module.iter().map(String::as_str).chain([listed]).map(str::to_owned).collect())
+        })?;
+        let file = format!("/{}.fen", named.join("/"));
+        let (path, _) = self.sources.files().find(|(path, _)| path.ends_with(&file))?;
+        let (text, base) = self.sources.by_path(path)?;
+        fennec_syntax::parse_at(text, base).ok()
+    }
+
     /// The struct, enum and error types.
     pub(crate) fn types(&self) -> impl Iterator<Item = (&'a TypeDef, Written)> + use<'a> {
         self.items().filter_map(|(item, written)| match item {
@@ -551,7 +611,7 @@ pub(crate) fn complete(
 ) -> Vec<Json> {
     let Some(mend) = mend(text, offset) else { return Vec::new() };
     overlay.insert(file.to_path_buf(), mend.text.clone());
-    let loaded = fennec_kit::load_with(program, &text::shown(program), Entry::Everything, &overlay).ok();
+    let loaded = fennec_kit::load_despite_names(program, &text::shown(program), Entry::Everything, &overlay);
     let Some(loaded) = loaded else {
         let mut offered = Offered::default();
         if let Completing::Name = mend.kind {
@@ -654,6 +714,8 @@ pub(crate) enum Object<'a> {
     Type(&'a str),
     /// A standard library module, as in `json.`, which the file imports.
     Module(&'static str),
+    /// What a module of the program's own declares, as in `physics.`.
+    OwnModule(Module),
     /// A value whose type isn't known, since the program doesn't check.
     Unknown,
 }
@@ -689,6 +751,10 @@ pub(crate) fn object<'a>(known: &Known<'a>, at: u32) -> Option<Object<'a>> {
     if let Some(module) = module {
         return Some(Object::Module(module));
     }
+    let module = written.filter(|name| !local(name)).and_then(|name| known.own_module(name, object));
+    if let Some(module) = module {
+        return Some(Object::OwnModule(module));
+    }
     // The line being written seldom checks as it's mended, as `if text:` for `if text.`, and there may
     // be mistakes elsewhere.
     let ty = match known.types {
@@ -716,6 +782,11 @@ fn members(offered: &mut Offered, known: &Known<'_>, at: u32) {
             for name in fennec_syntax::std_exports(module) {
                 let kind = if name.starts_with(char::is_uppercase) { CLASS } else { FUNCTION };
                 offered.add(name, kind, Some(format!("std.{module}")), None);
+            }
+        }
+        Some(Object::OwnModule(module)) => {
+            for (name, kind, span) in module.items.iter().filter_map(top_level) {
+                known.offer(offered, name, kind, span, Written::Program);
             }
         }
         // What failed, of the several errors it may be: what every one of them has.
@@ -1003,6 +1074,13 @@ mod tests {
         let body = "def f(text: str):\n    if te|\n        print(1)\n";
         assert_eq!(made(body).unwrap().0, "def f(text: str):\n    if completing_here_:\n        print(1)\n");
         assert!(mend("x = 1  # po", 11).is_none());
+        // Words aren't code, but what an f-string shows is.
+        for words in ["x = \"a po", "x = 'it po", "x = f\"a {b} po", "x = f\"{{po", "x = \"\\\" po"] {
+            assert!(mend(words, words.len()).is_none(), "{words}");
+        }
+        for code in ["x = \"a\" + po", "x = f\"a {po", "x = f\"{b[\"c\"] + po", "x = \"it's\" + po"] {
+            assert!(mend(code, code.len()).is_some(), "{code}");
+        }
         assert!(mend("x = \"#\" + po", 12).is_some());
     }
 }

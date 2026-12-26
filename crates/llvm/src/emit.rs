@@ -1904,7 +1904,7 @@ impl Emit<'_, '_, '_> {
             inside_left.insert(at, std::mem::take(&mut self.inside_items));
             done.insert(at);
             for reserved in self.reserved_at(at) {
-                self.reserve(LocalId(reserved.list), &reserved.limit)?;
+                self.reserve(&reserved)?;
             }
             // Every loop has a jump back to its start ([`back_edges`]), which is where a task
             // counts a turn: once a turn. A block numbered before the one going to it is often

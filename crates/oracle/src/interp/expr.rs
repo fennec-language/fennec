@@ -947,7 +947,11 @@ impl Interp {
             let Some(value) = self.lookup(&name, arm.span)? else {
                 return unsupported("a `case` with `ref` whose name is gone");
             };
-            self.write_place(&place, value, arm.span)?;
+            let put = self.write_place(&place, value, arm.span);
+            // What broke a `where` rule in the case has been said already, where it did.
+            if !matches!(ran, Err(Flow::Crash(..))) {
+                put?;
+            }
         }
         ran
     }

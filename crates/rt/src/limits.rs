@@ -152,8 +152,21 @@ pub(crate) fn host_allowed<'p>(patterns: impl IntoIterator<Item = &'p str>, host
 pub(crate) fn absolute(path: &str) -> String {
     // A path that has a drive stays as it is, and one from the root without a drive, on Windows,
     // is on the drive the program runs on.
-    let joined = std::env::current_dir().unwrap_or_default().join(path);
-    plain(&joined)
+    plain(&here().join(path))
+}
+
+/// The folder the program runs in, asked of the system once: no Fennec program can move to
+/// another. Each call through a narrowed `Fs` needs it, and asking takes longer on a Mac than
+/// opening a file does, 7.7 us to 6.6. Should the folder itself be moved while the program runs,
+/// a path still means what it did when the `Fs` was narrowed, and isn't found there.
+fn here() -> std::borrow::Cow<'static, std::path::Path> {
+    static HERE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    if let Some(folder) = HERE.get() {
+        return folder.into();
+    }
+    // A folder that can't be told now may be later, so that isn't kept.
+    std::env::current_dir()
+        .map_or_else(|_| std::path::PathBuf::new().into(), |folder| HERE.get_or_init(|| folder).into())
 }
 
 /// A path's parts, `.` and `..` worked out, written with `/` between them: `/home/a` on Unix, and
@@ -543,7 +556,7 @@ mod tests {
 
     use fennec_syntax::Span;
 
-    use super::{Limited, absolute, inside, narrowed, plain};
+    use super::{Limited, absolute, here, inside, narrowed, plain};
     use crate::stdlib::fs::path_text;
     use crate::value::{Capability, Value};
 
@@ -1419,6 +1432,17 @@ mod tests {
         assert!(!inside(&absolute("saves/../secret"), &absolute("saves")));
         assert!(!inside(&absolute("savesmore/x"), &absolute("saves")));
         assert!(inside("/anything", "/"));
+    }
+
+    /// The folder the program runs in is asked of the system once, and kept.
+    #[test]
+    fn the_folder_a_program_runs_in_is_asked_for_once() {
+        use std::borrow::Cow;
+        let (Cow::Borrowed(first), Cow::Borrowed(again)) = (here(), here()) else {
+            panic!("the folder was asked for again")
+        };
+        assert!(std::ptr::eq(first, again));
+        assert_eq!(first, std::env::current_dir().unwrap());
     }
 
     /// A host is matched by name as it's written, `*.` covering what's under a domain but not the

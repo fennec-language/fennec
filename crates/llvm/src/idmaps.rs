@@ -1129,8 +1129,11 @@ impl Emit<'_, '_, '_> {
     /// crash before it goes back to put it back, as for a list's.
     fn note_item_out(&mut self, dest: LocalId, held: &Kind, place: &str) {
         let holder = self.holder_of(dest);
-        if self.left_out_at(self.at, holder) {
-            self.note_taken_out(holder, (place, held, ITEM_ACCESS));
+        let from = self.known.item_home(dest).or_else(|| self.known.slot_home(dest)).map(|(root, _)| *root);
+        if let Some(from) = from
+            && self.left_out_at(self.at, holder)
+        {
+            self.note_taken_out(holder, from, (place, held, ITEM_ACCESS));
         }
     }
 

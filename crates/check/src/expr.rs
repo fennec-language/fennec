@@ -392,7 +392,7 @@ impl FnCx<'_> {
             return Type::Unknown;
         }
         let ty = self.checker.with_function_types(&ty);
-        if let Some(problem) = crate::program::optional_inside(&self.checker.settled(&ty), expr.span) {
+        if let Some(problem) = self.checker.program.optional_inside(&self.checker.settled(&ty), expr.span) {
             self.error(problem);
         }
         ty
@@ -827,13 +827,7 @@ impl FnCx<'_> {
             if maybe && self.came_from_around(name) {
                 self.no_failing_generator_here(name, &ty, span, false);
             }
-            // A name declared optional that a check has shown holds nothing is still the optional:
-            // given where a `T??` goes, or to a type parameter worked out from it, it's the `T?` it
-            // was declared, with the `None` inside, not the word `None` (#2830).
-            if settled == Type::None
-                && let Some(declared) = self.declared_type(name)
-                && matches!(self.checker.settled(&declared), Type::Optional(_))
-            {
+            if let Some(declared) = self.optional_holding_nothing(name, &settled) {
                 return declared;
             }
             return match settled {

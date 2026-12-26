@@ -3710,3 +3710,86 @@ def main(stdout: Stdout):
     assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
     Ok(())
 }
+
+/// An enum's case with no fields is one block, made by whichever thread needs it first: in a task,
+/// or in a `shared` value whose lock it holds. Every later task finds it, and so does `main`: they
+/// put it in `shared` values, send it and change it back after a failure. The runtime looked for it
+/// only where it was made, so the second task stopped, saying a `shared` value lost a block.
+#[test]
+fn a_case_one_task_made_first_is_found_by_the_next() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"from std.concurrent import Closed, Crashed, Sender, channel
+
+error Bad:
+    at: int
+
+enum Plain:
+    End
+    Two(left: Plain, right: Plain, n: int)
+
+enum Other:
+    Nothing
+    Some(more: list[Other])
+
+enum Third:
+    Last
+    Next(after: Third)
+
+def locked() -> Plain:
+    shared held = Plain.End
+    lock held as inside:
+        return inside
+
+def under_a_lock() -> Other:
+    shared count = 0
+    mut kept = Other.Some([])
+    lock count as ref inside:
+        inside += 1
+        kept = .Nothing
+    shared held = {"a": kept}
+    lock held as inside:
+        return inside["a"]
+
+def change(held: shared list[Third], at: int) fails Bad:
+    lock held as ref inside:
+        inside.append(.Last)
+        inside[0] = .Last
+        if at == 0: fail Bad(at)
+
+def give(to: Sender[Third]) fails Closed:
+    to.send(.Last)?
+
+def put_back() -> Third fails Closed | Crashed:
+    shared held = [Third.Next(after=.Last)]
+    change(held, 0) except Bad(_): pass
+    with channel[Third](size=1) as pipe:
+        with launch(() => give(pipe.sender()))?:
+            pass
+        got = pipe.receive() else return .Next(after=.Last)
+        lock held as inside:
+            return inside[0] if got == .Last else got
+
+def task(stdout: Stdout, name: str) fails Closed | Crashed:
+    stdout.print(name, locked(), under_a_lock(), put_back()?)
+
+def every(stdout: Stdout) fails Closed | Crashed:
+    for at in range(3):
+        with launch(() => task(stdout, f"task {at}"))?:
+            pass
+    task(stdout, "main")?
+
+def main(stdout: Stdout):
+    every(stdout) except why:
+        stdout.print("failed", why)
+"#;
+    let held = "Plain.End Other.Nothing Third.Next(after=Third.Last)";
+    assert_eq!(
+        printed_by("case_first_made_in_a_task", source)?,
+        format!("task 0 {held}\ntask 1 {held}\ntask 2 {held}\nmain {held}\n")
+    );
+    let counts = counts_of("case_first_made_in_a_task_counts", source)?;
+    assert!(counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}

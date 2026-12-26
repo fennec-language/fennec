@@ -1075,7 +1075,8 @@ impl Emit<'_, '_, '_> {
         // A value taken out to change and put back comes from a dict that's alone, so the change
         // can't show through another copy of it.
         let taken = self.known.is_taken(dest).then(|| self.known.item_home(dest).cloned()).flatten();
-        let taking = taken.is_some();
+        let taken_from = taken.as_ref().map(|(root, _)| *root);
+        let taking = taken_from.is_some();
         let alone;
         // Where a lock's log is asked first, a dict the log marked stays where it is.
         let in_entry = matches!(value_word, Word::InPlace(_));
@@ -1150,8 +1151,10 @@ impl Emit<'_, '_, '_> {
         // What goes back is the local the value's changed in, which `mut bag = bags[key]` copies
         // it to straight away.
         let holder = self.holder_of(dest);
-        if taking && self.left_out_at(self.at, holder) {
-            self.note_taken_out(holder, (&value_at, &value_kind, ""));
+        if let Some(from) = taken_from
+            && self.left_out_at(self.at, holder)
+        {
+            self.note_taken_out(holder, from, (&value_at, &value_kind, ""));
         }
         self.read_into(dest, &value_kind, &value_at, "")
     }
@@ -1165,21 +1168,22 @@ impl Emit<'_, '_, '_> {
             .unwrap_or(taken)
     }
 
-    /// Notes that `value` is out of the dict or list it was taken from, where it goes back to and
-    /// as what, for a crash that leaves the function before it's put back to put it back: what it
-    /// came out of still holds what was there when it was taken, which may have been changed,
-    /// moved or let go of since. Nothing can touch a dict or a list while a value's out of it, so
-    /// the address holds.
+    /// Notes that `value` is out of the dict, list or field in `from` it was taken from, where it
+    /// goes back to and as what, for a crash that leaves the function before it's put back to put
+    /// it back: what it came out of still holds what was there when it was taken, which may have
+    /// been changed, moved or let go of since. Nothing can touch a dict or a list while a value's
+    /// out of it, so the address holds.
     pub(crate) fn note_taken_out(
         &mut self,
         value: LocalId,
+        from: LocalId,
         (home, kind, access): (&str, &Kind, &'static str),
     ) {
         if !self.lets_go_after_crash() || !self.holds_a_block(kind) {
             return;
         }
         self.place_homes.insert(value.0, (home.to_owned(), kind.clone(), access));
-        self.out_of_dicts.insert(value.0);
+        self.taken_from.insert(value.0, from);
         self.note_place_out(value, home);
     }
 
@@ -1225,7 +1229,7 @@ impl Emit<'_, '_, '_> {
     }
 
     /// The locals a crash could find a value out of, and those values: each whole value or field
-    /// of one that holds a block, taken out of a dict, a list, an array or a `Table` with
+    /// of one that holds a block, taken out of a dict, a list, an array, a `Table` or a struct with
     /// something between that and its going back that could fail.
     pub(crate) fn values_left_out(&self) -> Vec<usize> {
         let mut found = Vec::new();
@@ -1241,9 +1245,23 @@ impl Emit<'_, '_, '_> {
                         let Some((root, path)) = self.known.slot_home(*dest) else { continue };
                         (self.holder_of(*dest), *root, path)
                     }
-                    InstKind::GetField { dest, .. } => {
-                        let Some((root, path, _)) = self.known.path_home(*dest) else { continue };
-                        (*dest, *root, path)
+                    InstKind::GetField { dest, object, .. } => {
+                        if let Some((root, path, _)) = self.known.path_home(*dest) {
+                            (*dest, *root, path)
+                        } else {
+                            // A field of a local, taken out where no place is noted for it, as one
+                            // that may hold nothing is for a call.
+                            let Operand::Local(root) = object else { continue };
+                            if self.known.is_taken(*dest)
+                                && self.known.place_taken(self.function, *dest).is_none()
+                                && !self.known.is_place_part(*dest)
+                                && self.kind_of(*dest).is_ok_and(|kind| self.holds_a_block(kind))
+                                && self.left_out_at((at, index), *dest)
+                            {
+                                found.extend([root.0, dest.0]);
+                            }
+                            continue;
+                        }
                     }
                     _ => continue,
                 };
@@ -1371,7 +1389,7 @@ impl Emit<'_, '_, '_> {
         let (offset, inner) = self.field(&value_kind, field)?;
         let at = self.offset(&fields, offset);
         if self.left_out_at(self.at, dest) {
-            self.note_taken_out(dest, (&at, &inner, ""));
+            self.note_taken_out(dest, root, (&at, &inner, ""));
         }
         let value = self.load_field(&inner, &at, "");
         self.assign(dest, &value)

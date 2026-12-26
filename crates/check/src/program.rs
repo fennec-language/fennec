@@ -676,15 +676,47 @@ impl Program {
         Ok(Type::Generic(name.to_owned(), vec![inner]))
     }
 
-    /// How many types in brackets a type takes, when `given` are written.
-    fn wanted_args(&self, name: &str, given: usize) -> usize {
+    /// How many types in brackets a type takes, as it's written.
+    fn wanted_args(&self, name: &str, written: &TypeExpr) -> usize {
+        let given = written.args.len();
         match name {
+            // A lowering names what a generator can fail with after its items.
+            "Iterator" if !crate::gone::written_by_hand(written.span) => given.clamp(1, 2),
             "->" => given.max(1),
             "list" | "set" | "SoaList" | "Id" | "Table" | "Iterator" => 1,
             "dict" | "Result" | "array" => 2,
             "tuple" => given,
             name => self.type_params(name).len(),
         }
+    }
+
+    /// What's wrong with a dict or set that holds optionals: not being in one already means missing,
+    /// so a `None` in it would be a second way to say so. A generic function given an optional may
+    /// still make one of what it's given, and so may a generic `with` source, whose copy has the
+    /// call's types written in.
+    pub(crate) fn optional_inside(&self, ty: &Type, span: Span) -> Option<Diagnostic> {
+        let (message, help) = match ty {
+            Type::Dict(_, value) if matches!(**value, Type::Optional(_) | Type::None) => (
+                "a dict can't hold optional values",
+                "leave the key out instead, since not being in the dict already means missing",
+            ),
+            Type::Dict(key, _) if matches!(**key, Type::Optional(_) | Type::None) => {
+                ("a dict's keys can't be optional", "keep a key that's missing out of the dict")
+            }
+            Type::Set(item) if matches!(**item, Type::Optional(_) | Type::None) => (
+                "a set can't hold optional items",
+                "leave a missing item out, since not being in the set already says so",
+            ),
+            _ => return None,
+        };
+        (!self.in_a_copy(span)).then(|| Diagnostic::new(message, span).with_help(help))
+    }
+
+    /// Whether what's at `span` is a copy of some text, written in where it's used, or was made by
+    /// lowering: a generic `with` source's has the call's types in it, which a rule about how a
+    /// program is written has already let its text be given.
+    pub(crate) fn in_a_copy(&self, span: Span) -> bool {
+        span.copied_from(&self.copied) != span || !crate::gone::written_by_hand(span)
     }
 
     /// `int??`: an optional of the optional it's written around, kept apart from it.
@@ -739,7 +771,7 @@ impl Program {
                 unknown
             });
         }
-        let wanted = if parameter { 0 } else { self.wanted_args(name, written.args.len()) };
+        let wanted = if parameter { 0 } else { self.wanted_args(name, written) };
         if written.args.len() != wanted {
             return Err(wrong_type_args(written, wanted));
         }
@@ -758,7 +790,7 @@ impl Program {
             "nothing" => Type::Unit,
             "list" | "SoaList" => Type::List(arg()),
             "array" => Type::Array(arg(), array_size(written)?),
-            "Iterator" => Type::Iterator(arg(), None),
+            "Iterator" => Type::Iterator(arg(), (wanted == 2).then(&mut arg)),
             "set" => Type::Set(arg()),
             "dict" => Type::Dict(arg(), arg()),
             "Result" => self.result_written(written, arg(), arg())?,
@@ -784,7 +816,7 @@ impl Program {
                 }
             },
         };
-        if let Some(problem) = optional_inside(&ty, written.span) {
+        if let Some(problem) = self.optional_inside(&ty, written.span) {
             return Err(problem);
         }
         Ok(if written.optional { Type::optional(ty) } else { ty })
@@ -1192,26 +1224,6 @@ pub(crate) fn default_problem(
             .with_help(format!("remove the type, so it reads `{name} = ` and its default"))
             .with_fix(between, " = "),
     )
-}
-
-/// What's wrong with a dict or set that holds optionals: not being in one already means missing,
-/// so a `None` in it would be a second way to say so.
-pub(crate) fn optional_inside(ty: &Type, span: Span) -> Option<Diagnostic> {
-    let (message, help) = match ty {
-        Type::Dict(_, value) if matches!(**value, Type::Optional(_) | Type::None) => (
-            "a dict can't hold optional values",
-            "leave the key out instead, since not being in the dict already means missing",
-        ),
-        Type::Dict(key, _) if matches!(**key, Type::Optional(_) | Type::None) => {
-            ("a dict's keys can't be optional", "keep a key that's missing out of the dict")
-        }
-        Type::Set(item) if matches!(**item, Type::Optional(_) | Type::None) => (
-            "a set can't hold optional items",
-            "leave a missing item out, since not being in the set already says so",
-        ),
-        _ => return None,
-    };
-    Some(Diagnostic::new(message, span).with_help(help))
 }
 
 /// `Circle | Square`: the union of `members`, flattened and in a fixed order, so `A | B` is

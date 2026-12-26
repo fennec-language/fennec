@@ -199,6 +199,8 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_lock_save_entry",
     // One atomic add to the count of native blocks made and not freed.
     "fennec_native_live",
+    // Moves a case's block to where every thread finds it, under `with`, and gives nothing back.
+    "fennec_case_kept",
     // Bytes made from bytes. Each runs under `with`, which sets no flag, and none has a wrong
     // argument to refuse:
     // bytes written out in hex, with the separator given, if any, between them, give a text always;
@@ -649,6 +651,7 @@ export! {
     fennec_crypto_alone_call(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => capabilities::crypto_alone_call(a0, a1, a2, a3);
     fennec_use_tls() => capabilities::use_tls();
     fennec_constant_kept(a0: i64) => heap::constant_kept(a0);
+    fennec_case_kept(a0: i64) => heap::case_kept(a0);
     fennec_on_task_resume(a0: extern "C" fn(i64)) => parallel::on_task_resume(a0);
     fennec_clock_now() -> i64 => capabilities::clock_now();
     fennec_clock_time() -> i64 => capabilities::clock_time();

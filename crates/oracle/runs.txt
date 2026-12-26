@@ -81,6 +81,7 @@ functions.fen
 functions_as_values.fen
 functions_held.fen
 functions_in_fields.fen
+functions_inside_others.fen
 functions_more.fen
 functions_passed.fen
 functions_shown.fen
@@ -207,6 +208,7 @@ quoted_text_in_any_language.fen
 quotes_in_fstring_braces.fen
 read_before_a_change.fen
 ref_field_checked.fen
+ref_given_new_in_its_loop.fen
 ref_items_kept.fen
 ref_names_swapped.fen
 ref_places.fen

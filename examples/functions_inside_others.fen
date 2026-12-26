@@ -1,0 +1,74 @@
+# Functions held inside other values, and generators that can fail given to a `with` function that
+# takes any type.
+#
+# A function named where a value goes is held as a closure of its type, and so is one inside a tuple,
+# a list or what another function gives back.
+
+error Shut:
+    name: str
+
+def double(x: int) -> int:
+    return x * 2
+
+def triple(x: int) -> int:
+    return x * 3
+
+def in_tuples(stdout: Stdout):
+    pair: ((int) -> int, int) = (double, 1)
+    first = pair[0]
+    stdout.print(first(3), pair[0](4), pair[1])
+    mut changing = (double, 1)
+    changing = (triple, 2)
+    stdout.print(changing[0](3), changing[1])
+
+def given_back(stdout: Stdout):
+    held = double
+    make = () => held
+    stdout.print(make()(4))
+    deeper = () => () => triple
+    stdout.print(deeper()()(4))
+    both = () => (triple, [double])
+    one, more = both()
+    stdout.print(one(5), more[0](5))
+    either: ((int) -> int) | str = double
+    read = () => either
+    stdout.print(read()(5))
+
+def kept[T](value: T) -> with T:
+    mut held = list[T]()
+    held.append(value)
+    lend held[0]
+
+def in_a_dict[T](value: T) -> with T:
+    mut held = dict[str, T]()
+    held["it"] = value
+    lend held["it"]
+
+def from_an_arrow[T](value: T) -> with T:
+    make = () => value
+    lend make()
+
+def counted(name: str) -> Iterator[int] fails Shut:
+    yield 1
+    fail Shut(name=name)
+
+def in_a_with(stdout: Stdout) fails Shut:
+    found: str? = "here" if double(1) == 2 else None
+    with in_a_dict(found) as same:
+        stdout.print(same)
+    make = () => triple
+    with kept(make) as same:
+        stdout.print(same()(2))
+    with from_an_arrow(counted("a")?) as numbers:
+        for number in numbers:
+            stdout.print(number)
+            break
+    with kept(counted("b")?) as numbers:
+        for number in numbers:
+            stdout.print(number)
+
+def main(stdout: Stdout):
+    in_tuples(stdout)
+    given_back(stdout)
+    in_a_with(stdout) except why:
+        stdout.print(why)

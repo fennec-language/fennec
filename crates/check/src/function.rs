@@ -1095,6 +1095,11 @@ impl<'c> FnCx<'c> {
     /// own parameter: refused when its type is or holds one. A type not worked out yet is looked at
     /// again once the function's types are.
     pub(crate) fn no_failing_generator_here(&mut self, name: &str, ty: &Type, span: Span, param: bool) {
+        // A generic `with` source's text is written in with the generator's type for its `T`, and
+        // was let take one before it was.
+        if self.checker.program.in_a_copy(span) {
+            return;
+        }
         let settled = self.checker.settled(ty);
         if !settled.held_generator_failures().is_empty() {
             self.error(failing_generator_reached(name, &settled, span, param));
@@ -1143,7 +1148,7 @@ impl<'c> FnCx<'c> {
     /// looped over (#2149). Judged once this function's types are worked out, as a value given
     /// before a later line settles its type may be one.
     pub(crate) fn maker_given(&mut self, called: &str, param: &ParamType, ty: &Type, span: Span) {
-        if self.takes_a_maker(&param.ty) {
+        if self.takes_a_maker(&param.ty) && !self.checker.program.in_a_copy(span) {
             let (called, param) = (called.to_owned(), param.name.clone());
             self.pending_generators.push(PendingGenerator::Given { called, param, ty: ty.clone(), span });
         }
@@ -1773,6 +1778,17 @@ impl<'c> FnCx<'c> {
     /// still the optional it was declared, as a name is where it's read, so nothing's said of it.
     pub(crate) fn held_there(&self, path: &str) -> Option<Type> {
         self.lookup(path).map(|(ty, _)| ty).filter(|ty| self.checker.settled(ty) != Type::None)
+    }
+
+    /// A name declared optional that a check has shown holds nothing is still the optional: given
+    /// where a `T??` goes, or to a type parameter worked out from it, or to a new name, it's the
+    /// `T?` it was declared, with the `None` inside, not the word `None` (#2830).
+    pub(crate) fn optional_holding_nothing(&mut self, name: &str, known: &Type) -> Option<Type> {
+        if *known != Type::None {
+            return None;
+        }
+        self.declared_type(name)
+            .filter(|declared| matches!(self.checker.settled(declared), Type::Optional(_)))
     }
 
     /// The type a field path written at `at` holds, from a local, a constant, or a constant named

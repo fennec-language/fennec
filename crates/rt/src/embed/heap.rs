@@ -346,25 +346,26 @@ pub(super) fn share_statics(state: &mut State) {
     }
 }
 
-/// Whether a block is one of the program's string literals or constants every thread can read.
+/// Whether a block is one every thread can read: one of the program's string literals, constants or
+/// embedded bytes, or an enum's case with no fields.
 pub(super) fn shared_static(address: u64) -> bool {
-    usize::try_from(address).is_ok_and(|at| shared_block(at).is_some())
+    usize::try_from(address).is_ok_and(|at| shared_block(at).or_else(|| embedded_block(at)).is_some())
 }
 
-/// The process's blocks of bytes written into the program, by their addresses: each made once, by
-/// whichever thread reached it first, and read by every thread after (`bytes::embedded`). They're
-/// in no thread's table, so no thread counts or audits them, and which thread made one shows
-/// nowhere.
+/// The process's blocks that whichever thread reached one first made, and every thread reads after,
+/// by their addresses: bytes written into the program (`bytes::embedded`), and an enum's cases with
+/// no fields ([`case_kept`]). They're in no thread's table, so no thread counts or audits them, and
+/// which thread made one shows nowhere.
 static EMBEDDED: std::sync::RwLock<HashMap<usize, &'static [u64], BuildHasherDefault<AddressHasher>>> =
     std::sync::RwLock::new(HashMap::with_hasher(BuildHasherDefault::new()));
 
-/// Makes a block of embedded bytes, filled in, one every thread can read.
+/// Makes a block that's filled in, and never freed, one every thread can read.
 pub(super) fn add_embedded(block: &'static [u64]) {
     let mut embedded = EMBEDDED.write().unwrap_or_else(std::sync::PoisonError::into_inner);
     embedded.insert(block.as_ptr().addr(), block);
 }
 
-/// The block of embedded bytes at `at`, if it's one.
+/// The block at `at`, if it's one of those [`EMBEDDED`] holds.
 fn embedded_block(at: usize) -> Option<&'static [u64]> {
     EMBEDDED.read().unwrap_or_else(std::sync::PoisonError::into_inner).get(&at).copied()
 }
@@ -387,6 +388,19 @@ pub extern "C" fn constant_kept(address: i64) {
             if let Some(block) = state.heap.block(at) {
                 waiting.extend(children(state, block));
             }
+        }
+    });
+}
+
+/// `fennec_case_kept(block)`: the one block of an enum's case with no fields, in a program with
+/// other threads, leaves the table it was made in for where every thread finds it. In the table of
+/// the task that first made one, or of the `shared` value whose lock it held, it was only found
+/// there: the next task to put the same case in a `shared` value was told the block was lost.
+pub extern "C" fn case_kept(address: i64) {
+    with(|state| {
+        let made = usize::try_from(address).ok().and_then(|at| state.heap.blocks.remove_any(at));
+        if let Some(block) = made {
+            add_embedded(Box::leak(block));
         }
     });
 }

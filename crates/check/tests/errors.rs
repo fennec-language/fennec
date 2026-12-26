@@ -430,6 +430,8 @@ fn only_a_new_failure_raised_in_except_uses_the_one_handled() {
         "        fail Oops('one') if first else Oops('two')",
         "        fail failure.with_note('passing up')",
         "        fail failure",
+        "        fail failure if failure.why == 'big' else kept",
+        "        fail kept if failure.why == 'big' else failure",
     ] {
         assert_eq!(raising(new), empty, "{new}");
     }

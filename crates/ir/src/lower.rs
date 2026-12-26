@@ -1428,13 +1428,19 @@ impl<'a> Lowering<'a> {
             ExprKind::Dict(pairs) => self.dict(expr, pairs),
             ExprKind::Tuple(items) => self.tuple(expr, items),
             ExprKind::Comprehension { kind, elem, value, names, iter, cond } => {
-                if let (fennec_syntax::CompKind::List, None) = (kind, value)
-                    && let Some(outlined) =
-                        self.parallel_value(expr, (elem, names, iter, cond.as_deref()), parallel::Gives::List)
+                let parts = collections::Parts { elem, value: value.as_deref(), cond: cond.as_deref() };
+                let gives = match kind {
+                    fennec_syntax::CompKind::List => Some(parallel::Gives::List),
+                    fennec_syntax::CompKind::Set | fennec_syntax::CompKind::Dict => {
+                        Some(parallel::Gives::SetOrDict)
+                    }
+                    fennec_syntax::CompKind::Generator => None,
+                };
+                if let Some(gives) = gives
+                    && let Some(outlined) = self.parallel_value(expr, (parts, names, iter), gives)
                 {
                     return outlined;
                 }
-                let parts = collections::Parts { elem, value: value.as_deref(), cond: cond.as_deref() };
                 self.comprehension(expr, *kind, &parts, (names, iter))
             }
             ExprKind::Lambda { params, body } => self.arrow(expr, params, body, false),

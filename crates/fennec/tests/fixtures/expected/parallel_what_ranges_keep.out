@@ -1,0 +1,19 @@
+[7, 107, 207, 307, 407, 507, 607, 707, 807]
+["a unit called 1", "a unit called 10", "a unit called 19", "a unit called 28", "a unit called 37", "a unit called 46"]
+["1 a unit called 1", "10 a unit called 10", "19 a unit called 19", "28 a unit called 28", "37 a unit called 37", "46 a unit called 46"]
+[None, 1, 2, None, 4]
+[]
+{0, 1, 2, 3, 4, 5, 6} {"a unit called 0", "a unit called 2", "a unit called 4", "a unit called 6", "a unit called 8", "a unit called 1", "a unit called 3"}
+{"a unit called 0": 0, "a unit called 1": 1, "a unit called 2": 2, "a unit called 3": 3}
+{0: "a unit called 45", 1: "a unit called 46", 2: "a unit called 47", 3: "a unit called 48", 4: "a unit called 49"}
+80550 7
+8055.0 40455.0
+[0, 6, 12, 18, 24] 269100 {"n0": 1792, "n2": 1796, "n4": 1772, "n6": 1776, "n1": 1780, "n3": 1784, "n5": 1788}
+[-11] 11 {"n0": 2184, "n2": 2188, "n4": 2192, "n6": 2196, "n1": 2172, "n3": 2176, "n5": 2180}
+a unit called 0
+a unit called 11
+a unit called 22
+27652
+24 False
+[]
+["p0", "p5", "p10", "p15"] {(0, "p0"), (9, "p9"), (18, "p18")}

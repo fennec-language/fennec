@@ -1052,10 +1052,15 @@ fn an_operator_a_type_hasnt_got_says_how_to_have_it() {
         helps(&format!(
             "from std.math import Vec2\nfrom std.time import Time\n\nstruct Money:\n    pence: int\n    \
              def +(self, other: Money) -> Money: return Money(self.pence + other.pence)\n\n\
+             struct Steps:\n    count: int\n    \
+             def *(self, by: int) -> Steps: return Steps(self.count * by)\n\n\
              def f(v: Vec2, m: Money, at: Time):\n    _ = {line}\n"
         ))
     };
     assert_eq!(help("v / 2.0"), ["multiply it instead, as `value * (1.0 / by)`"]);
+    // A `Duration` and `Steps` multiply by whole numbers only, so that advice would be refused.
+    assert_eq!(help("4s / 2"), ["divide its seconds, as `Duration.seconds(value.as_seconds() / by)`"]);
+    assert!(help("Steps(4) / 2")[0].contains("give `Steps` one of its own"), "{:?}", help("Steps(4) / 2"));
     assert_eq!(
         help("2.0 * v"),
         ["the one on the left says what `*` does: put a Vec2 first, as `value * by`"]

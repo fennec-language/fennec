@@ -23,7 +23,8 @@ use crate::emit::Emit;
 pub(crate) const TICKS: i64 = 4096;
 
 /// The builtins whose closures run as `parallel`'s ranges of a list, not as tasks.
-const RANGES: [&str; 4] = ["parallel.for", "parallel.map", "parallel.sum", "parallel.stream"];
+const RANGES: [&str; 5] =
+    ["parallel.for", "parallel.map", "parallel.keep", "parallel.sum", "parallel.stream"];
 
 /// The builtins whose closures share the runtime's threads with each other, so need to make way:
 /// a server's rounds and launched tasks.

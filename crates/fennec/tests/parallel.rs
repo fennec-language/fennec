@@ -2371,6 +2371,12 @@ const THROUGH_LISTS: &str = include_str!("fixtures/workers/through_lists.fen");
 /// changed and walked by a `for mut` body, which has a copy of its own.
 const WALKS: &str = include_str!("fixtures/workers/walks.fen");
 
+/// Rounds that `continue`, `break` and a failure end, changing their items or not.
+const ROUNDS_LEFT_EARLY: &str = include_str!("fixtures/workers/rounds_left_early.fen");
+
+/// Lists, sets, dicts and sums of what an `if` keeps, and of what can fail.
+const WHAT_RANGES_KEEP: &str = include_str!("fixtures/workers/what_ranges_keep.fen");
+
 /// Generators over `parallel` whose items read the text and lists that the reader made, which only its
 /// own thread can find unless they're lent.
 const STREAMS_OF_TEXT: &str = include_str!("fixtures/workers/streams_of_text.fen");
@@ -2612,6 +2618,8 @@ fn every_parallel_program_prints_what_it_should_on_real_threads() -> std::io::Re
         ("places_lent", LENT_PLACES),
         ("through_lists", THROUGH_LISTS),
         ("walks", WALKS),
+        ("rounds_left_early", ROUNDS_LEFT_EARLY),
+        ("what_ranges_keep", WHAT_RANGES_KEEP),
         ("streams_of_text", STREAMS_OF_TEXT),
         ("streams_kept", STREAMS_KEPT),
         ("streams_read_while_changed", STREAMS_READ_WHILE_CHANGED),

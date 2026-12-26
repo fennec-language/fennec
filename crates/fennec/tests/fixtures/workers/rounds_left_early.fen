@@ -1,0 +1,86 @@
+# Rounds left by `continue` and `break`, their own loops' apart, and by a failure, in a list, numbered and
+# changing their items in a field.
+struct Unit:
+    name: str
+    at: int
+    tags: list[str]
+
+error Late:
+    why: str
+
+struct Count:
+    seen: int
+
+struct Camp:
+    units: list[Unit]
+
+def checked(n: int) -> int fails Late:
+    if n % 1000 == 999: fail Late(f"late at {n}")
+    return n * 2
+
+def slow(n: int) -> int:
+    mut total = 0
+    for i in range(n % 50):
+        total += i
+    return total
+
+def counted(xs: list[int], count: shared Count):
+    for x in parallel(xs):
+        if x % 3 == 0: continue
+        for y in range(5):
+            if y > x: break
+            if y == 1: continue
+            lock ref count:
+                count.seen += 1
+
+def grown(units: list[Unit]) -> list[Unit]:
+    mut own = units
+    for ref unit in parallel(own):
+        if unit.at % 2 == 0: continue
+        unit.tags.append(f"odd {unit.at}")
+        unit.at += slow(unit.at)
+    return own
+
+def tried(units: list[Unit]) -> list[Unit] fails Late:
+    mut camp = Camp(units)
+    for i, ref unit in enumerate(parallel(camp.units)):
+        unit.tags.append(f"tried {i}")
+        unit.at += checked(unit.at)?
+        if unit.at % 7 == 0: continue
+        unit.name = unit.name.upper()
+    return camp.units
+
+def found(xs: list[int], want: int, seen: shared Count) -> int:
+    for i, x in enumerate(parallel(xs)):
+        if x == want:
+            lock ref seen:
+                seen.seen = i
+            break
+    lock seen:
+        return seen.seen
+
+def seen_by(xs: list[int]) -> int fails Late:
+    for x in parallel(xs):
+        if x % 2 == 0: continue
+        value = checked(x)?
+        if value < 0: break
+    return 1
+
+def main(stdout: Stdout) fails Late:
+    xs = [n for n in range(900)]
+    shared count = Count(0)
+    counted(xs, count)
+    lock count: stdout.print(count.seen)
+    units = [Unit(f"a unit called {i}", i, [f"tag {i}"]) for i in range(40)]
+    after = grown(units)
+    stdout.print(after)
+    stdout.print(tried(units)?)
+    stdout.print(units[3])
+    shared seen = Count(-1)
+    stdout.print(found(xs, 700, seen))
+    stdout.print(found([5, 4, 3], 3, seen), found([], 3, seen))
+    stdout.print(seen_by(xs)?)
+    why = tried([Unit(f"unit {i}", 996 + i, []) for i in range(6)]) except failed: [Unit(failed.why, 0, [])]
+    stdout.print(why)
+    more = seen_by([n for n in range(1100)]) except failed: 0 - len(failed.why)
+    stdout.print(more)

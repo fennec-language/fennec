@@ -5671,6 +5671,7 @@ pub(crate) fn builtin_fails(function: &Function, name: &str, args: &[Operand]) -
                     | "parallel.peer"
                     | "parallel.label"
                     | "parallel.map"
+                    | "parallel.keep"
                     | "parallel.stream_next"
                     | "parallel.sum"
         )

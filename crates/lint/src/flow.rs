@@ -7,7 +7,7 @@ use fennec_syntax::{
 };
 
 use crate::Lint;
-use crate::rewrites::{operand, raw, replaceable, written};
+use crate::rewrites::{operand, raw};
 use crate::sizes::{blocks, end_of, functions};
 
 /// Whether code after this statement in its block can never run.
@@ -178,7 +178,7 @@ fn return_bool(body: &[Stmt], sources: &Sources) -> Option<Lint> {
     }
     // A `def` gives its value with `return`, so the condition is returned.
     let fixed = if when_true {
-        format!("return {}", written(sources, cond.span)?)
+        format!("return {}", raw(sources, cond.span)?)
     } else {
         format!("return not {}", operand(sources, cond)?)
     };
@@ -218,7 +218,7 @@ fn same_branches(stmts: &[Stmt], sources: &Sources, found: &mut Vec<Lint>) {
         if let StmtKind::If { branches, otherwise } = &stmt.kind {
             let mut seen: Vec<String> = Vec::new();
             for (cond, _) in branches {
-                let Some(text) = written(sources, cond.span).filter(|_| steady(cond)) else { continue };
+                let Some(text) = raw(sources, cond.span).filter(|_| steady(cond)) else { continue };
                 if seen.contains(&text) {
                     let message =
                         format!("`{text}` was already tested earlier in this chain, so this can't run");
@@ -270,7 +270,7 @@ fn end(sources: &Sources, expr: &Expr) -> Option<String> {
     match &expr.kind {
         ExprKind::Unary { op: UnaryOp::Neg, .. }
         | ExprKind::Binary { op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div, .. } => {
-            written(sources, expr.span)
+            raw(sources, expr.span)
         }
         _ => operand(sources, expr),
     }
@@ -286,7 +286,7 @@ fn chained_compare(expr: &Expr, sources: &Sources) -> Option<Lint> {
         ExprKind::Binary { op: BinOp::And, lhs: before, rhs: last } if !one_chain(before, last) => last,
         _ => lhs,
     };
-    if one_chain(left, rhs) || !replaceable(sources, left) || !replaceable(sources, rhs) {
+    if one_chain(left, rhs) {
         return None;
     }
     // Brackets around either, or a comment or a line's end between them, are left as they are.
@@ -296,13 +296,12 @@ fn chained_compare(expr: &Expr, sources: &Sources) -> Option<Lint> {
     let ExprKind::Binary { op: first, lhs: low, rhs: middle } = &left.kind else { return None };
     let ExprKind::Binary { op: second, lhs: again, rhs: high } = &rhs.kind else { return None };
     let shared = |one: &Expr, other: &Expr| {
-        steady(one)
-            && written(sources, one.span).is_some_and(|text| written(sources, other.span) == Some(text))
+        steady(one) && raw(sources, one.span).is_some_and(|text| raw(sources, other.span) == Some(text))
     };
     let upward = |op: &BinOp| matches!(op, BinOp::Lt | BinOp::LtEq);
     let (from, to) = (between(*first, low, middle)?, between(*second, again, high)?);
     let said = |low: &Expr, first: &str, middle: &Expr, second: &str, high: &Expr| {
-        let middle = written(sources, middle.span)?;
+        let middle = raw(sources, middle.span)?;
         Some(format!("{} {first} {middle} {second} {}", end(sources, low)?, end(sources, high)?))
     };
     let fixed = if upward(first) == upward(second) && shared(middle, again) {
@@ -362,8 +361,8 @@ fn manual_default(expr: &Expr, sources: &Sources) -> Option<Lint> {
         BinOp::Is => (otherwise, then),
         _ => return None,
     };
-    let name = written(sources, tested.span)?;
-    if written(sources, value.span)? != name || !replaceable(sources, expr) {
+    let name = raw(sources, tested.span)?;
+    if raw(sources, value.span)? != name {
         return None;
     }
     let fixed = format!("{name} else {}", operand(sources, default)?);

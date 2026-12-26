@@ -2,6 +2,6 @@ error: this assertion failed
   --> <dir>/assert_26.fen:31:12
    |
 31 |     assert not (2 in [1, 2])
-   |            ^^^^^^^^^^^^^^^^
+   |            ^^^^^^^^^^^^^^^^^
    |
    = help: the left side is 2 and the right side is [1, 2]

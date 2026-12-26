@@ -104,6 +104,18 @@ extend Parser:
                 span=self.span(),
                 help="name the value before the `match`, as `match shape:`: inside `case Circle:`, `shape` is a `Circle`",
             )
+        # `case count: int:`, with a type after the name as a parameter has one.
+        if self.at_punct(":") and self.peek_at(2) == .Punct(":") and self.peek_at(3) == .Newline:
+            match (pattern, self.peek_at(1)):
+                case (.Bind(name), .Name(ty)):
+                    asked = f"ask with `is`, as `case {name} if {name} is {ty}:`"
+                    named = f"write `case {ty}:`: what's matched is a `{ty}` under it"
+                    fail Diagnostic(
+                        message="a `case` has no type after a name",
+                        span=self.tokens[self.pos + 1].span,
+                        help=asked if ty in BUILT_IN_TYPES else named,
+                    )
+                case _: pass
 
     ## `if condition` after a `case`'s pattern, if there is one.
     def guard(ref self) -> Expr? fails Diagnostic:

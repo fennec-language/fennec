@@ -41,10 +41,11 @@ export struct Notes:
     ## The notes whose title or body has `words` in it, oldest first.
     def find(self, words: str) -> list[Note]:
         found = [
-            note for _,
-            note in self.items.items() if words == "" or note.title.find(
-                words,
-            ) is not None or note.body.find(words) is not None
+            note
+            for _, note in self.items.items()
+            if words == ""
+                or note.title.find(words) is not None
+                or note.body.find(words) is not None
         ]
         return sorted(found, key=(note) => note.created.nanos)
 

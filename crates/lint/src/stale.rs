@@ -10,7 +10,7 @@ use fennec_check::Type;
 use fennec_syntax::{Diagnostic, Expr, ExprKind, FnDef, Module, Sources, Span, Stmt, StmtKind};
 
 use crate::Lint;
-use crate::rewrites::written;
+use crate::rewrites::raw;
 use crate::sizes::{blocks, functions};
 use crate::typed::Types;
 
@@ -84,7 +84,7 @@ pub(crate) fn of(module: &Module, sources: &Sources, types: &Types<'_>) -> Vec<L
         let changes = changeable(def);
         let mut found = Vec::new();
         copies(&def.body, &mut found);
-        let text = |expr: &Expr| written(sources, expr.span);
+        let text = |expr: &Expr| raw(sources, expr.span);
         for (target, value) in found {
             let from_changing = stepped(value).is_some_and(|root| changes.contains(root));
             // An item copied to another item of the same list, as a shift does, is the list's own.
@@ -103,7 +103,7 @@ pub(crate) fn of(module: &Module, sources: &Sources, types: &Types<'_>) -> Vec<L
     let mut lints = Vec::new();
     for (target, value) in candidates {
         let Some(Type::Named(_)) = types.get(&(value.span.start, value.span.end)) else { continue };
-        let (Some(to), Some(from)) = (written(sources, target.span), written(sources, value.span)) else {
+        let (Some(to), Some(from)) = (raw(sources, target.span), raw(sources, value.span)) else {
             continue;
         };
         lints.push(Lint::hint("stale-copy", stale(&to, &from, value.span)));

@@ -1614,6 +1614,21 @@ fn a_case_asked_with_is_keeps_its_names() {
         helps(program),
         ["write `seats[0] == .Taken(\"Fox\", 3)`", "write `seats[1] != .Taken(\"Fox\", row)`"]
     );
+    // A name inside a pattern in the brackets is one the `case` gives too, below it as well.
+    let program = "
+        enum Tree:
+            Leaf(size: int)
+            Row(items: list[Tree])
+
+        def first(tree: Tree) -> int:
+            if tree is .Row([.Leaf(size), rest]):
+                if rest is .Row([.Leaf(more)]): return size + more
+            return 0
+    ";
+    assert_eq!(
+        helps(program),
+        ["ask with `match tree:` and `case .Row(...):`", "ask with `match rest:` and `case .Row(...):`"]
+    );
 }
 
 /// `csv.Problem` is told the types its module has, and an error's name what finds the right one.

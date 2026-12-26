@@ -13,7 +13,7 @@ use fennec_syntax::{Arg, BinOp, Diagnostic, Expr, ExprKind, Module, Sources, Spa
 use crate::Lint;
 use crate::conversions::fine_together;
 use crate::copies::places;
-use crate::rewrites::{replaceable, written};
+use crate::rewrites::raw;
 use crate::typed::Types;
 
 /// Whether reading an expression twice gives the same thing and does nothing else.
@@ -37,7 +37,7 @@ fn lookup<'e>(expr: &'e Expr, sources: &Sources) -> Option<(&'e Expr, &'e Expr, 
     };
     let ExprKind::Index { object, index } = &read.kind else { return None };
     let same = |one: &Expr, other: &Expr| {
-        pure(one) && written(sources, one.span).is_some_and(|text| Some(text) == written(sources, other.span))
+        pure(one) && raw(sources, one.span).is_some_and(|text| Some(text) == raw(sources, other.span))
     };
     (same(asked, index) && same(table, object)).then_some((table, asked, default))
 }
@@ -67,15 +67,12 @@ fn with_get(sources: &Sources, expr: &mut Expr) {
     }
 }
 
-/// The conditional as `get` writes it, unless a bracket or a comment would be lost.
+/// The conditional as `get` writes it, unless a comment would be lost.
 fn rewritten(sources: &Sources, whole: &Expr, table: &Expr, key: &Expr, default: &Expr) -> Option<String> {
-    if !replaceable(sources, whole)
-        || !replaceable(sources, default)
-        || written(sources, whole.span)?.contains('#')
-    {
+    if raw(sources, whole.span)?.contains('#') {
         return None;
     }
-    let call = format!("{}.get({})", written(sources, table.span)?, written(sources, key.span)?);
+    let call = format!("{}.get({})", raw(sources, table.span)?, raw(sources, key.span)?);
     if matches!(default.kind, ExprKind::None) {
         return Some(call);
     }
@@ -84,9 +81,9 @@ fn rewritten(sources: &Sources, whole: &Expr, table: &Expr, key: &Expr, default:
     let rest = match lookup(default, sources) {
         Some((table, key, inner)) => rewritten(sources, default, table, key, inner)?,
         None if matches!(default.kind, ExprKind::Cond { .. }) => {
-            format!("({})", written(sources, default.span)?)
+            format!("({})", raw(sources, default.span)?)
         }
-        None => written(sources, default.span)?,
+        None => raw(sources, default.span)?,
     };
     Some(format!("{call} else {rest}"))
 }
@@ -97,7 +94,7 @@ pub(crate) fn of(module: &Module, sources: &Sources, types: &Types<'_>) -> Vec<L
         if !expr.span.in_prelude()
             && let Some((table, key, default)) = lookup(expr, sources)
             && let Some(fixed) = rewritten(sources, expr, table, key, default)
-            && let Some(key) = written(sources, key.span)
+            && let Some(key) = raw(sources, key.span)
         {
             candidates.push((table.clone(), expr.span, key, fixed));
         }

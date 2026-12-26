@@ -430,6 +430,8 @@ fn only_a_new_failure_raised_in_except_uses_the_one_handled() {
         "        fail Oops('one') if first else Oops('two')",
         "        fail failure.with_note('passing up')",
         "        fail failure",
+        "        fail failure if failure.why == 'big' else kept",
+        "        fail kept if failure.why == 'big' else failure",
     ] {
         assert_eq!(raising(new), empty, "{new}");
     }
@@ -1939,4 +1941,23 @@ fn a_question_mark_goes_where_a_name_is_given_what_can_fail() {
     let mended = fixed(program);
     assert_eq!(mended, program.replace("player = found(name)", "player = found(name)?"));
     assert_eq!(problems(&mended), Vec::<String>::new());
+}
+
+/// What to write in place of a `case` that names a constant, or has brackets round its one pattern.
+#[test]
+fn a_case_for_a_constant_or_in_brackets_says_what_to_write() {
+    let program = |case: &str| {
+        format!(
+            "LIMIT = 3\n\ndef main(stdout: Stdout):\n    count = LIMIT + 1\n    match count:\n        case {case}: stdout.print(1)\n        case _: stdout.print(2)\n"
+        )
+    };
+    let constant = program("LIMIT");
+    assert_eq!(
+        problems(&constant),
+        ["this case can't match: the value is an int, never `LIMIT` @ case LIMIT:"]
+    );
+    assert_eq!(helps(&constant), ["to compare with a constant, write `case other if other == LIMIT:`"]);
+    let bracketed = program("(4 | 5)");
+    assert_eq!(problems(&bracketed), ["this pattern is a tuple, but the value is an int @ case (4 | 5):"]);
+    assert_eq!(helps(&bracketed), ["brackets around one pattern make a tuple of it: write it without them"]);
 }

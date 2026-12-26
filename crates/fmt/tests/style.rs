@@ -377,7 +377,7 @@ fn no_comma_is_added_where_the_parser_wouldnt_take_one() {
     let long_name = "a".repeat(90);
     check(
         &format!("def f():\n    [{long_name} for x in xs]\n"),
-        &format!("def f():\n    [\n        {long_name} for x in xs\n    ]\n"),
+        &format!("def f():\n    [\n        {long_name}\n        for x in xs\n    ]\n"),
     );
     check(
         &format!("def f():\n    xs[{long_name}.count]\n"),
@@ -471,7 +471,7 @@ fn imports_are_sorted_with_std_first() {
 fn long_statements_break_before_their_loosest_operators() {
     check(
         "def f(enemy: Enemy, world: World) -> int:\n    total_damage_dealt_this_frame = enemy.base_damage * enemy.level_multiplier + world.global_bonus_damage - enemy.armor\n    if enemy.health_points_remaining > 0 and enemy.is_visible_to_the_player and not world.paused_by_menu:\n        return enemy.base_damage * enemy.level_multiplier + world.global_bonus_damage - enemy.armor_value\n    x = [score for score in all_the_scores_in_this_world if score > minimum_score_needed_to_qualify_here]\n    return 0\n",
-        "def f(enemy: Enemy, world: World) -> int:\n    total_damage_dealt_this_frame = (\n        enemy.base_damage * enemy.level_multiplier + world.global_bonus_damage - enemy.armor\n    )\n    if (\n        enemy.health_points_remaining > 0\n        and enemy.is_visible_to_the_player\n        and not world.paused_by_menu\n    ):\n        return (\n            enemy.base_damage * enemy.level_multiplier\n            + world.global_bonus_damage\n            - enemy.armor_value\n        )\n    x = [\n        score for score in all_the_scores_in_this_world if score > minimum_score_needed_to_qualify_here\n    ]\n    return 0\n",
+        "def f(enemy: Enemy, world: World) -> int:\n    total_damage_dealt_this_frame = (\n        enemy.base_damage * enemy.level_multiplier + world.global_bonus_damage - enemy.armor\n    )\n    if (\n        enemy.health_points_remaining > 0\n        and enemy.is_visible_to_the_player\n        and not world.paused_by_menu\n    ):\n        return (\n            enemy.base_damage * enemy.level_multiplier\n            + world.global_bonus_damage\n            - enemy.armor_value\n        )\n    x = [\n        score\n        for score in all_the_scores_in_this_world\n        if score > minimum_score_needed_to_qualify_here\n    ]\n    return 0\n",
     );
 }
 
@@ -604,5 +604,29 @@ fn lend_is_a_statement() {
     check(
         "def f():\n    lend = 3\n    g(lend(a), lend[0])\n",
         "def f():\n    lend = 3\n    g(lend(a), lend[0])\n",
+    );
+}
+
+/// A comprehension too long for a line has its `for` and its `if` on lines of their own, never
+/// broken between the names its `for` gives. A long `if` breaks before its operators, a level deeper.
+#[test]
+fn a_long_comprehension_breaks_before_its_for_and_its_if() {
+    check(
+        "def f(items: list[int]):\n    first = [item + items[0] + (items[at - 1] if at > 0 else 0) for at, item in enumerate(items) if at % 3 > 0]\n",
+        "def f(items: list[int]):\n    first = [\n        item + items[0] + (items[at - 1] if at > 0 else 0)\n        for at, item in enumerate(items)\n        if at % 3 > 0\n    ]\n",
+    );
+    // What fits on one line inside the brackets stays on it.
+    check(
+        "def f(items: list[int]):\n    second = {place: items[0] + (items[place - 1] if place > 0 else 0) for place, item in enumerate(items)}\n",
+        "def f(items: list[int]):\n    second = {\n        place: items[0] + (items[place - 1] if place > 0 else 0) for place, item in enumerate(items)\n    }\n",
+    );
+    check(
+        "def f(notes: list[Note], words: str):\n    show(note for _, note in notes.items() if words == \"\" or note.title.find(words) is not None or note.body.lower().find(words) is not None)\n",
+        "def f(notes: list[Note], words: str):\n    show(\n        note\n        for _, note in notes.items()\n        if words == \"\"\n            or note.title.find(words) is not None\n            or note.body.lower().find(words) is not None\n    )\n",
+    );
+    // A comment between its names stays where it is.
+    check(
+        "def f(items: list[int]):\n    [at + item for at, # where it is\n    item in enumerate(items)]\n",
+        "def f(items: list[int]):\n    [\n        at + item\n        for at,  # where it is\n        item in enumerate(items)\n    ]\n",
     );
 }

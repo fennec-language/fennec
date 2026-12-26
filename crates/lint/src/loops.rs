@@ -9,7 +9,7 @@ use fennec_syntax::{
 
 use crate::Lint;
 use crate::dead::{changed, has_word};
-use crate::rewrites::{raw, replaceable, written};
+use crate::rewrites::raw;
 use crate::sizes::{blocks, end_of, functions};
 
 /// How often each name appears in some statements, nested functions included.
@@ -51,13 +51,12 @@ fn count(counts: &HashMap<String, usize>, name: &str) -> usize {
     counts.get(name).copied().unwrap_or(0)
 }
 
-/// The source of an expression, if it can be moved whole. Spans leave out the brackets around a
-/// leading or trailing operand, and moving text cut there would break it. One that leaves with
-/// `else` stays in its loop, since a comprehension can't leave.
+/// The source of an expression, if it can be moved. One that leaves with `else` stays in its loop,
+/// since a comprehension can't leave.
 fn moved(sources: &Sources, expr: &Expr) -> Option<String> {
     let mut leaves = false;
     fennec_syntax::visit::in_expr(&mut expr.clone(), &mut |inner| leaves |= inner.leaves());
-    (!leaves && replaceable(sources, expr)).then(|| written(sources, expr.span)).flatten()
+    if leaves { None } else { raw(sources, expr.span) }
 }
 
 /// Where a statement really ends: its span can run on to the end of its last line.

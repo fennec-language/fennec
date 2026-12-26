@@ -49,6 +49,7 @@ pub(crate) fn fix(path: &str) -> ExitCode {
         };
         // A tool changes only the kit it's run in: a problem in a dependency has no fix here.
         program.no_fixes_in_dependencies(&mut diagnostics);
+        only_fixes_that_parse(&program.sources, &mut diagnostics);
         let changed = program.own_changes(program.sources.fixed(&diagnostics));
         if changed.is_empty() {
             eprint!("{}", program.sources.render_all(&diagnostics));
@@ -64,6 +65,21 @@ pub(crate) fn fix(path: &str) -> ExitCode {
     }
     eprintln!("error: fixes kept showing more fixes; run `fennec fix` again to go on");
     ExitCode::FAILURE
+}
+
+/// Drops each fix that leaves a file that doesn't parse, as one that takes half of a pair of
+/// brackets does. The program parsed as it was, and is left so.
+fn only_fixes_that_parse(sources: &fennec_syntax::Sources, diagnostics: &mut [fennec_syntax::Diagnostic]) {
+    let parse =
+        |changed: &[(String, String)]| changed.iter().all(|(_, text)| fennec_syntax::parse(text).is_ok());
+    if parse(&sources.fixed(diagnostics)) {
+        return;
+    }
+    for diagnostic in diagnostics {
+        if !parse(&sources.fixed(std::slice::from_ref(diagnostic))) {
+            diagnostic.fixes.clear();
+        }
+    }
 }
 
 /// The lints whose fixes leave the program checking, or with errors that all have fixes of their

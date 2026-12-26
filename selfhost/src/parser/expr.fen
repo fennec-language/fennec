@@ -137,7 +137,7 @@ extend Parser:
             return (
                 Expr(
                     kind=.Cond(value, cond=cond, otherwise=otherwise),
-                    span=value.span.to(otherwise.span),
+                    span=self.whole(value).to(self.whole(otherwise)),
                 ),
                 .Conditional,
             )
@@ -161,7 +161,10 @@ extend Parser:
                 if made == .Conditional: fail mixed_else(inner)
                 default = inner
             return (
-                Expr(kind=.Else(value, default=default), span=value.span.to(default.span)),
+                Expr(
+                    kind=.Else(value, default=default),
+                    span=self.whole(value).to(self.whole(default)),
+                ),
                 .Fallback,
             )
         if self.at_keyword("except"):
@@ -175,7 +178,7 @@ extend Parser:
             return (
                 Expr(
                     kind=.Else(value, default=handler, is_except=True),
-                    span=value.span.to(handler.span),
+                    span=self.whole(value).to(handler.span),
                 ),
                 .Fallback,
             )
@@ -317,7 +320,7 @@ extend Parser:
         match self.peek():
             case .Punct(punct) if changes_a_name(punct): fail self.arrow_changes_a_name(body, punct)
             case _: pass
-        return Expr(kind=.Lambda(params, body), span=start.to(body.span))
+        return Expr(kind=.Lambda(params, body), span=start.to(self.whole(body)))
 
     ## `() => count += 1`: an arrow's body is one value, so a `=` or `+=` after it isn't part of
     ## it. Said as what it is, where it was "expected `)`, found `+=`".
@@ -347,23 +350,28 @@ extend Parser:
         if self.peek_at(at + 1) != .Punct("=>"): return None
         return params, at + 2
 
+    def binary(self, op: BinOp, lhs: Expr, rhs: Expr) -> Expr:
+        return Expr(kind=.Binary(op, lhs=lhs, rhs=rhs), span=self.whole(lhs).to(self.whole(rhs)))
+
     def or_expr(ref self) -> Expr fails Diagnostic:
         mut lhs = self.and_expr()?
         while self.eat_keyword("or"):
-            lhs = binary(.Or, lhs=lhs, rhs=self.and_expr()?)
+            rhs = self.and_expr()?
+            lhs = self.binary(.Or, lhs=lhs, rhs=rhs)
         return lhs
 
     def and_expr(ref self) -> Expr fails Diagnostic:
         mut lhs = self.not_expr()?
         while self.eat_keyword("and"):
-            lhs = binary(.And, lhs=lhs, rhs=self.not_expr()?)
+            rhs = self.not_expr()?
+            lhs = self.binary(.And, lhs=lhs, rhs=rhs)
         return lhs
 
     def not_expr(ref self) -> Expr fails Diagnostic:
         start = self.span()
         if self.eat_keyword("not"):
             operand = self.not_expr()?
-            return Expr(kind=.Unary(.Not, operand), span=start.to(operand.span))
+            return Expr(kind=.Unary(.Not, operand), span=start.to(self.whole(operand)))
         return self.comparison()?
 
     ## Comparisons chain as in Python: `a < b <= c` means `a < b and b <= c`.
@@ -375,44 +383,49 @@ extend Parser:
             if op is None: break
             self.pos += 2 if op == .NotIn or op == .IsNot else 1
             rhs = self.bit_or()?
-            pair = binary(op, lhs=lhs, rhs=rhs)
+            pair = self.binary(op, lhs=lhs, rhs=rhs)
             if chain is None:
                 chain = pair
             else:
-                chain = binary(.And, lhs=chain, rhs=pair)
+                chain = self.binary(.And, lhs=chain, rhs=pair)
             lhs = rhs
         return chain else lhs
 
     def bit_or(ref self) -> Expr fails Diagnostic:
         mut lhs = self.bit_xor()?
         while self.eat_punct("|"):
-            lhs = binary(.BitOr, lhs=lhs, rhs=self.bit_xor()?)
+            rhs = self.bit_xor()?
+            lhs = self.binary(.BitOr, lhs=lhs, rhs=rhs)
         return lhs
 
     def bit_xor(ref self) -> Expr fails Diagnostic:
         mut lhs = self.bit_and()?
         while self.eat_punct("^"):
-            lhs = binary(.BitXor, lhs=lhs, rhs=self.bit_and()?)
+            rhs = self.bit_and()?
+            lhs = self.binary(.BitXor, lhs=lhs, rhs=rhs)
         return lhs
 
     def bit_and(ref self) -> Expr fails Diagnostic:
         mut lhs = self.shift()?
         while self.eat_punct("&"):
-            lhs = binary(.BitAnd, lhs=lhs, rhs=self.shift()?)
+            rhs = self.shift()?
+            lhs = self.binary(.BitAnd, lhs=lhs, rhs=rhs)
         return lhs
 
     def shift(ref self) -> Expr fails Diagnostic:
         mut lhs = self.sum()?
         while self.at_punct("<<") or self.at_punct(">>"):
             op = BinOp.ShiftLeft if self.advance().tok == .Punct("<<") else BinOp.ShiftRight
-            lhs = binary(op, lhs=lhs, rhs=self.sum()?)
+            rhs = self.sum()?
+            lhs = self.binary(op, lhs=lhs, rhs=rhs)
         return lhs
 
     def sum(ref self) -> Expr fails Diagnostic:
         mut lhs = self.term()?
         while self.at_punct("+") or self.at_punct("-"):
             op = BinOp.Add if self.advance().tok == .Punct("+") else BinOp.Sub
-            lhs = binary(op, lhs=lhs, rhs=self.term()?)
+            rhs = self.term()?
+            lhs = self.binary(op, lhs=lhs, rhs=rhs)
         return lhs
 
     def term(ref self) -> Expr fails Diagnostic:
@@ -421,19 +434,22 @@ extend Parser:
             op = term_op(self.peek())
             if op is None: break
             _ = self.advance()
-            lhs = binary(op, lhs=lhs, rhs=self.unary()?)
+            rhs = self.unary()?
+            lhs = self.binary(op, lhs=lhs, rhs=rhs)
         return lhs
 
     def unary(ref self) -> Expr fails Diagnostic:
         start = self.span()
         if self.eat_punct("-"):
             operand = self.unary()?
-            return Expr(kind=.Unary(.Neg, operand), span=start.to(operand.span))
+            return Expr(kind=.Unary(.Neg, operand), span=start.to(self.whole(operand)))
         if self.eat_punct("~"):
             operand = self.unary()?
-            return Expr(kind=.Unary(.BitNot, operand), span=start.to(operand.span))
+            return Expr(kind=.Unary(.BitNot, operand), span=start.to(self.whole(operand)))
         base = self.postfix()?
-        if self.eat_punct("**"): return binary(.Pow, lhs=base, rhs=self.unary()?)
+        if self.eat_punct("**"):
+            exponent = self.unary()?
+            return self.binary(.Pow, lhs=base, rhs=exponent)
         return base
 
     def postfix(ref self) -> Expr fails Diagnostic:
@@ -441,7 +457,7 @@ extend Parser:
         while True:
             if self.eat_punct("("):
                 args = self.call_args()?
-                span = expr.span.to(self.expect_punct(")")?)
+                span = self.whole(expr).to(self.expect_punct(")")?)
                 expr = Expr(kind=.Call(expr, args), span=span)
             elif self.eat_punct("."):
                 # `pair.1`, as some languages read a tuple's item: Fennec reads it with brackets.
@@ -452,7 +468,7 @@ extend Parser:
                 name = self.field_name("a name after `.`")?
                 expr = Expr(
                     kind=.Attr(expr, name, optional=False),
-                    span=expr.span.to(self.prev_span()),
+                    span=self.whole(expr).to(self.prev_span()),
                 )
             elif self.eat_punct("["):
                 expr = self.index(expr)?
@@ -460,7 +476,7 @@ extend Parser:
                 mut context = None
                 if self.eat_keyword("from"):
                     context = self.postfix()?
-                expr = Expr(kind=.Try(expr, context), span=expr.span.to(self.prev_span()))
+                expr = Expr(kind=.Try(expr, context), span=self.whole(expr).to(self.prev_span()))
             else:
                 break
         return expr
@@ -478,7 +494,7 @@ extend Parser:
                     items.append(self.index_item()?)
                 mut span = self.prev_span()
                 for item in items:
-                    span = span.to(item.span)
+                    span = span.to(self.whole(item))
                 start = Expr(kind=.Tuple(items), span=span)
         is_slice = self.eat_punct(":")
         mut end = None
@@ -490,7 +506,7 @@ extend Parser:
                 span=self.span(),
                 help="`list(reversed(items))` has them backwards, and `[items[at] for at in range(0, len(items), 2)]` every other one",
             )
-        span = object.span.to(self.expect_punct("]")?)
+        span = self.whole(object).to(self.expect_punct("]")?)
         if is_slice: return Expr(kind=.Slice(object, start=start, end=end), span=span)
         if start is None: fail self.unexpected("an index")
         return Expr(kind=.Index(object, index=start), span=span)
@@ -576,7 +592,7 @@ extend Parser:
                 span=self.span(),
                 help="build it with one loop inside another, adding each item to a list",
             )
-        span = elem.span.to(self.prev_span())
+        span = self.whole(elem).to(self.prev_span())
         return Expr(
             kind=.Comprehension(kind, elem=elem, value=value, names=names, iter=iter, cond=cond),
             span=span,
@@ -696,7 +712,9 @@ extend Parser:
             trailing_comma = self.eat_punct(",")
             if not trailing_comma: break
         span = start.to(self.expect_punct(")")?)
-        if len(items) == 1 and not trailing_comma: return items[0]
+        if len(items) == 1 and not trailing_comma:
+            self.bracketed[items[0].span] = span
+            return items[0]
         return Expr(kind=.Tuple(items), span=span)
 
     def list(ref self, start: Span) -> Expr fails Diagnostic:
@@ -756,9 +774,6 @@ def term_op(tok: Tok) -> BinOp?:
         case .Punct("//"): return .FloorDiv
         case .Punct("%"): return .Mod
         case _: return None
-
-def binary(op: BinOp, lhs: Expr, rhs: Expr) -> Expr:
-    return Expr(kind=.Binary(op, lhs=lhs, rhs=rhs), span=lhs.span.to(rhs.span))
 
 ## Parses each `{expression}` of an f-string, from the source the lexer kept.
 def fstring_parts(parts: list[FPart]) -> list[FStrPart] fails Diagnostic:

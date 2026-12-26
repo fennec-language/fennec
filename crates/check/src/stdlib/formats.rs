@@ -451,6 +451,7 @@ fn cannot_hold(format: &str, field: Option<&str>, what: &Type, span: Span) -> Di
         (Type::Function(_) | Type::Arrow(..), Some(_)) => {
             said.with_help("write `@skip` above the field and give it a default, to leave it out")
         }
+        (union, _) if let Some((_, help)) = crate::saving::not_told_apart(union) => said.with_help(help),
         _ => said,
     }
 }

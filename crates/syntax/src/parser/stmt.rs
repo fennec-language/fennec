@@ -257,7 +257,7 @@ impl Parser {
         let at = self.span();
         let pattern = self.pattern()?;
         let arm = MatchArm { pattern, guard: None, body: Vec::new(), span: at.to(self.prev_span()) };
-        let span = value.span.to(self.prev_span());
+        let span = self.whole(&value).to(self.prev_span());
         Ok(StmtKind::Assert(Expr {
             kind: ExprKind::Match { subject: Box::new(value), arms: vec![arm] },
             span,
@@ -306,7 +306,7 @@ impl Parser {
             while self.eat_p(Punct::Comma) {
                 items.push(self.expr()?);
             }
-            let span = items.iter().fold(self.prev_span(), |span, item| span.to(item.span));
+            let span = items.iter().fold(self.prev_span(), |span, item| span.to(self.whole(item)));
             target = Expr { kind: ExprKind::Tuple(items), span };
         }
         let op = match self.peek() {
@@ -384,7 +384,7 @@ impl Parser {
             }
             items.push(self.expr()?);
         }
-        let span = items.iter().fold(self.prev_span(), |span, item| span.to(item.span));
+        let span = items.iter().fold(self.prev_span(), |span, item| span.to(self.whole(item)));
         Ok(Expr { kind: ExprKind::Tuple(items), span })
     }
 
@@ -536,8 +536,8 @@ impl Parser {
         let value = if let [one] = items.as_slice() {
             one.clone()
         } else {
-            let first = items.first().map_or(start, |item| item.span);
-            let span = items.iter().fold(first, |span, item| span.to(item.span));
+            let first = items.first().map_or(start, |item| self.whole(item));
+            let span = items.iter().fold(first, |span, item| span.to(self.whole(item)));
             Expr { kind: ExprKind::Tuple(items), span }
         };
         // One value with several names splits what a source lends: `with conn.split() as r, w:`.

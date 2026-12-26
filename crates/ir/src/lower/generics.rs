@@ -387,7 +387,7 @@ impl Lowering<'_> {
         given: &[Option<Type>],
         returns: Option<&Type>,
     ) -> Option<(String, Signature)> {
-        self.resolve_written(key, &[], given, returns)
+        self.resolve_written(key, (&[], Subst::new()), given, returns)
     }
 
     /// What a call to `key` says when its copy can't be made: why it was refused, or that the
@@ -399,11 +399,31 @@ impl Lowering<'_> {
         }
     }
 
-    /// The same, with the types written in brackets at the call, which come first.
+    /// What the checker worked out that the call at `span` to `callee` gives its type parameters, as
+    /// they are in this copy. It has nothing for a call lowering writes itself, nor for one through
+    /// an interface, whose function only a copy knows.
+    pub(super) fn told_at(&self, span: fennec_syntax::Span, callee: &str) -> Subst {
+        let own = self.body.call(span, callee).map(|given| (given, None));
+        let copied = || {
+            self.copied
+                .iter()
+                .rev()
+                .find_map(|(_, body, subst)| Some((body.call(span, callee)?, subst.as_ref())))
+        };
+        let Some((given, subst)) = own.or_else(copied) else { return Subst::new() };
+        given
+            .iter()
+            .map(|(name, ty)| (name.clone(), self.context.concrete(ty, subst.unwrap_or(&self.subst))))
+            .filter(|(_, ty)| !mentions_param(ty))
+            .collect()
+    }
+
+    /// The same, with the types written in brackets at the call, which come first, and then what the
+    /// checker worked out.
     pub(super) fn resolve_written(
         &self,
         key: &str,
-        written: &[Type],
+        (written, told): (&[Type], Subst),
         given: &[Option<Type>],
         returns: Option<&Type>,
     ) -> Option<(String, Signature)> {
@@ -417,6 +437,9 @@ impl Lowering<'_> {
             .map(|instance| instance.subst)
             .unwrap_or_default();
         subst.extend(raw.generics.iter().cloned().zip(written.iter().cloned()));
+        for (name, ty) in told {
+            subst.entry(name).or_insert(ty);
+        }
         // What's passed with `ref` is all its type parameter is, so it's read first: a value beside
         // it may be only one member of that, as the `str` in `put_in("words", ref shape)` is.
         let (lent, plain): (Vec<_>, Vec<_>) =

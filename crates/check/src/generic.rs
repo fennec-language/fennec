@@ -297,10 +297,18 @@ impl FnCx<'_> {
             return None;
         }
         // One a generic type holds has no union in its `T` where the type is written.
+        let unknown = std::cell::Cell::new(false);
         let refused = |held: &Type| {
+            unknown.set(unknown.get() || *held == Type::Unknown);
             crate::copies::tuple_with_union(held) || crate::saving::not_told_apart(held).is_some()
         };
-        let found = crate::copies::saved_inside(self.checker, ty, &refused, &mut Vec::new())?;
+        // Types that hold each other are each asked about, and each reaches all the others.
+        let mut seen = std::mem::take(&mut self.checker.asked.saved_whole);
+        let found = crate::copies::saved_inside(self.checker, ty, &refused, &mut seen);
+        if found.is_none() && !unknown.get() {
+            self.checker.asked.saved_whole = seen;
+        }
+        let found = found?;
         let Some((why, help)) = crate::saving::not_told_apart(&found) else {
             return Some((
                 format!("it holds `{found}`, a tuple holding a union, which can't be saved yet"),

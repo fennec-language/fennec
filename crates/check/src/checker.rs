@@ -491,6 +491,8 @@ pub(crate) struct Asked {
     /// Whether each type holds a function value, by its name: see
     /// [`Checker::holds_function_value`].
     pub(crate) hold_functions: HashMap<String, bool>,
+    /// The program's types known to save with all they hold, for `FnCx::unsaved`.
+    pub(crate) saved_whole: HashSet<Type>,
 }
 
 /// What the check before found for one function, to carry over.

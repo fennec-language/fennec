@@ -411,7 +411,7 @@ pub(crate) fn unfit_tuples(checker: &mut crate::checker::Checker) -> Vec<fennec_
                 open.push((call.caller.clone(), wanted));
                 continue;
             }
-            let Some(tuple) = saved_inside(checker, &wanted, &tuple_with_union, &mut Vec::new()) else {
+            let Some(tuple) = saved_inside(checker, &wanted, &tuple_with_union, &mut HashSet::new()) else {
                 continue;
             };
             let callee = fennec_syntax::without_kits(&call.callee);
@@ -432,12 +432,14 @@ pub(crate) fn tuple_with_union(ty: &Type) -> bool {
     matches!(ty, Type::Tuple(items) if items.iter().any(crate::saving::holds_union))
 }
 
-/// The first type `wanted` says yes to in what's saved of a value of type `ty`, however deep.
+/// The first type `wanted` says yes to in what's saved of a value of type `ty`, however deep. `seen`
+/// has the program's types already looked in, and once nothing is found, each of them holds nothing
+/// that's wanted.
 pub(crate) fn saved_inside(
     checker: &mut crate::checker::Checker,
     ty: &Type,
     wanted: &dyn Fn(&Type) -> bool,
-    seen: &mut Vec<Type>,
+    seen: &mut HashSet<Type>,
 ) -> Option<Type> {
     if wanted(ty) {
         return Some(ty.clone());
@@ -449,10 +451,9 @@ pub(crate) fn saved_inside(
             let found = checker.program.method(name, method);
             found.is_some_and(|(_, entry)| !entry.prelude && !entry.def.span.in_prelude())
         });
-        if by_hand || seen.contains(ty) {
+        if by_hand || !seen.insert(ty.clone()) {
             return None;
         }
-        seen.push(ty.clone());
         let given = checker.program.type_args(ty);
         for (case, field) in crate::saving::saved_fields(&checker.program, name) {
             held.push(checker.field_type(name, case.as_deref(), &field).substitute(&given));

@@ -745,6 +745,42 @@ fn a_parallel_loop_or_sum_where_a_piece_fails_replays_the_pieces_it_ran() -> std
     replays_at_one_four_and_sixteen("pieces-failing-in-a-sum", PIECES_FAILING_IN_A_SUM, 5, 1)
 }
 
+/// Loops whose rounds `break`: ones that wait, a few each long, many short ones with a clock's reading
+/// in some, and a task's own.
+const ROUNDS_THAT_BREAK: &str = "from std.concurrent import Crashed
+
+def waiting(clock: Clock, stdout: Stdout):
+    for number in parallel(range(24)):
+        stdout.print(\"began\", number)
+        clock.sleep(1ms)
+        if number % 7 == 2: break
+        stdout.print(\"ended\", number)
+
+def short(clock: Clock, stdout: Stdout):
+    for number in parallel(range(5000)):
+        if number % 100 == 0:
+            clock.sleep(1ms)
+            stdout.print(\"at\", number)
+        if number == 1200: break
+
+def main(clock: Clock, stdout: Stdout) fails Crashed:
+    waiting(clock, stdout=stdout)
+    short(clock, stdout=stdout)
+    with launch(() => waiting(clock, stdout=stdout))?:
+        waiting(clock, stdout=stdout)
+";
+
+/// A `parallel` loop that a round ends by `break` replays the rounds it ran. Which others had begun
+/// by then depends on timing, so a replay began fewer or more, and stopped asking for what its
+/// recording didn't have. The recording says which didn't begin.
+#[test]
+fn a_parallel_loop_a_round_breaks_out_of_replays_the_rounds_it_ran() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    replays_at_one_four_and_sixteen("rounds-that-break", ROUNDS_THAT_BREAK, 4, 0)
+}
+
 const DRAWN_IN_A_TASK: &str = "from std.concurrent import Crashed
 
 def drawn(clock: Clock, entropy: Entropy) -> int:

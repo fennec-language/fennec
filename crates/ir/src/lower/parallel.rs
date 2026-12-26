@@ -397,7 +397,11 @@ impl Lowering<'_> {
     /// Makes what a loop's rounds say they broke out of it in.
     fn nothing_broke(&mut self, span: Span) {
         let broke = self.declare(BROKE, Type::List(Box::new(Type::Int)));
-        self.emit(InstKind::MakeList { dest: broke, items: vec![Operand::Int(0)] }, span);
+        // A replay's says to ask before every round, as its recording says which didn't start.
+        let none = self.temporary(Type::Int);
+        let name = "parallel.unbroken".to_owned();
+        self.emit(InstKind::Builtin { dest: Some(none), name, args: Vec::new(), changes: false }, span);
+        self.emit(InstKind::MakeList { dest: broke, items: vec![Operand::Local(none)] }, span);
         let args = vec![Operand::Local(broke)];
         self.emit(InstKind::Builtin { dest: None, name: OWN.to_owned(), args, changes: true }, span);
     }
@@ -1415,13 +1419,13 @@ impl Lowering<'_> {
     fn round_that_breaks(&mut self, body: &[Stmt], broke: LocalId, span: Span) -> Lowered<()> {
         let super::Loop { next, exit, depth } = *self.loops.last().ok_or("a round is in no loop")?;
         let told = self.temporary(Type::Bool);
-        let args = vec![Operand::Local(broke)];
+        let args = vec![Operand::Local(broke), Operand::Local(self.at()?)];
         let name = "parallel.stopped".to_owned();
-        self.emit(InstKind::Builtin { dest: Some(told), name, args: args.clone(), changes: false }, span);
+        self.emit(InstKind::Builtin { dest: Some(told), name, args, changes: false }, span);
         let (starts, stops) = (self.new_block(), self.new_block());
         self.finish(crate::Terminator::Branch { cond: Operand::Local(told), then: exit, otherwise: starts });
         self.current = stops;
-        let name = "parallel.stop".to_owned();
+        let (name, args) = ("parallel.stop".to_owned(), vec![Operand::Local(broke)]);
         self.emit(InstKind::Builtin { dest: None, name, args, changes: false }, span);
         self.finish(crate::Terminator::Jump(exit));
         self.current = starts;

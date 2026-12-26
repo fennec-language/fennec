@@ -3295,7 +3295,9 @@ fn find_path_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
     let steady = |operand: &Operand, known: &Analysis| match operand {
         // A number or a string written out: a list's position, or a dict's key.
         Operand::Int(_) | Operand::Str(_) => true,
-        Operand::Local(local) => known.writes.get(local.0).copied().unwrap_or(0) <= 1,
+        Operand::Local(local) => {
+            known.writes.get(local.0).copied().unwrap_or(0) <= 1 || known.given_back.contains(&local.0)
+        }
         _ => false,
     };
     // A lock's handle is a root only when the lock saves what it changes: the take asks its log.

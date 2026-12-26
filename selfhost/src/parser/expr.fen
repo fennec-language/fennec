@@ -147,15 +147,12 @@ extend Parser:
                 default = self.leaving()?
             elif self.at_punct(":"):
                 default = self.leaving_block(None)?
-            elif self.eat_keyword("as"):
-                failure = self.name("a name for the failure after `else as`")?
-                if not self.at_punct(":"):
-                    fail Diagnostic(
-                        message="`else as` needs a block",
-                        span=self.span(),
-                        help="write `else as failure:` and the block under it, which leaves",
-                    )
-                default = self.leaving_block(failure)?
+            elif self.at_keyword("as"):
+                fail Diagnostic(
+                    message="a failure is handled with `except why:`: `else` is for a value that's missing",
+                    span=self.prev_span().to(self.span()),
+                    help="write `except` for `else as`",
+                )
             else:
                 inner, made = self.expr_made()?
                 if made == .Conditional: fail mixed_else(inner)

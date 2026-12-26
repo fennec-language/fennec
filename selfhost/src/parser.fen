@@ -930,7 +930,8 @@ struct Parser:
                 len(args) == 1 and args[0].name in ["|", "shared", "->"] and not self.at_punct("->")
             ):
                 optional = self.eat_punct("?")
-                return copy(args[0], optional=optional, span=start.to(self.prev_span()))
+                ty = copy(args[0], optional=optional, span=start.to(self.prev_span()))
+                return self.more_optional(ty, start)
             # `(int, str) -> bool`: a function type, its return type last. One that can fail
             # says so, as in `(str) -> int fails ParseError`, which is written in as its own
             # `fails` type holding the return type and the errors.
@@ -962,7 +963,16 @@ struct Parser:
                 args.append(self.type_expr()?)
             _ = self.expect_punct("]")?
         optional = self.eat_punct("?")
-        return TypeExpr(name=name, args=args, optional=optional, span=start.to(self.prev_span()))
+        ty = TypeExpr(name=name, args=args, optional=optional, span=start.to(self.prev_span()))
+        return self.more_optional(ty, start)
+
+    ## `int??`: each `?` after an optional's is an optional of it, written as the `?` type around
+    ## it, as `|` and `->` are.
+    def more_optional(ref self, first: TypeExpr, start: Span) -> TypeExpr:
+        mut ty = first
+        while (ty.optional or ty.name == "?") and self.eat_punct("?"):
+            ty = TypeExpr(name="?", args=[ty], optional=False, span=start.to(self.prev_span()))
+        return ty
 
 ## The number a token is, when it can be an array's size in a type.
 ## Whether a word is a type's name, as `int` or `Circle`.

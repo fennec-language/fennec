@@ -43,6 +43,48 @@ struct File {
 /// What starts and ends a text of several lines.
 const TEXT_OF_LINES: &str = "\"\"\"";
 
+/// The text of several lines that's open after `line`, where `open` is the one open before it, by
+/// whether it's raw, as `r"""` starts one. A `"""` in a comment or in a text of one line, as in
+/// `"\"\"\""`, starts none.
+fn text_left_open(line: &str, open: Option<bool>) -> Option<bool> {
+    let mut rest = line;
+    if let Some(raw) = open {
+        let Some(after) = past(rest, TEXT_OF_LINES, raw) else { return open };
+        rest = after;
+    }
+    while let Some(at) = rest.find(['"', '#']) {
+        let (before, from) = rest.split_at(at);
+        let raw = before.ends_with('r');
+        rest = if let Some(text) = from.strip_prefix(TEXT_OF_LINES) {
+            let Some(after) = past(text, TEXT_OF_LINES, raw) else { return Some(raw) };
+            after
+        } else if let Some(text) = from.strip_prefix('"') {
+            past(text, "\"", raw)?
+        } else {
+            return None;
+        };
+    }
+    None
+}
+
+/// What's after the first `end` in `text`, one with a backslash before it passed over unless it's
+/// `raw`. None when there's none.
+fn past<'t>(text: &'t str, end: &str, raw: bool) -> Option<&'t str> {
+    let mut rest = text;
+    loop {
+        let at = rest.find(['"', '\\'])?;
+        let from = rest.get(at..)?;
+        if let Some(after) = from.strip_prefix(end) {
+            return Some(after);
+        }
+        let mut passed = from.chars();
+        if passed.next() == Some('\\') && !raw {
+            passed.next();
+        }
+        rest = passed.as_str();
+    }
+}
+
 impl Sources {
     pub fn new() -> Self {
         Sources::default()
@@ -251,9 +293,16 @@ impl Sources {
         let before = file.text.get(..at)?;
         let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
         let here = file.text.get(line_start..)?;
-        // Whether a line starts inside a text of several lines, whose own lines say nothing here.
-        let mut in_text = file.text.get(..line_start)?.matches(TEXT_OF_LINES).count() % 2 == 1;
-        let mut indent = if in_text { usize::MAX } else { here.len() - here.trim_start().len() };
+        // The lines above that don't start inside a text of several lines, whose own say nothing here.
+        let mut open = None;
+        let mut above = Vec::new();
+        for line in before.get(..line_start)?.lines() {
+            if open.is_none() {
+                above.push(line);
+            }
+            open = text_left_open(line, open);
+        }
+        let mut indent = if open.is_some() { usize::MAX } else { here.len() - here.trim_start().len() };
         let words = |text: &str| -> Option<String> {
             let name: String = text.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
             (!name.is_empty()).then_some(name)
@@ -283,12 +332,11 @@ impl Sources {
         if function.is_some() {
             indent = here.len() - here.trim_start().len();
         }
-        for line in before.get(..line_start)?.lines().rev() {
+        for line in above.into_iter().rev() {
             let written = line.trim_start();
-            in_text ^= line.matches(TEXT_OF_LINES).count() % 2 == 1;
             // A closing bracket ends what a line above it opened, as `) -> int:` does a `def` that
             // takes several lines, so it's that line that counts.
-            if in_text || written.is_empty() || written.starts_with(['#', ')', ']', '}']) {
+            if written.is_empty() || written.starts_with(['#', ')', ']', '}']) {
                 continue;
             }
             let this = line.len() - written.len();
@@ -305,7 +353,7 @@ impl Sources {
             match &function {
                 None => function = called(written),
                 Some(name) => {
-                    let owner = ["struct ", "extend ", "enum ", "error ", "shared struct "]
+                    let owner = ["struct ", "extend ", "enum ", "error ", "shared struct ", "shared "]
                         .iter()
                         .find_map(|word| written.strip_prefix(word))
                         .and_then(words);
@@ -651,12 +699,17 @@ mod tests {
         let given = "struct Turn:\n    right: int\n\n    def *(\n        self,\n        other: Turn,\n    ) -> Turn:\n        \
                      text = \"\"\"\nnone\ndef no():\n\"\"\"\n        return other\n\n    def [](self, at: int) -> int:\n        \
                      return at\n\ndef main(\n    stdout: Stdout,\n):\n    stdout.print(1)\n";
-        let mut programs = vec![given.to_owned()];
-        let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-        for entry in std::fs::read_dir(examples).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_some_and(|extension| extension == "fen") {
-                programs.push(std::fs::read_to_string(path).unwrap());
+        // A `"""` in a comment and in a text of one line starts no text of several.
+        let quotes = "# As `\"\"\"` starts.\ndef quote() -> str:\n    return \"\\\"\\\"\\\"\"\n\ndef raw() -> str:\n    \
+                      return r\"\\\" + f\"{names[\"a\"]}\" + \"\"\"\n    # \\\"\"\"\n    \"\"\"\n\ndef last() -> int:\n    return 1\n";
+        let mut programs = vec![given.to_owned(), quotes.to_owned()];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for folder in ["examples", "selfhost/src", "selfhost/src/parser", "crates/syntax/src/stdlib"] {
+            for entry in std::fs::read_dir(root.join(folder)).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_some_and(|extension| extension == "fen") {
+                    programs.push(std::fs::read_to_string(path).unwrap());
+                }
             }
         }
         let mut lines = 0;
@@ -691,7 +744,7 @@ mod tests {
                 }
             }
         }
-        assert!(lines > 3000, "only {lines} lines");
+        assert!(lines > 6000, "only {lines} lines");
     }
 
     /// Rendering against a program's files finds each line from an index of where lines start,

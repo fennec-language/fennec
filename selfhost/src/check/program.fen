@@ -309,6 +309,9 @@ struct Program:
         if name == "with" and len(written.args) == 1:
             lent = self.resolve_within(written.args[0], generics, depth)?
             return .Generic("with", [lent])
+        # `int??`: an optional of the optional it's written around.
+        if name == "?" and len(written.args) == 1:
+            return optional_type(self.resolve_within(written.args[0], generics, depth)?)
         # `shared Scores`: what it holds is any type. Written with nothing in its brackets, it's
         # `shared name = value`, which takes the value's type.
         if name == "shared" and len(written.args) == 1:

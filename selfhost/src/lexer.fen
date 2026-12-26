@@ -862,48 +862,63 @@ def duration(
                 help="write each unit once, the largest first, like `1h30min`",
             )
         previous = per
-        total += part_nanos(written, number=number, per=per, span=span)?
+        nanos = part_nanos(written, number=number, per=per, span=span)?
+        if nanos > LONGEST - total: fail too_long(written, span)
+        total += nanos
     return total
 
-## The nanoseconds in `number` of a unit `per` nanoseconds long.
+## The nanoseconds in `number` of a unit `per` nanoseconds long. Rust works them out in 128 bits,
+## which an int hasn't got: here the zeros a number ends with are taken off it first, and what's
+## still too big for an int is too long for a duration.
 def part_nanos(written: str, number: str, per: int, span: Span) -> int fails Diagnostic:
-    mut digits = 0
-    mut places = 0
-    mut exponent = ""
-    mut in_fraction = False
-    mut in_exponent = False
-    for c in number:
-        if in_exponent:
-            exponent += c
-        elif c == "e" or c == "E":
-            in_exponent = True
-        elif c == ".":
-            in_fraction = True
-        else:
-            digits = digits * 10 + c.code() - "0".code()
-            if in_fraction:
-                places += 1
-    mut shift = 0 - places
-    if exponent != "":
-        value = int.parse(exponent) except InvalidValue():
-            fail Diagnostic(
-                message=f"`{written}` is too long for a duration",
-                span=span,
-                help="a duration holds up to about 292 years of nanoseconds",
-            )
-        shift += value
-    mut nanos = digits * per
-    while shift > 0:
-        nanos *= 10
-        shift -= 1
-    mut ten = 1
-    while shift < 0:
-        ten *= 10
+    lowered = number.lower()
+    at = lowered.find("e") else len(lowered)
+    mantissa = lowered[:at]
+    dot = mantissa.find(".") else len(mantissa)
+    fraction = mantissa[dot + 1:]
+    mut digits = (mantissa[:dot] + fraction).lstrip("0")
+    mut shift = 0 - len(fraction)
+    if at < len(lowered):
+        exponent = int.parse(lowered[at + 1:]) except InvalidValue():
+            fail too_long(written, span)
+        if not -1000 < exponent < 1000: fail too_long(written, span)
+        shift += exponent
+    # Ten to a power past this one doesn't fit 128 bits.
+    if abs(shift) > 38: fail too_long(written, span)
+    whole = digits.rstrip("0")
+    shift += len(digits) - len(whole)
+    digits = whole
+    if digits == "": return 0
+    mut unit = per
+    while shift < 0 and unit % 10 == 0:
+        unit = unit // 10
         shift += 1
-    if nanos % ten != 0:
-        fail Diagnostic(
-            message=f"`{written}` isn't a whole number of nanoseconds",
-            span=span,
-            help="a duration counts whole nanoseconds: write fewer decimal places",
-        )
-    return nanos // ten
+    if len(digits) > 18: fail too_long(written, span) if shift >= 0 else not_whole(written, span)
+    count = int.parse(digits) except InvalidValue():
+        fail too_long(written, span)
+    if count > LONGEST // unit: fail too_long(written, span)
+    mut nanos = count * unit
+    for _ in range(shift):
+        if nanos > LONGEST // 10: fail too_long(written, span)
+        nanos *= 10
+    for _ in range(0 - shift):
+        if nanos % 10 != 0: fail not_whole(written, span)
+        nanos = nanos // 10
+    return nanos
+
+## The most nanoseconds a duration holds.
+LONGEST = 9_223_372_036_854_775_807
+
+def too_long(written: str, span: Span) -> Diagnostic:
+    return Diagnostic(
+        message=f"`{written}` is too long for a duration",
+        span=span,
+        help="a duration holds up to about 292 years of nanoseconds",
+    )
+
+def not_whole(written: str, span: Span) -> Diagnostic:
+    return Diagnostic(
+        message=f"`{written}` isn't a whole number of nanoseconds",
+        span=span,
+        help="a duration counts whole nanoseconds: write fewer decimal places",
+    )

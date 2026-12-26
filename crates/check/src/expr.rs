@@ -1162,11 +1162,7 @@ impl FnCx<'_> {
             && let (Some(name), Some(method)) = (left.method_owner(), op.method_name())
             && let Some((key, _)) = self.checker.program.method(name, method)
         {
-            // Which one a value that was refused was meant for can't be told, nor what it gives.
-            if right.has_refused() && self.has_others(&key) {
-                return Type::Unknown;
-            }
-            let key = self.operator_for(&left, key, &right);
+            let Some(key) = self.operator_for(&left, key, &right) else { return Type::Unknown };
             return self.call_operator(&left, &key, &right, spans.1);
         }
         if let Some(method) = op.method_name()

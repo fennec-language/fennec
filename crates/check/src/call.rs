@@ -922,35 +922,37 @@ impl FnCx<'_> {
         signature.returns
     }
 
-    /// A type's definitions of an operator after its first, `key`, each for another type on the right.
-    fn others_of(&self, key: &str) -> impl Iterator<Item = &String> {
-        let again = format!("{key}{}", crate::extend::OTHER_RIGHT);
-        let from = self.checker.program.functions.range(again.clone()..);
-        from.map(|(found, _)| found).take_while(move |found| found.starts_with(&again))
-    }
-
-    /// Whether a type defines the operator `key` again, for another type on the right.
-    pub(crate) fn has_others(&self, key: &str) -> bool {
-        self.others_of(key).next().is_some()
-    }
-
     /// Which of a type's definitions of an operator a use of it calls: the one defined for exactly
     /// the type on the right, when the type has one again for another, or else its first, `key`.
-    pub(crate) fn operator_for(&mut self, receiver: &Type, key: String, right: &Type) -> String {
-        let others: Vec<String> = self.others_of(&key).cloned().collect();
+    /// `None` when that's a value that was refused: which it was meant for can't be told, nor what
+    /// it would give.
+    pub(crate) fn operator_for(&mut self, receiver: &Type, key: String, right: &Type) -> Option<String> {
+        let again = format!("{key}{}", crate::extend::OTHER_RIGHT);
+        let others: Vec<String> = self
+            .checker
+            .program
+            .functions
+            .range(again.clone()..)
+            .map(|(found, _)| found)
+            .take_while(|found| found.starts_with(&again))
+            .cloned()
+            .collect();
         if others.is_empty() {
-            return key;
+            return Some(key);
         }
         let right = self.checker.settled(right);
+        if right.has_refused() {
+            return None;
+        }
         for each in std::iter::once(key.clone()).chain(others) {
             let takes = self
                 .method_signature(receiver, &each)
                 .and_then(|signature| signature.params.get(1).map(|param| param.ty.clone()));
             if takes.is_some_and(|takes| self.checker.settled(&takes) == right) {
-                return each;
+                return Some(each);
             }
         }
-        key
+        Some(key)
     }
 
     /// An operator on a value of a type parameter, from one of its interfaces, like `def +`

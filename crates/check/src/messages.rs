@@ -819,9 +819,9 @@ fn in_brackets<'t>(expected: &'t Type, given: &Type) -> Option<&'t Type> {
         },
         (Type::List(a), Type::List(b))
         | (Type::Set(a), Type::Set(b))
+        | (Type::Dict(_, a), Type::Dict(_, b))
         | (Type::Optional(a), Type::Optional(b)) => in_brackets(a, b),
         (Type::Optional(a), given) => in_brackets(a, given),
-        (Type::Dict(_, a), Type::Dict(_, b)) => in_brackets(a, b),
         _ => None,
     }
 }

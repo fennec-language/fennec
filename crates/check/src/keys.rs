@@ -8,7 +8,7 @@ use fennec_syntax::{Diagnostic, Span};
 
 use crate::checker::Checker;
 use crate::function::FnCx;
-use crate::program::TypeKind;
+use crate::program::{Program, TypeKind};
 use crate::types::Type;
 use crate::values::Handle;
 
@@ -20,7 +20,7 @@ pub(crate) fn check_no_optionals_held(cx: &mut FnCx<'_>, exprs: &BTreeMap<(u32, 
         return;
     }
     let found = exprs.iter().find_map(|((start, end), ty)| {
-        optional_held(&cx.checker.settled(ty), Span { start: *start, end: *end })
+        optional_held(&cx.checker.program, &cx.checker.settled(ty), Span { start: *start, end: *end })
     });
     if let Some(problem) = found {
         cx.error(problem);
@@ -28,9 +28,10 @@ pub(crate) fn check_no_optionals_held(cx: &mut FnCx<'_>, exprs: &BTreeMap<(u32, 
 }
 
 /// What's wrong with the first dict or set in a type that holds optionals.
-fn optional_held(ty: &Type, span: Span) -> Option<Diagnostic> {
-    crate::program::optional_inside(ty, span)
-        .or_else(|| ty.children().into_iter().find_map(|child| optional_held(child, span)))
+fn optional_held(program: &Program, ty: &Type, span: Span) -> Option<Diagnostic> {
+    program
+        .optional_inside(ty, span)
+        .or_else(|| ty.children().into_iter().find_map(|child| optional_held(program, child, span)))
 }
 
 /// Reports each dict or set in a function whose keys can't be keys.

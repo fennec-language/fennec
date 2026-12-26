@@ -324,36 +324,35 @@ impl Lowering<'_> {
         Ok(Operand::Local(self.make_closure(function, &Vec::new(), ty, expr.span)))
     }
 
+    /// A type as a value of it is held: a function named is its closure.
+    pub(super) fn as_closure(&self, ty: Type) -> Option<Type> {
+        match ty {
+            Type::Function(key) => self.context.arrow_of(&key),
+            held => Some(held),
+        }
+    }
+
     /// The type of a callee that's a value rather than a function by name.
     pub(super) fn closure_callee(&self, callee: &Expr) -> Option<Type> {
         let ty = match &callee.kind {
             // An optional closure known not to be `None` here is read as the closure, and so is a
             // union a `match` or an `is` narrowed to its function member.
             ExprKind::Name(name) => match self.lookup(name).map(|local| self.local_type(local)) {
-                Some(Type::Optional(_) | Type::Union(_)) => {
-                    self.closures_for_functions(&self.type_at(callee.span)?)?
-                }
+                Some(Type::Optional(_) | Type::Union(_)) => self.as_closure(self.type_at(callee.span)?)?,
                 Some(held) => held,
                 // One kept in a constant, as `DOUBLE: (int) -> int = item => item * 2`.
                 None if self.context.constants.contains_key(name.as_str()) => {
-                    match self.type_at(callee.span)? {
-                        Type::Function(key) => self.context.arrow_of(&key)?,
-                        held => held,
-                    }
+                    self.as_closure(self.type_at(callee.span)?)?
                 }
                 None => return None,
             },
-            // A function taken from a list or a dict, as `steps[0](5)`, or picked by a condition, as
-            // `(walk if tired else run)(5)`, is typed as the function it may be, which is called as
-            // a closure of its arrow's type.
-            ExprKind::Index { .. }
-            | ExprKind::Cond { .. }
-            | ExprKind::Else { .. }
-            | ExprKind::Match { .. } => match self.type_at(callee.span)? {
-                Type::Function(key) => self.context.arrow_of(&key)?,
-                held => held,
-            },
-            _ => self.type_at(callee.span)?,
+            // One named through what declares it, as `tools.walk(5)`, is called by name, and a field
+            // that holds one is a closure.
+            ExprKind::Attr { .. } => self.type_at(callee.span)?,
+            // A function taken from a list or a dict, as `steps[0](5)`, picked by a condition, as
+            // `(walk if tired else run)(5)`, or given back by a call, as `make()(5)`, is typed as
+            // the function it may be, which is called as a closure of its arrow's type.
+            _ => self.as_closure(self.type_at(callee.span)?)?,
         };
         matches!(ty, Type::Arrow(..)).then_some(ty)
     }

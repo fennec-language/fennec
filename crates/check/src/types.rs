@@ -580,7 +580,11 @@ impl Type {
                 args.push(ret.written(span)?);
                 plain("->", args)
             }
-            // A generator that can fail has no written form: only its function's `fails` says so.
+            // A generator that can fail has no written form in a program, where only its function's
+            // `fails` says so. A generic `with` source's copy for one names its type all the same.
+            Type::Iterator(item, Some(failure)) if !crate::gone::written_by_hand(span) => {
+                plain("Iterator", vec![item.written(span)?, failure.written(span)?])
+            }
             Type::Unknown | Type::Function(_) | Type::Var(_) | Type::Iterator(_, Some(_)) => return None,
         })
     }

@@ -109,10 +109,16 @@ fn leaves_open(signature: &Signature) -> bool {
 }
 
 impl Context<'_> {
-    /// A type with its parameters filled in, and each generic type as its copy.
+    /// A type with its parameters filled in, and each generic type as its copy. A function named
+    /// inside it, as in `(add, 4)`'s, is the closure it's held as there. One that's the whole
+    /// type stays what's named.
     pub(super) fn concrete(&self, ty: &Type, subst: &Subst) -> Type {
-        let whole = |item: &Type| Box::new(self.concrete(item, subst));
-        let inner = |item: &Type| Box::new(nothing_as_none(self.concrete(item, subst)));
+        let held = |item: &Type| match item {
+            Type::Function(key) => self.arrow_of(key).unwrap_or_else(|| item.clone()),
+            item => self.concrete(item, subst),
+        };
+        let whole = |item: &Type| Box::new(held(item));
+        let inner = |item: &Type| Box::new(nothing_as_none(held(item)));
         match ty {
             Type::Param(name) => subst.get(name).cloned().unwrap_or_else(|| ty.clone()),
             Type::List(item) => Type::List(inner(item)),
@@ -123,7 +129,7 @@ impl Context<'_> {
             Type::Set(item) => Type::Set(inner(item)),
             // As the checker has it, an optional of an optional stays one: `V?` with `V` a `str?`
             // is a `str??`, which tells "nothing there" from "a `None` there".
-            Type::Optional(item) => match nothing_as_none(self.concrete(item, subst)) {
+            Type::Optional(item) => match *inner(item) {
                 held @ (Type::None | Type::Unknown) => held,
                 held => Type::Optional(Box::new(held)),
             },
@@ -139,9 +145,7 @@ impl Context<'_> {
             Type::Tuple(items) => Type::Tuple(items.iter().map(|item| *inner(item)).collect()),
             // A generic type among a union's members, like `Secret[str]` in `str | Secret[str]`, is
             // its copy, as anywhere else.
-            Type::Union(members) => {
-                Type::Union(members.iter().map(|member| self.concrete(member, subst)).collect())
-            }
+            Type::Union(members) => Type::Union(members.iter().map(held).collect()),
             Type::Arrow(params, returns) => {
                 Type::Arrow(params.iter().map(|param| *inner(param)).collect(), whole(returns))
             }

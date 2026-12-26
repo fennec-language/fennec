@@ -676,9 +676,12 @@ impl Program {
         Ok(Type::Generic(name.to_owned(), vec![inner]))
     }
 
-    /// How many types in brackets a type takes, when `given` are written.
-    fn wanted_args(&self, name: &str, given: usize) -> usize {
+    /// How many types in brackets a type takes, as it's written.
+    fn wanted_args(&self, name: &str, written: &TypeExpr) -> usize {
+        let given = written.args.len();
         match name {
+            // A lowering names what a generator can fail with after its items.
+            "Iterator" if !crate::gone::written_by_hand(written.span) => given.clamp(1, 2),
             "->" => given.max(1),
             "list" | "set" | "SoaList" | "Id" | "Table" | "Iterator" => 1,
             "dict" | "Result" | "array" => 2,
@@ -768,13 +771,7 @@ impl Program {
                 unknown
             });
         }
-        // A lowering names what a generator can fail with after its items.
-        let can_fail =
-            name == "Iterator" && written.args.len() == 2 && !crate::gone::written_by_hand(written.span);
-        let wanted = match self.wanted_args(name, written.args.len()) {
-            _ if parameter => 0,
-            wanted => wanted + usize::from(can_fail),
-        };
+        let wanted = if parameter { 0 } else { self.wanted_args(name, written) };
         if written.args.len() != wanted {
             return Err(wrong_type_args(written, wanted));
         }
@@ -793,7 +790,7 @@ impl Program {
             "nothing" => Type::Unit,
             "list" | "SoaList" => Type::List(arg()),
             "array" => Type::Array(arg(), array_size(written)?),
-            "Iterator" => Type::Iterator(arg(), can_fail.then(&mut arg)),
+            "Iterator" => Type::Iterator(arg(), (wanted == 2).then(&mut arg)),
             "set" => Type::Set(arg()),
             "dict" => Type::Dict(arg(), arg()),
             "Result" => self.result_written(written, arg(), arg())?,

@@ -1,0 +1,70 @@
+## Two places of one locked value given to one call, a dict's item among them. Each is changed where
+## it is, and what a call changed goes back as it was when it fails.
+
+error Late:
+    at: int
+
+struct Unit:
+    tags: list[int]
+
+struct World:
+    log: list[int]
+    scores: dict[str, list[int]]
+    units: list[Unit]
+    maybe: list[int]?
+
+def numbers(first: int) -> list[int]:
+    return [first + at for at in range(40)]
+
+def both(ref left: list[int], ref right: list[int], at: int):
+    left.append(at)
+    right[at % 40] += left[0]
+
+## Changes both, then fails on the last.
+def late(ref left: list[int], ref right: list[int], at: int) fails Late:
+    left[0] = at
+    right.append(at)
+    if at == 19: fail Late(at)
+    right[1] = at
+
+def rounds(held: shared World):
+    lock held as ref world:
+        for at in range(20):
+            both(ref world.log, ref world.scores["ann"], at)
+            both(ref world.scores["ann"], ref world.log, at)
+            both(ref world.units[at % 2].tags, ref world.scores["bob"], at)
+            both(ref world.scores["bob"], ref world.units[at % 2].tags, at)
+            if world.maybe is None: continue
+            both(ref world.maybe, ref world.scores["ann"], at)
+            if world.maybe is None: continue
+            both(ref world.scores["ann"], ref world.maybe, at)
+
+## The last call fails, so the lock puts back what all twenty changed.
+def failing(held: shared World) fails Late:
+    lock held as ref world:
+        for at in range(20):
+            late(ref world.log, ref world.scores["ann"], at)?
+            late(ref world.scores["bob"], ref world.units[at % 2].tags, at)?
+
+def total(world: World) -> list[int]:
+    return [
+        sum(world.log),
+        sum(world.scores["ann"]),
+        sum(world.scores["bob"]),
+        sum(sum(unit.tags) for unit in world.units),
+        sum(world.maybe) if world.maybe is not None else 0,
+    ]
+
+def main(stdout: Stdout):
+    shared held = World(
+        log=numbers(1),
+        scores={"ann": numbers(2), "bob": numbers(3)},
+        units=[Unit(tags=numbers(4)), Unit(tags=numbers(5))],
+        maybe=numbers(6),
+    )
+    rounds(held)
+    lock held as world:
+        stdout.print(total(world))
+    failing(held) except Late(at): stdout.print("late", at)
+    lock held as world:
+        stdout.print(total(world))

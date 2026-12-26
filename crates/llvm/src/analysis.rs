@@ -3042,6 +3042,11 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
                         // An item of something else: given this one, that needs an owner of its own.
                         InstKind::SetIndex { object, path, value, .. }
                             if *object != nearest && path.is_empty() && *value != Operand::Local(dest) => {}
+                        // Another place put back in what holds this one, as `held.value.log` is before
+                        // `held.value.by[key]` after a call given both.
+                        other if writes_beside(other, &homes, &home, dest) => {}
+                        // An optional's own value wrapped again, to be put back as those are.
+                        wrapped @ InstKind::MakeSome { .. } if !reads_local(wrapped, dest) => {}
                         other if is_quiet(other) => {}
                         _ => break,
                     }
@@ -3100,6 +3105,24 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
             }
         }
     }
+}
+
+/// Whether an instruction writes a field, or an item in one, that parts from the way to an item taken
+/// out: neither holds the other. `homes` are the ways to what holds the item, from each local on it.
+fn writes_beside(inst: &InstKind, homes: &[(LocalId, Vec<String>)], held: &[LocalId], item: LocalId) -> bool {
+    let (object, path, given) = match inst {
+        InstKind::SetField { object, path, value } => (object, path, [value, value]),
+        InstKind::SetIndex { object, path, index, value } => (object, path, [index, value]),
+        _ => return false,
+    };
+    let on_the_way = |local: &LocalId| *local == item || held.contains(local);
+    let parts = homes
+        .iter()
+        .any(|(at, along)| at == object && along.iter().zip(path).any(|(ours, theirs)| ours != theirs));
+    // A list's struct is read out, given its field and put back, as `units[0]` is for its `tags`.
+    let read_out = matches!(inst, InstKind::SetField { .. }) && !on_the_way(object);
+    (parts || read_out)
+        && given.into_iter().all(|given| !matches!(given, Operand::Local(local) if on_the_way(local)))
 }
 
 /// Whether an instruction stores one of these, or a copy that's the same value, inside something:
@@ -3315,11 +3338,14 @@ fn puts_another_back(function: &Function, place: &ChangedPlace, inst: &InstKind,
 /// function's places, so [`puts_another_back`] can't know it.
 fn writes_another_field(place: &ChangedPlace, inst: &InstKind) -> bool {
     let InstKind::SetIndex { object, path, index, value } = inst else { return false };
-    let (Some(PlaceStep::Field(ours)), Some(theirs)) = (place.steps.first(), path.first()) else {
-        return false;
-    };
+    // In a `lock` both ways start at the handle's `value`, so the fields are compared where they part.
+    let along = place.steps.iter().zip(path);
+    let mut parts = along.map_while(|(ours, theirs)| match ours {
+        PlaceStep::Field(ours) => Some(ours != theirs),
+        _ => None,
+    });
     let root = Operand::Local(place.root);
-    *object == place.root && ours != theirs && *index != root && *value != root
+    parts.any(|parts| parts) && *object == place.root && *index != root && *value != root
 }
 
 /// Whether two places of one root lie in two fields of one struct or of two in the same list, as
@@ -7091,6 +7117,31 @@ mod tests {
         assert!(!part_ways(&[field("units"), item(0)], &[field("units"), PlaceStep::Inside, field("tags")]));
     }
 
+    /// What's written beside an item taken out parts from its way at a field, or is a struct of its own
+    /// given one. Writing what holds the item, the item's own list or a field of the item isn't.
+    #[test]
+    fn a_write_beside_an_item_taken_out_parts_from_its_way() {
+        let names = |along: &[&str]| along.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        // `held.value.by[key]`: the handle is 0, its value 1, the dict 2 and the item 3.
+        let homes = [(LocalId(1), names(&["by"])), (LocalId(0), names(&["value", "by"]))];
+        let held = [LocalId(1), LocalId(0), LocalId(2)];
+        let beside = |object: usize, along: &[&str], value: usize| {
+            let (object, value) = (LocalId(object), Operand::Local(LocalId(value)));
+            let field = InstKind::SetField { object, path: names(along), value: value.clone() };
+            let item = InstKind::SetIndex { object, path: names(along), index: Operand::Int(0), value };
+            [field, item].map(|inst| writes_beside(&inst, &homes, &held, LocalId(3)))
+        };
+        assert_eq!(beside(0, &["value", "log"], 5), [true, true]);
+        assert_eq!(beside(1, &["log"], 5), [true, true]);
+        assert_eq!(beside(6, &["tags"], 5), [true, false]);
+        for (object, along) in [(0, &["value", "by"][..]), (0, &["value"]), (1, &["by"]), (3, &["tags"])] {
+            assert_eq!(beside(object, along, 5), [false, false], "{object} {along:?}");
+        }
+        for stored in [0, 1, 2, 3] {
+            assert_eq!(beside(0, &["value", "log"], stored), [false, false], "{stored}");
+        }
+    }
+
     /// An item put in another field of the root leaves a place alone, and one put in its own field, in
     /// another struct or holding the root itself doesn't.
     #[test]
@@ -7114,6 +7165,20 @@ mod tests {
         assert!(put(0, "scores", [2, 3]));
         assert!(!put(0, "log", [2, 3]) && !put(4, "scores", [2, 3]));
         assert!(!put(0, "scores", [0, 3]) && !put(0, "scores", [2, 0]));
+        // In a `lock` both start at the handle's `value`, and part after it.
+        let steps = ["value", "log"].map(|name| PlaceStep::Field(name.to_owned())).to_vec();
+        let locked = ChangedPlace { steps, ..place };
+        let put = |along: &[&str]| {
+            let inst = InstKind::SetIndex {
+                object: LocalId(0),
+                path: along.iter().map(|name| (*name).to_owned()).collect(),
+                index: Operand::Local(LocalId(2)),
+                value: Operand::Local(LocalId(3)),
+            };
+            writes_another_field(&locked, &inst)
+        };
+        assert!(put(&["value", "scores"]));
+        assert!(!put(&["value", "log"]) && !put(&["value"]) && !put(&["value", "log", "rows"]));
     }
 
     /// An item or a place is noted as taken out only for a local with one write, whatever the

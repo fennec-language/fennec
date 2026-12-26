@@ -3902,3 +3902,23 @@ fn two_places_of_one_struct_change_where_they_are_in_one_call() -> std::io::Resu
     assert_eq!(count(&counts, "copies"), Some(0), "{counts}");
     Ok(())
 }
+
+/// So do calls made in the `lock` itself, a dict's item among the places: every way starts at the
+/// handle's `value`, which looked like one field, so one list was copied whole at each call, 199 in
+/// all. What's copied is each list a lock changes, once: six in the first, five in the second, which
+/// fails and puts them back.
+#[test]
+fn two_places_of_a_locked_struct_change_where_they_are_in_one_call() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = include_str!("../fixtures/two_places_changed_in_a_lock.fen");
+    prints_holding_nothing(
+        "two_places_changed_in_a_lock",
+        source,
+        include_str!("../fixtures/two_places_changed_in_a_lock.out"),
+    )?;
+    let counts = counts_of("two_places_in_a_lock_copies", source)?;
+    assert_eq!(count(&counts, "copies"), Some(11), "{counts}");
+    Ok(())
+}

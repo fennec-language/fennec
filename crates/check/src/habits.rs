@@ -117,9 +117,16 @@ const ON_STD_TYPES: &[(&str, &[&str], &str)] = &[
 const ENTROPY_SEEDS: &str =
     "make a generator from it, as `mut rng = Random(entropy.seed())`, after `from std.random import Random`";
 
+/// How `Args` is read, for a field or method it hasn't got: it has only `program`.
+const READING_ARGS: &str =
+    "`args[0]` is the first the program was given, `len(args)` is how many, and `list(args)` holds them all";
+
 /// `method_help`, for a type std declares.
 pub(crate) fn std_type_help(ty: &Type, method: &str) -> Option<&'static str> {
     let named = ty.type_name()?;
+    if named == "Args" {
+        return Some(READING_ARGS);
+    }
     ON_STD_TYPES
         .iter()
         .find(|(owner, names, _)| *owner == named && names.contains(&method))

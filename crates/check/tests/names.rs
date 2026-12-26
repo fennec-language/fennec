@@ -1275,6 +1275,7 @@ fn a_mistake_from_another_language_says_what_to_write() {
 fn a_mistake_with_a_type_of_stds_says_what_reads_it() {
     let unit = "write its unit after the number, as `2s` or `500ms`, or for one worked out `1s * count`";
     let bool_added = "a bool isn't a number: write `int(ready)`, which is 1 or 0";
+    let args = "`args[0]` is the first the program was given, `len(args)` is how many, and `list(args)` holds them all";
     let seeds = "make a generator from it, as `mut rng = Random(entropy.seed())`, after `from std.random import Random`";
     for (body, help) in [
         ("clock.sleep(1)", unit),
@@ -1286,6 +1287,14 @@ fn a_mistake_with_a_type_of_stds_says_what_reads_it() {
             "read a variable with `env.get(\"HOME\")`, which gives `None` where it isn't set",
         ),
         ("for line in stdin: stdout.print(line)", "loop over `stdin.lines()`"),
+        ("stdout.print(args.get(0))", args),
+        ("stdout.print(args.first)", args),
+        ("stdout.print(args[1:])", "make a list of it first, as `list(args)[1:]`"),
+        ("stdout.print(\"-q\" in args)", "make a list of it first, as `\"--quiet\" in list(args)`"),
+        (
+            "one, two = args\n    stdout.print(one, two)",
+            "a program can be given any number, so look at `len(args)` first, then write `first = args[0]`",
+        ),
         ("stdout.print(entropy.randint(1, 6))", seeds),
         ("stdout.print(job[\"id\"])", "read a field as `job.id`"),
         ("stdout.print(job[0])", "define `def [](self, index: ...)` to index it"),
@@ -1315,7 +1324,7 @@ fn a_mistake_with_a_type_of_stds_says_what_reads_it() {
             "from std import json\n\nstruct Job:\n    id: int\n\nstruct Held:\n    work: () -> int\n\n\
              def made[T]() -> list[T]:\n    return list[T]()\n\ndef take(data: bytes) -> int:\n    return len(data)\n\n\
              def told(text: str) -> int:\n    return len(text)\n\n\
-             def main(stdout: Stdout, clock: Clock, env: Env, stdin: Stdin, entropy: Entropy):\n    \
+             def main(args: Args, stdout: Stdout, clock: Clock, env: Env, stdin: Stdin, entropy: Entropy):\n    \
              job = Job(1)\n    {body}\n    _ = job\n"
         );
         assert!(helps(&program).iter().any(|said| said == help), "{body}: {:?}", helps(&program));

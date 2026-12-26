@@ -406,7 +406,9 @@ impl FnCx<'_> {
         }
         let ty = self.checker.with_function_types(&ty);
         if let Some(problem) = self.checker.program.optional_inside(&self.checker.settled(&ty), expr.span) {
+            // What it goes in would only say that it's no dict of what can't be missing.
             self.error(problem);
+            return Type::Unknown;
         }
         ty
     }
@@ -1421,8 +1423,12 @@ impl FnCx<'_> {
             }
             other => {
                 let message = format!("`in` looks inside a collection, but this is {}", a(other));
-                let help =
-                    "look in a list, set, dict or str, as `x in [1, 2]`, or compare one value with `==`";
+                let help = match other {
+                    Type::Named(name) if name == "Args" => {
+                        "make a list of it first, as `\"--quiet\" in list(args)`"
+                    }
+                    _ => "look in a list, set, dict or str, as `x in [1, 2]`, or compare one value with `==`",
+                };
                 self.error(Diagnostic::new(message, span).with_help(help));
                 return;
             }
@@ -1897,6 +1903,7 @@ impl FnCx<'_> {
             let holds = matches!(ty, Type::Str | Type::LiteralStr) || ty.is_collection();
             match name {
                 "length" | "size" | "len" | "count" if holds => "write `len(x)`".to_owned(),
+                _ if let Some(help) = crate::habits::std_type_help(ty, name) => help.to_owned(),
                 _ => format!("take `.{name}` off: {} has no fields", describe(ty)),
             }
         };

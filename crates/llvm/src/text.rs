@@ -1032,7 +1032,7 @@ impl Emit<'_, '_, '_> {
             (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
         self.line(&format!("{length} = load i64, ptr {length_at}"));
         self.line(&format!("{old_chars} = load i64, ptr {chars_at}"));
-        self.line(&format!("{room} = load i64, ptr {room_at}"));
+        self.text_room(&room, &room_at);
         self.line(&format!("{total} = add nuw i64 {length}, {bytes}"));
         self.line(&format!("{fits} = icmp ule i64 {total}, {room}"));
         let (alone, quick) = (self.alone(&block), self.temp());
@@ -1360,7 +1360,7 @@ impl Emit<'_, '_, '_> {
         let (length, room, total, past, fits, ready) =
             (self.temp(), self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
         self.line(&format!("{length} = load i64, ptr {length_at}{HEADER_ACCESS}"));
-        self.line(&format!("{room} = load i64, ptr {room_at}{HEADER_ACCESS}"));
+        self.text_room(&room, &room_at);
         self.line(&format!("{total} = add nuw nsw i64 {length}, {added}"));
         // Every header goes in whole, so there's room for one past the end.
         self.line(&format!("{past} = add nuw nsw i64 {total}, 24"));
@@ -1472,6 +1472,15 @@ impl Emit<'_, '_, '_> {
         Ok(text)
     }
 
+    /// Loads how many bytes a string's block has room for into `room`, from the words it says at
+    /// `room_at`.
+    pub(crate) fn text_room(&mut self, room: &str, room_at: &str) {
+        let (words, wide) = (self.temp(), self.temp());
+        self.line(&format!("{words} = load i32, ptr {room_at}{HEADER_ACCESS}"));
+        self.line(&format!("{wide} = zext i32 {words} to i64"));
+        self.line(&format!("{room} = shl nuw nsw i64 {wide}, 3"));
+    }
+
     /// `text += more`, taking over `text`'s owner: in place when nothing else holds it and it
     /// has room, which needs no call, or by the runtime, which may make a bigger block.
     pub(crate) fn append_text(&mut self, text: &str, more: &str) -> String {
@@ -1501,7 +1510,7 @@ impl Emit<'_, '_, '_> {
             None => self.line(&format!("{more_length} = load i64, ptr {more_length_at}{header}")),
         }
         self.line(&format!("{total} = add i64 {length}, {more_length}"));
-        self.line(&format!("{room} = load i64, ptr {room_at}{header}"));
+        self.text_room(&room, &room_at);
         self.line(&format!("{fits} = icmp ule i64 {total}, {room}"));
         self.line(&format!("{quick} = and i1 {alone}, {fits}"));
         let (in_place, grow, joined) = (self.label("in_place"), self.label("grow"), self.label("appended"));

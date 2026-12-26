@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 
 use fennec_syntax::BinOp;
 
-use crate::emit::Emit;
+use crate::emit::{Emit, HEADER_ACCESS};
 use crate::kinds::Kind;
 use crate::text::Room;
 
@@ -894,16 +894,49 @@ impl Emit<'_, '_, '_> {
     /// quick read and little else, and LLVM can write a small function that reads a character into
     /// its callers. It keeps its caller's registers, so reading ASCII in a loop pays nothing for it.
     fn char_elsewhere_helper(&mut self) {
+        use fennec_rt::embed::layout::{TEXT, TEXT_BYTES, TEXT_CHARS};
         self.char_index_helper();
         self.declare("declare i64 @fennec_str_index_char(i64, i64, i64, i64, i64, i64) nounwind");
+        // Text that's all ASCII is one run from its start, made here before anything's called, as a
+        // text read while it grows, or from its end, comes here each time. With threads its counts
+        // are asked before this is called, so it never needs a run.
+        let all_ascii = if self.module.threads {
+            String::new()
+        } else {
+            let keep = Self::keep_run(["0", "0", "%whole"]);
+            format!(
+                "  %text = inttoptr i64 %a to ptr
+  %bytes_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_BYTES}
+  %bytes = load i64, ptr %bytes_at
+  %chars_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CHARS}
+  %chars = load i64, ptr %chars_at
+  %negative = icmp slt i64 %at, 0
+  %from_end = add i64 %at, %chars
+  %char = select i1 %negative, i64 %from_end, i64 %at
+  %inside = icmp ult i64 %char, %chars
+  %all_ascii = icmp eq i64 %bytes, %chars
+  %its_byte = and i1 %all_ascii, %inside
+  br i1 %its_byte, label %every, label %mixed
+every:
+  %whole = call i64 @llvm.umin.i64(i64 %chars, i64 {})
+{keep}  %body = getelementptr inbounds i8, ptr %text, i64 {TEXT}
+  %byte_at = getelementptr inbounds i8, ptr %body, i64 %char
+  %byte = load i8, ptr %byte_at
+  %wide = zext i8 %byte to i64
+  ret i64 %wide
+mixed:
+",
+                u32::MAX
+            )
+        };
         self.module.add_helper(
             "fen_char_elsewhere",
-            "define internal preserve_mostcc i64 @fen_char_elsewhere(i64 %a, i64 %b, i64 %c, i64 %at, i64 %from, i64 %to) #0 noinline {
+            format!("define internal preserve_mostcc i64 @fen_char_elsewhere(i64 %a, i64 %b, i64 %c, i64 %at, i64 %from, i64 %to) #0 noinline {{
 entry:
   %in_block = icmp sge i64 %c, 0
   br i1 %in_block, label %walk, label %runtime
 walk:
-  %walked = call preserve_mostcc i64 @fen_char_index(i64 %a, i64 %b, i64 %c, i64 %at)
+{all_ascii}  %walked = call preserve_mostcc i64 @fen_char_index(i64 %a, i64 %b, i64 %c, i64 %at)
   %found = icmp sge i64 %walked, 0
   br i1 %found, label %there, label %runtime
 there:
@@ -911,10 +944,9 @@ there:
 runtime:
   %said = call i64 @fennec_str_index_char(i64 %a, i64 %b, i64 %c, i64 %at, i64 %from, i64 %to)
   ret i64 %said
-}
+}}
 
-"
-            .to_owned(),
+"),
         );
     }
 
@@ -1082,7 +1114,7 @@ more:
         let (length, room, total, fits, ok, quick) =
             (self.temp(), self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
         self.line(&format!("{length} = load i64, ptr {length_at}"));
-        self.line(&format!("{room} = load i64, ptr {room_at}"));
+        self.text_room(&room, &room_at);
         self.line(&format!("{total} = add i64 {length}, {more_length}"));
         self.line(&format!("{fits} = icmp ule i64 {total}, {room}"));
         self.line(&format!("{ok} = and i1 {alone}, {fits}"));
@@ -1229,7 +1261,7 @@ more:
         header
     }
 
-    /// The lines that take a string block's cursor apart, for a helper with the block in `%text`:
+    /// The lines that read where a string block's run is, for a helper with the block in `%text`:
     /// `%run` is the character its run starts at, `%length` how many characters the run has, and
     /// `%wider` how many more bytes than characters come before it (see `layout::TEXT_CURSOR`).
     /// In a build that checks proofs, they check the run is inside the text too: the helpers read
@@ -1237,20 +1269,36 @@ more:
     /// of a block keeps it right.
     fn cursor_read(&mut self) -> String {
         use fennec_rt::embed::layout::{
-            CURSOR_LENGTH_BITS, CURSOR_WIDER_BITS, TEXT_BYTES, TEXT_CHARS, TEXT_CURSOR,
+            CURSOR_LENGTH_BITS, CURSOR_WIDER_BITS, TEXT_BYTES, TEXT_CHARS, TEXT_CURSOR, TEXT_RUN,
+            TEXT_RUN_LENGTH, TEXT_WIDER,
         };
-        let taken = format!(
-            "  %cursor_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CURSOR}
+        let taken = if self.module.threads {
+            format!(
+                "  %cursor_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CURSOR}
   %cursor = load atomic i64, ptr %cursor_at monotonic, align 8
   %run = lshr i64 %cursor, {}
   %length = and i64 %cursor, {}
   %wider_high = lshr i64 %cursor, {CURSOR_LENGTH_BITS}
   %wider = and i64 %wider_high, {}
 ",
-            CURSOR_LENGTH_BITS + CURSOR_WIDER_BITS,
-            (1_i64 << CURSOR_LENGTH_BITS) - 1,
-            (1_i64 << CURSOR_WIDER_BITS) - 1,
-        );
+                CURSOR_LENGTH_BITS + CURSOR_WIDER_BITS,
+                (1_i64 << CURSOR_LENGTH_BITS) - 1,
+                (1_i64 << CURSOR_WIDER_BITS) - 1,
+            )
+        } else {
+            format!(
+                "  %run_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_RUN}
+  %run_short = load i32, ptr %run_at{HEADER_ACCESS}
+  %run = zext i32 %run_short to i64
+  %wider_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_WIDER}
+  %wider_short = load i32, ptr %wider_at{HEADER_ACCESS}
+  %wider = zext i32 %wider_short to i64
+  %length_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_RUN_LENGTH}
+  %length_short = load i32, ptr %length_at{HEADER_ACCESS}
+  %length = zext i32 %length_short to i64
+"
+            )
+        };
         if !self.checks_proofs() {
             return taken;
         }
@@ -1284,7 +1332,7 @@ more:
 entry:
 {cursor}  %into = sub i64 %at, %run
   %kept = icmp ult i64 %into, %length
-  br i1 %kept, label %inside, label %outside
+  br i1 %kept, label %inside, label %outside, !prof !8
 inside:
   %body = getelementptr inbounds i8, ptr %text, i64 {TEXT}
   %place = add nuw nsw i64 %at, %wider
@@ -1433,17 +1481,53 @@ done:
         );
     }
 
+    /// The lines that set the fields of a string block's run, in a program with one thread, for a
+    /// helper with the block in `%text`: the character it starts at, how many more bytes than
+    /// characters come before it, and how many characters it has.
+    fn keep_run([char, wider, length]: [&str; 3]) -> String {
+        use fennec_rt::embed::layout::{TEXT_RUN, TEXT_RUN_LENGTH, TEXT_WIDER};
+        format!(
+            "  %run_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_RUN}
+  %run_field = trunc i64 {char} to i32
+  store i32 %run_field, ptr %run_at{HEADER_ACCESS}
+  %wider_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_WIDER}
+  %wider_field = trunc i64 {wider} to i32
+  store i32 %wider_field, ptr %wider_at{HEADER_ACCESS}
+  %length_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_RUN_LENGTH}
+  %length_field = trunc i64 {length} to i32
+  store i32 %length_field, ptr %length_at{HEADER_ACCESS}
+"
+        )
+    }
+
     /// Defines `@fen_char_run(text, char, place)`, which sets a block's cursor to the run of ASCII
-    /// that starts at a character, given where its bytes are: as many characters as the cursor has
-    /// bits to count, or none. It reads whole words, which a block's text always has, and what's in
+    /// that starts at a character, given where its bytes are: as many characters as a run may have,
+    /// or none. It reads whole words, which a block's text always has, and what's in
     /// the last one past the text only makes the run shorter. A text too long for the cursor to say
     /// where the run is keeps the one it had.
     fn char_run_helper(&mut self) {
         use fennec_rt::embed::layout::{
-            CURSOR_LENGTH_BITS, CURSOR_WIDER_BITS, TEXT, TEXT_BYTES, TEXT_CURSOR,
+            CURSOR_LENGTH_BITS, CURSOR_WIDER_BITS, LONGEST_RUN, TEXT, TEXT_BYTES, TEXT_CURSOR,
         };
-        let longest = (1_i64 << CURSOR_LENGTH_BITS) - 1;
-        let run_at = CURSOR_LENGTH_BITS + CURSOR_WIDER_BITS;
+        let in_one_word = CURSOR_LENGTH_BITS + CURSOR_WIDER_BITS;
+        let (longest, char_bits, wider_bits) = if self.module.threads {
+            ((1_i64 << CURSOR_LENGTH_BITS) - 1, 64 - in_one_word, CURSOR_WIDER_BITS)
+        } else {
+            (LONGEST_RUN, 32, 32)
+        };
+        let keep = if self.module.threads {
+            format!(
+                "  %run_high = shl i64 %char, {in_one_word}
+  %wider_high = shl i64 %wider, {CURSOR_LENGTH_BITS}
+  %where = or i64 %run_high, %wider_high
+  %cursor = or i64 %where, %length
+  %cursor_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CURSOR}
+  store atomic i64 %cursor, ptr %cursor_at monotonic, align 8
+"
+            )
+        } else {
+            Self::keep_run(["%char", "%wider", "%length"])
+        };
         self.declare("declare i64 @llvm.cttz.i64(i64, i1)");
         self.declare("declare i64 @llvm.umin.i64(i64, i64)");
         self.module.add_helper(
@@ -1492,26 +1576,22 @@ keep:
   %end = phi i64 [ %limit, %next ], [ %wide_place, %found ]
   %clipped = call i64 @llvm.umin.i64(i64 %end, i64 %limit)
   %length = sub i64 %clipped, %place
-  %run_high = shl i64 %char, {run_at}
-  %wider_high = shl i64 %wider, {CURSOR_LENGTH_BITS}
-  %where = or i64 %run_high, %wider_high
-  %cursor = or i64 %where, %length
-  %cursor_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CURSOR}
-  store atomic i64 %cursor, ptr %cursor_at monotonic, align 8
-  br label %done
+{keep}  br label %done
 done:
   ret void
 }}
 
 ",
-                1_i64 << (64 - run_at),
-                1_i64 << CURSOR_WIDER_BITS,
+                1_i64 << char_bits,
+                1_i64 << wider_bits,
             ),
         );
     }
 
-    /// `text[index]` on a header: in ASCII text inside it, the byte's character made inline;
-    /// anything else as the runtime does it. A block's counts are read from the block.
+    /// `text[index]` on a header: a character in the block's run of ASCII (see
+    /// `layout::TEXT_CURSOR`), or in an inline text that's all ASCII, is made inline from its byte.
+    /// Any other is read out of line, which leaves the run where reading in order goes next: text
+    /// that's all ASCII is one run.
     pub(crate) fn header_index(
         &mut self,
         dest: fennec_ir::LocalId,
@@ -1519,7 +1599,6 @@ done:
         index: &fennec_ir::Operand,
         span: fennec_syntax::Span,
     ) -> Result<(), String> {
-        use fennec_rt::embed::layout::{TEXT_BYTES, TEXT_CHARS};
         let (at, _) = self.operand(index)?;
         let in_block = self.header_in_block(text);
         let (block_path, inline_path, slow, done) = (
@@ -1529,37 +1608,23 @@ done:
             self.label("index_done"),
         );
         self.line(&format!("br i1 {in_block}, label %{block_path}, label %{inline_path}"));
-        // In a block: its byte and character counts say whether a character is its byte.
         self.start_block(&block_path);
         let first = self.header_word(text, 0);
         let block = self.temp();
         self.line(&format!("{block} = inttoptr i64 {first} to ptr"));
-        let (bytes_at, chars_at) =
-            (self.offset(&block, TEXT_BYTES.unsigned_abs()), self.offset(&block, TEXT_CHARS.unsigned_abs()));
-        let (bytes, chars, ascii, inside, quick) =
-            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
-        self.load_length(&bytes, &bytes_at);
-        self.load_length(&chars, &chars_at);
-        self.line(&format!("{ascii} = icmp eq i64 {bytes}, {chars}"));
-        self.line(&format!("{inside} = icmp ult i64 {at}, {bytes}"));
-        self.line(&format!("{quick} = and i1 {ascii}, {inside}"));
-        let (block_byte, block_wide) = (self.label("index_block_byte"), self.label("index_block_wide"));
-        self.line(&format!("br i1 {quick}, label %{block_byte}, label %{block_wide}, !prof !8"));
-        // Text that isn't ASCII, or an index from the end: a character in the block's run of ASCII is
-        // read here.
-        self.start_block(&block_wide);
+        // Each character found in a block, with the label it's found at.
+        let mut found = Vec::new();
+        if self.module.threads {
+            // Taking the run's one word apart costs more than asking whether the text is all ASCII,
+            // when a character is its byte.
+            found.push(self.ascii_block_char(&block, &at, &done));
+        }
         self.char_kept_helper();
         let (from_run, in_run) = (self.temp(), self.temp());
         self.line(&format!("{from_run} = call i64 @fen_char_kept(ptr {block}, i64 {at})"));
         self.line(&format!("{in_run} = icmp sge i64 {from_run}, 0"));
-        self.line(&format!("br i1 {in_run}, label %{done}, label %{slow}"));
-        self.start_block(&block_byte);
-        let start = self.offset(&block, crate::emit::TEXT_START);
-        let (byte_at, byte, wide) = (self.temp(), self.temp(), self.temp());
-        self.line(&format!("{byte_at} = getelementptr inbounds i8, ptr {start}, i64 {at}"));
-        self.line(&format!("{byte} = load i8, ptr {byte_at}"));
-        self.line(&format!("{wide} = zext i8 {byte} to i64"));
-        self.line(&format!("br label %{done}"));
+        self.line(&format!("br i1 {in_run}, label %{done}, label %{slow}, !prof !8"));
+        found.push((from_run, self.current.clone()));
         // Inline: its bytes are in the words.
         self.start_block(&inline_path);
         let (length, plain) = (self.inline_length(text), self.inline_ascii(text));
@@ -1591,12 +1656,38 @@ done:
         let slow_end = self.current.clone();
         self.line(&format!("br label %{done}"));
         self.start_block(&done);
+        found.extend([(inline_wide, inline_byte), (elsewhere, slow_end)]);
+        let found: Vec<String> = found.iter().map(|(char, from)| format!("[ {char}, %{from} ]")).collect();
         let one = self.temp();
-        self.line(&format!(
-            "{one} = phi i64 [ {wide}, %{block_byte} ], [ {inline_wide}, %{inline_byte} ], [ {from_run}, %{block_wide} ], [ {elsewhere}, %{slow_end} ]"
-        ));
+        self.line(&format!("{one} = phi i64 {}", found.join(", ")));
         let header = self.char_header(&one);
         self.assign(dest, &header)
+    }
+
+    /// The byte of character `at` of a string's block, when all its text is ASCII, which its counts
+    /// say: gone to `done` with, from the label it's given back with. Any other goes on after it.
+    fn ascii_block_char(&mut self, block: &str, at: &str, done: &str) -> (String, String) {
+        use fennec_rt::embed::layout::{TEXT_BYTES, TEXT_CHARS};
+        let (bytes_at, chars_at) =
+            (self.offset(block, TEXT_BYTES.unsigned_abs()), self.offset(block, TEXT_CHARS.unsigned_abs()));
+        let (bytes, chars, ascii, inside, quick) =
+            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+        self.load_length(&bytes, &bytes_at);
+        self.load_length(&chars, &chars_at);
+        self.line(&format!("{ascii} = icmp eq i64 {bytes}, {chars}"));
+        self.line(&format!("{inside} = icmp ult i64 {at}, {bytes}"));
+        self.line(&format!("{quick} = and i1 {ascii}, {inside}"));
+        let (its_byte, other) = (self.label("index_block_byte"), self.label("index_block_wide"));
+        self.line(&format!("br i1 {quick}, label %{its_byte}, label %{other}, !prof !8"));
+        self.start_block(&its_byte);
+        let start = self.offset(block, crate::emit::TEXT_START);
+        let (byte_at, byte, wide) = (self.temp(), self.temp(), self.temp());
+        self.line(&format!("{byte_at} = getelementptr inbounds i8, ptr {start}, i64 {at}"));
+        self.line(&format!("{byte} = load i8, ptr {byte_at}"));
+        self.line(&format!("{wide} = zext i8 {byte} to i64"));
+        self.line(&format!("br label %{done}"));
+        self.start_block(&other);
+        (wide, its_byte)
     }
 
     /// `text_byte`, `text_size` and `text_part`: a text read by where its bytes are, with no
@@ -1912,7 +2003,9 @@ done:
         (start, end): (&str, &str),
         (no_end, slow, done): (&str, &str, &str),
     ) -> (String, String) {
-        use fennec_rt::embed::layout::{TEXT_BYTES, TEXT_CHARS, TEXT_CURSOR};
+        use fennec_rt::embed::layout::{
+            TEXT_BYTES, TEXT_CHARS, TEXT_CURSOR, TEXT_RUN, TEXT_RUN_LENGTH, TEXT_WIDER,
+        };
         let in_block = self.header_in_block(text);
         let wide = self.label("slice_wide");
         self.line(&format!("br i1 {in_block}, label %{wide}, label %{slow}"));
@@ -1987,10 +2080,21 @@ done:
         // Otherwise the start is walked back to, with the cursor put back at the end, where
         // reading carries on.
         self.start_block(&walking);
-        let (cursor_at, cursor) = (self.offset(&block, TEXT_CURSOR.unsigned_abs()), self.temp());
-        self.line(&format!("{cursor} = load atomic i64, ptr {cursor_at} monotonic, align 8"));
+        let run: &[(i32, &str, u32)] = if self.module.threads {
+            &[(TEXT_CURSOR, "i64", 8)]
+        } else {
+            &[(TEXT_RUN, "i32", 4), (TEXT_WIDER, "i32", 4), (TEXT_RUN_LENGTH, "i32", 4)]
+        };
+        let mut kept = Vec::new();
+        for (at, kind, align) in run {
+            let (field_at, held) = (self.offset(&block, at.unsigned_abs()), self.temp());
+            self.line(&format!("{held} = load atomic {kind}, ptr {field_at} monotonic, align {align}"));
+            kept.push(format!("store atomic {kind} {held}, ptr {field_at} monotonic, align {align}"));
+        }
         let from_place = place(self, &from);
-        self.line(&format!("store atomic i64 {cursor}, ptr {cursor_at} monotonic, align 8"));
+        for put_back in &kept {
+            self.line(put_back);
+        }
         let (size, short) = (self.temp(), self.temp());
         self.line(&format!("{size} = sub i64 {to_place}, {from_place}"));
         self.line(&format!("{short} = icmp ule i64 {size}, 23"));

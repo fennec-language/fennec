@@ -1,0 +1,119 @@
+diff --git a/crates/rt/src/limits.rs b/crates/rt/src/limits.rs
+index 6e959bf87..481eb28bf 100644
+--- a/crates/rt/src/limits.rs
++++ b/crates/rt/src/limits.rs
+@@ -152,21 +152,8 @@ pub(crate) fn host_allowed<'p>(patterns: impl IntoIterator<Item = &'p str>, host
+ pub(crate) fn absolute(path: &str) -> String {
+     // A path that has a drive stays as it is, and one from the root without a drive, on Windows,
+     // is on the drive the program runs on.
+-    plain(&here().join(path))
+-}
+-
+-/// The folder the program runs in, asked of the system once: no Fennec program can move to
+-/// another. Each call through a narrowed `Fs` needs it, and asking takes longer on a Mac than
+-/// opening a file does, 7.7 us to 6.6. Should the folder itself be moved while the program runs,
+-/// a path still means what it did when the `Fs` was narrowed, and isn't found there.
+-fn here() -> std::borrow::Cow<'static, std::path::Path> {
+-    static HERE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+-    if let Some(folder) = HERE.get() {
+-        return folder.into();
+-    }
+-    // A folder that can't be told now may be later, so that isn't kept.
+-    std::env::current_dir()
+-        .map_or_else(|_| std::path::PathBuf::new().into(), |folder| HERE.get_or_init(|| folder).into())
++    let joined = std::env::current_dir().unwrap_or_default().join(path);
++    plain(&joined)
+ }
+ 
+ /// A path's parts, `.` and `..` worked out, written with `/` between them: `/home/a` on Unix, and
+@@ -556,7 +543,7 @@ mod tests {
+ 
+     use fennec_syntax::Span;
+ 
+-    use super::{Limited, absolute, here, inside, narrowed, plain};
++    use super::{Limited, absolute, inside, narrowed, plain};
+     use crate::stdlib::fs::path_text;
+     use crate::value::{Capability, Value};
+ 
+@@ -1434,17 +1421,6 @@ mod tests {
+         assert!(inside("/anything", "/"));
+     }
+ 
+-    /// The folder the program runs in is asked of the system once, and kept.
+-    #[test]
+-    fn the_folder_a_program_runs_in_is_asked_for_once() {
+-        use std::borrow::Cow;
+-        let (Cow::Borrowed(first), Cow::Borrowed(again)) = (here(), here()) else {
+-            panic!("the folder was asked for again")
+-        };
+-        assert!(std::ptr::eq(first, again));
+-        assert_eq!(first, std::env::current_dir().unwrap());
+-    }
+-
+     /// A host is matched by name as it's written, `*.` covering what's under a domain but not the
+     /// domain itself, an address as itself, and `:port` holding it to that port.
+     #[test]
+diff --git a/crates/rt/src/stdlib/fs.rs b/crates/rt/src/stdlib/fs.rs
+index 1662cdadd..895036a19 100644
+--- a/crates/rt/src/stdlib/fs.rs
++++ b/crates/rt/src/stdlib/fs.rs
+@@ -211,9 +211,9 @@ fn new_beside(
+     let mut options = std::fs::OpenOptions::new();
+     options.write(true).create_new(true);
+     #[cfg(unix)]
+-    if let Some(replaced) = replaced {
+-        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+-        options.mode(replaced.permissions().mode() & 0o777);
++    if replaced.is_some() {
++        use std::os::unix::fs::OpenOptionsExt as _;
++        options.mode(0o600);
+     }
+     #[cfg(windows)]
+     {
+@@ -227,7 +227,7 @@ fn new_beside(
+             Ok(file) => {
+                 let permitted = replaced
+                     .filter(|replaced| cfg!(unix) || replaced.permissions().readonly())
+-                    .map_or(Ok(()), |replaced| permitted_as(&file, replaced.permissions()));
++                    .map_or(Ok(()), |replaced| file.set_permissions(replaced.permissions()));
+                 if let Err(err) = permitted {
+                     let _ = std::fs::remove_file(&temporary);
+                     not_made(&temporary);
+@@ -1306,9 +1306,9 @@ impl WrittenAt {
+         let mut options = cap_std::fs::OpenOptions::new();
+         options.write(true).create_new(true);
+         #[cfg(unix)]
+-        if let Some(replaced) = &self.found {
+-            use cap_std::fs::{OpenOptionsExt as _, PermissionsExt as _};
+-            options.mode(replaced.permissions().mode() & 0o777);
++        if self.found.is_some() {
++            use cap_std::fs::OpenOptionsExt as _;
++            options.mode(0o600);
+         }
+         #[cfg(windows)]
+         {
+@@ -1344,23 +1344,13 @@ impl WrittenAt {
+     }
+ }
+ 
+-/// Gives `file` these permissions, unless it has them. A file made with those of the one it's to
+-/// replace has them already but for what the system keeps from new files (the `umask`), and asking
+-/// is quicker than setting them.
+-fn permitted_as(file: &std::fs::File, wanted: std::fs::Permissions) -> std::io::Result<()> {
+-    if file.metadata()?.permissions() == wanted {
+-        return Ok(());
+-    }
+-    file.set_permissions(wanted)
+-}
+-
+ /// Gives `file` the permissions of the file it's to replace.
+ fn permissions_like(file: &std::fs::File, replaced: &cap_std::fs::Metadata) -> std::io::Result<()> {
+     #[cfg(unix)]
+     {
+         use cap_std::fs::PermissionsExt as _;
+         use std::os::unix::fs::PermissionsExt as _;
+-        permitted_as(file, std::fs::Permissions::from_mode(replaced.permissions().mode()))
++        file.set_permissions(std::fs::Permissions::from_mode(replaced.permissions().mode()))
+     }
+     #[cfg(not(unix))]
+     {

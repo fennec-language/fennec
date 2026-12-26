@@ -38,14 +38,17 @@
 # - and when nothing that builds or runs a program changed (`fennec`, `fennec-ir`, `fennec-llvm`,
 #   `fennec-rt`, the runtime or `fennec-build`), `llvm::`'s sample is a third as big.
 # - and when nothing changed but what makes a checked program run (`fennec-llvm`, `fennec-rt` and
-#   the runtime), a mutant runs `llvm::`'s tests in the modules named for the changed files, the
-#   smaller sample of the rest and none of what the checker says; and in `fennec-llvm` and
-#   `fennec-rt`, their unit tests in those modules and that sample of the rest. The one of
-#   `llvm::text::`'s that builds every example isn't run: it takes 137 s, after all the rest.
+#   the runtime) or the commands round it (`fennec`, `fennec-build` and `fennec-deps`), a mutant
+#   runs `llvm::`'s tests in the modules named for the changed files, the smaller sample of the
+#   rest and none of what the checker says, or without its error examples where `fennec` changed;
+#   and in `fennec-llvm` and `fennec-rt`, their unit tests in those modules and that sample of the
+#   rest. The one of `llvm::text::`'s that builds every example isn't run: it takes 137 s, after
+#   all the rest.
 # So #2888's 69 mutants in `fennec-check` and `fennec-lsp` run 305 tests and 454 s of test time
 # each, where they would have run 802 and 1,714 s, and fit its job (2026-12-02). And #3340's 57 in
 # `fennec-llvm` and `fennec-rt` run 317 tests each, where they would have run 1,057 and had no
-# verdict (2026-12-23).
+# verdict (2026-12-23). And #3423's 54, in those and in the commands, run about 400 tests, where
+# they would have run 1,251 and had no verdict (2026-12-26).
 #
 # `fennec-fuzz` is the tests' oracle, and its own tests are a mutant's whole set there: nothing
 # depends on it, so `fennec`'s tests can't catch one, and they aren't added for it. Its own tests
@@ -62,7 +65,8 @@ fuzz='package(fennec-fuzz)'
 check='package(fennec-check)'
 llvm='package(fennec-llvm)'
 rt='package(fennec-rt)'
-# Whether what the checker says is tested, and which of `llvm::`'s modules run whole.
+# Whether what the checker says is tested (`commands` leaves out its error examples), and which of
+# `llvm::`'s modules run whole.
 says=1
 llvm_modules=
 # The sample of `llvm::`, by the last letter of a test's name, and whether `cli::`'s tests of what
@@ -104,15 +108,17 @@ if [ "${1:-}" = --diff ]; then
   # that end in g or x, 25 tests and 74 s, where the whole sample was 93 and 462 s, one of them
   # 136 s, more than a checker-sized change's mutant can take.
   grep -qE '^\+\+\+ b/crates/(fennec|ir|llvm|rt|runtime|build)/' "$2" || llvm_sample=gx
-  # A change only to what makes a checked program run can't change what the checker says, and its
-  # tests are the ones its files' names say, with the smaller sample. All of `fennec-llvm`'s 157
-  # tests are 516 s, two of them 214 s.
-  if ! grep -E '^\+\+\+ b/crates/' "$2" | grep -qvE '^\+\+\+ b/crates/(llvm|rt|runtime)/'; then
+  # A change only to what makes a checked program run, or to the commands round it, can't change
+  # what the checker says, and its tests are the ones its files' names say, with the smaller
+  # sample. All of `fennec-llvm`'s 157 tests are 516 s, two of them 214 s. The commands' own tests
+  # of what's said stay when a command changed, but for the one that builds every error example.
+  if ! grep -E '^\+\+\+ b/crates/' "$2" | grep -qvE '^\+\+\+ b/crates/(build|deps|fennec|llvm|rt|runtime)/'; then
+    says=0
+    llvm_sample=gx
+    ! grep -q '^+++ b/crates/fennec/src/' "$2" || says=commands
     changed=$(sed -nE 's#^\+\+\+ b/crates/(llvm|rt|runtime)/src/(.*/)?([^/.]+)\.rs$#\3#p' "$2" |
       { grep -vxE 'lib|tests' || true; } | sort -u | paste -sd '|' -)
     if [ -n "$changed" ]; then
-      says=0
-      llvm_sample=gx
       llvm_modules=$changed
       llvm="(package(fennec-llvm) & (test(/^($changed)::/) | test(/[gx]\$/)))"
       rt="(package(fennec-rt) & (test(/(^|::)($changed)::/) | test(/[gx]\$/)))"
@@ -130,8 +136,10 @@ if [ "${1:-}" = --diff ]; then
   set -- ${packages[@]+"${packages[@]}"}
 fi
 end_to_end='test(/^executables::/)'
-if [ "$says" -eq 1 ]; then
+if [ "$says" != 0 ]; then
   end_to_end='test(/^(newcomers|syntax_errors|hints|executables)::/)'
+fi
+if [ "$says" = 1 ]; then
   end_to_end+=' | test(=examples::error_examples_the_checker_catches_fail_with_their_expected_message)'
 fi
 if [ -n "$llvm_modules" ]; then

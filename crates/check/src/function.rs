@@ -584,12 +584,23 @@ impl<'c> FnCx<'c> {
         }
         let at = def.body.last().map_or(def.span, |last| last.span);
         let declared = crate::types::a(declared);
+        let help = match def.body.last().map(|last| &last.kind) {
+            Some(StmtKind::If { otherwise: None, .. }) => {
+                format!(
+                    "say what it gives when no check holds: end it with an `else:` that returns {declared}"
+                )
+            }
+            Some(StmtKind::For { .. } | StmtKind::While { .. }) => {
+                format!("say what it gives once the loop is done: `return` {declared} on a line after it")
+            }
+            _ => format!("end it with {declared}, or change the return type"),
+        };
         self.error(
             Diagnostic::new(
                 format!("`{}` returns {declared}, but its last line gives back nothing", self.name),
                 at,
             )
-            .with_help(format!("end it with {declared}, or change the return type")),
+            .with_help(help),
         );
     }
 
@@ -726,9 +737,12 @@ impl<'c> FnCx<'c> {
             empty_dict_where_a_set_goes(declared, span)
         } else {
             // What turns one into the other, where something does, as `float(...)` around an int.
+            let made = self.made_by_name(declared, &actual);
             let turned = crate::messages::mismatch("this", declared, &actual, span);
             let (declared, actual) = (crate::types::a(declared), crate::types::a(&actual));
-            let help = turned.help.unwrap_or_else(|| format!("return {declared}, or change the return type"));
+            let help = made
+                .or(turned.help)
+                .unwrap_or_else(|| format!("return {declared}, or change the return type"));
             Diagnostic::new(format!("`{}` returns {declared}, but this is {actual}", self.name), span)
                 .with_help(help)
         };
@@ -947,8 +961,30 @@ impl<'c> FnCx<'c> {
             return;
         }
         let actual = self.checker.with_function_types(actual);
-        let said = crate::messages::mismatch(what, expected, &actual, span);
+        let mut said = crate::messages::mismatch(what, expected, &actual, span);
+        if let Some(help) = self.made_by_name(expected, &actual) {
+            said.help = Some(help);
+        }
         self.error(self.inside_converted(said, expected, span));
+    }
+
+    /// How to make the struct that's wanted where a dict or a tuple of its fields is given, or a
+    /// list of them where one of structs goes.
+    fn made_by_name(&self, expected: &Type, actual: &Type) -> Option<String> {
+        if let (Type::List(expected), Type::List(actual)) = (expected, actual) {
+            return self.made_by_name(expected, actual);
+        }
+        let Type::Named(wanted) = expected else { return None };
+        let given = match actual {
+            Type::Dict(key, _) => **key == Type::Str,
+            Type::Tuple(_) => true,
+            _ => false,
+        };
+        let def = &self.checker.program.type_info(wanted)?.def;
+        let field = def.fields.iter().find(|field| !field.name.starts_with('_'))?;
+        (given && def.cases.is_empty()).then(|| {
+            format!("make one by its name, with each field by its own, as `{wanted}({}=...)`", field.name)
+        })
     }
 
     /// What's said of a value that isn't the `expected` size of integer, with what converts it when

@@ -844,6 +844,16 @@ impl FnCx<'_> {
     pub(crate) fn check_arg(&mut self, param: &ParamType, actual: &Type, span: Span) {
         if !self.checker.fits(&param.ty, actual) {
             let expected = self.checker.settled(&param.ty);
+            // `name.startswith(("a", "b"))`.
+            if expected == Type::Str
+                && let (which @ ("prefix" | "suffix"), Type::Tuple(_)) = (param.name.as_str(), actual)
+            {
+                let method = if which == "prefix" { "startswith" } else { "endswith" };
+                let message = format!("`{method}` looks for one text, but this is {}", a(actual));
+                let help = format!("ask for each, as `name.{method}(\"a\") or name.{method}(\"b\")`");
+                self.error(Diagnostic::new(message, span).with_help(help));
+                return;
+            }
             let said = if unnamed(param) { param.name.clone() } else { format!("`{}`", param.name) };
             self.mismatched(&said, &expected, actual, span);
         }
@@ -2334,7 +2344,14 @@ impl FnCx<'_> {
                     self.built_elsewhere(type_name, &field.name, span)
                 } else {
                     let asked = case.filter(|_| args.is_empty());
-                    left_out(&display, &field.name, (asked, fields.len()), span)
+                    let said = left_out(&display, &field.name, (asked, fields.len()), span);
+                    match self.checker.field_type(type_name, case, &field.name) {
+                        // `struct Node:` with a `next: Node`, which no program can make one of.
+                        Type::Named(held) if held == type_name && case.is_none() => said.with_help(format!(
+                            "a `{display}` that always holds another never ends: write its type as `{display}?`, and pass `None` for the last"
+                        )),
+                        _ => said,
+                    }
                 };
                 self.error(problem);
             }

@@ -41,6 +41,7 @@ examples/errors/assert_message.fen	# an example of the syntax error "an `assert`
 examples/errors/assign_to_tuple_with_op.fen	# an example of the syntax error "this can't be assigned to", pinned in its .err
 examples/errors/async_def.fen	# an example of the syntax error "Fennec doesn't have `async`", pinned in its .err
 examples/errors/backslash_continuation.fen	# an example of the syntax error "Fennec doesn't go on to the next line with `\`", pinned in its .err
+examples/errors/block_of_comments.fen	# a block with only a comment in it, which doesn't parse
 examples/errors/bounds_joined_with_a_plus.fen	# an example of the syntax error "`&` joins what a type parameter has to be", pinned in its .err
 examples/errors/bytes_in_quotes.fen	# an example of the syntax error "a string can't start with `b`", pinned in its .err
 examples/errors/case_field_without_a_name.fen	# an example of the syntax error "field `float` needs a type or a default", pinned in its .err
@@ -98,6 +99,7 @@ examples/errors/mut_of_two_names.fen	# an example of the syntax error "`mut` dec
 examples/errors/mut_on_a_parameter.fen	# an example of the syntax error "a parameter is written `ref`, not `mut`", pinned in its .err
 examples/errors/nonlocal.fen	# an example of the syntax error "Fennec doesn't have `nonlocal`", pinned in its .err
 examples/errors/not_yet.fen	# an example of the syntax error "`unsafe` is reserved: Fennec code has no `extern` or `unsafe`", pinned in its .err
+examples/errors/parameter_type_first.fen	# a parameter's type before its name, which doesn't parse
 examples/errors/pattern_expected.fen	# an example of the syntax error "expected a pattern, found `+`", pinned in its .err
 examples/errors/pattern_names_some_fields.fen	# an example of the syntax error "a pattern names every field it matches, or none of them", pinned in its .err
 examples/errors/pattern_with_two_dots.fen	# an example of the syntax error "a pattern doesn't say it leaves fields out", pinned in its .err

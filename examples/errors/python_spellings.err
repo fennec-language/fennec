@@ -4,7 +4,7 @@ error: `dict` doesn't exist
 10 |     stdout.print(dict(pairs), tuple(pairs), frozenset(pairs))
    |                  ^^^^
    |
-   = help: make one from pairs with a comprehension, as `{key: value for key, value in pairs}`
+   = help: write it out, as `{"ada": 36}`, or make one from pairs, as `{key: value for key, value in pairs}`
 
 error: `tuple` doesn't exist
   --> examples/errors/python_spellings.fen:10:31

@@ -45,7 +45,10 @@ extend Parser:
         found = self.number_or_quoted_type(expected) else in_type(near, expected) else made(
             near,
             expected,
-        ) else in_case(near, expected) else names(near, expected) else mark(near, expected)
+        ) else in_case(near, expected) else names(near, expected) else values(
+            near,
+            expected,
+        ) else mark(near, expected)
         if found is not None: return Diagnostic(message=found[0], span=self.span(), help=found[1])
         if not near.goes_on or expected != "the end of the line": return None
         # `mut` and a type may come between: `let mut count`, `final int count`.
@@ -344,6 +347,27 @@ def made(near: Near, expected: str) -> (str, str)?:
         return (
             "a `lock` has no `with` before it",
             "write `lock scores:` to read, or `lock ref scores:` to change it",
+        )
+    return None
+
+## A value made, made another type or picked, as another language does it.
+def values(near: Near, expected: str) -> (str, str)?:
+    before, here = near.before, near.here
+    line_ends = expected == "the end of the line"
+    if line_ends and here == "{" and before != "" and "A" <= before[0] <= "Z":
+        return (
+            "a value is made with `(` and `)`",
+            f"write `{before}(...)`, with `=` after each field's name, as `{before}(name=\"Ada\")`",
+        )
+    if line_ends and before == ")" and near.goes_on and is_type(near.earlier):
+        return (
+            "a value isn't made another type with brackets before it",
+            f"write the type as a call, as `{near.earlier}(count)`",
+        )
+    if here == "else" and expected in ["`]`", "`}`", "`)`"]:
+        return (
+            "the `if` after a `for` picks which items to keep, with no `else`",
+            "to choose what each becomes, write it in front, as `[x if x > 0 else 0 for x in items]`",
         )
     return None
 

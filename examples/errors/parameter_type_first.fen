@@ -1,0 +1,5 @@
+def twice(int count) -> int:
+    return count * 2
+
+def main(stdout: Stdout):
+    stdout.print(twice(2))

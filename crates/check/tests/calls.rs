@@ -1256,3 +1256,102 @@ fn one_argument_too_many_is_told_once_wherever_it_is() {
         [format!("{count}(\"a\", ref one, nope)"), "`nope` doesn't exist @ nope".to_owned()]
     );
 }
+
+/// What somebody who knows Python writes first is told what to write in its place, not only what's
+/// wrong with it.
+#[test]
+fn everyday_python_is_told_what_to_write_here() {
+    let lines = [
+        (
+            "stdout.print(names, end=\"\")",
+            "write `stdout.write(text)`, which adds no new line after the text",
+        ),
+        (
+            "stdout.print(1, 2, sep=\", \")",
+            "write it as one f-string, as `f\"{first}, {second}\"`, or join a list of texts with `\", \".join(names)`",
+        ),
+        (
+            "stdout.print(max(ages, key=ages.get))",
+            "`get` is a method: call it, as `.get()`, or pass a function that calls it, as `(x) => ages.get(x)`",
+        ),
+        (
+            "stdout.print(float(\"inf\"))",
+            "write `math.INFINITY`, after `from std import math` at the top of the file",
+        ),
+        (
+            "stdout.print(float(\"-Infinity\"))",
+            "write `-math.INFINITY`, after `from std import math` at the top of the file",
+        ),
+        (
+            "stdout.print(float(\"nan\"))",
+            "write `math.NAN`, after `from std import math` at the top of the file",
+        ),
+        ("stdout.print(ages.ada)", "look a key up with brackets, as `ages[\"ada\"]`"),
+        (
+            "stdout.print(sorted(units))",
+            "define `def <(self, other: ...)` for `Unit`, or say what to order by, as `key=(item) => item.name` does",
+        ),
+        (
+            "unit: Unit = {\"name\": \"Ada\", \"kind\": \"cat\"}",
+            "make one by its name, with each field by its own, as `Unit(name=...)`",
+        ),
+        (
+            "stdout.print(names[0].endswith((\"a\", \"b\")))",
+            "ask for each, as `name.endswith(\"a\") or name.endswith(\"b\")`",
+        ),
+        (
+            "stdout.print(dict(ada=36))",
+            "write it out, as `{\"ada\": 36}`, or make one from pairs, as `{key: value for key, value in pairs}`",
+        ),
+        (
+            "all: list[Unit] = [(\"Ada\", \"cat\")]",
+            "make one by its name, with each field by its own, as `Unit(name=...)`",
+        ),
+        (
+            "stdout.print(None == names[0])",
+            "take the test out: a str always holds a value, as its type has no `?`",
+        ),
+        (
+            "mut found = [None] * 3\n    found[0] = 4\n    stdout.print(found)",
+            "what holds only `None` takes nothing else: say what it may hold, as `mut found: list[int?] = [None] * 3`",
+        ),
+    ];
+    for (line, help) in lines {
+        let text = format!(
+            "struct Unit:\n    name: str\n    kind: str\n\ndef main(stdout: Stdout):\n    names = [\"Ada\"]\n    ages = {{\"Ada\": 36}}\n    units = [Unit(\"Ada\", \"cat\")]\n    {line}\n"
+        );
+        let said = helps(&text);
+        assert!(said.iter().any(|one| one == help), "{line}: {said:?}");
+    }
+}
+
+/// A function that gives a value on some ways out alone is told which one gives nothing, one that
+/// changes a constant where to keep what changes, and a method with no `self` to take it.
+#[test]
+fn a_function_is_told_which_way_out_gives_nothing() {
+    let functions = [
+        (
+            "def kind(n: int) -> int:\n    if n == 1: return 1\n    elif n == 2: return 2\n",
+            "say what it gives when no check holds: end it with an `else:` that returns an int",
+        ),
+        (
+            "def kind(n: int) -> int:\n    for at in range(n):\n        if at > 2: return at\n",
+            "say what it gives once the loop is done: `return` an int on a line after it",
+        ),
+        (
+            "count = 0\n\ndef bump():\n    count += 1\n",
+            "what a program changes is kept in `main`, as `mut count = ...`, and handed to what changes it, as `ref count`",
+        ),
+        (
+            "struct Box:\n    held = 0\n\n    def get() -> int: return held\n",
+            "a field is one value's own, and `get` has none: write `self` first in its parameters, then `self.held`, or give it a `held` of its own",
+        ),
+        (
+            "struct Node:\n    value: int\n    next: Node\n\ndef first() -> Node: return Node(value=1)\n",
+            "a `Node` that always holds another never ends: write its type as `Node?`, and pass `None` for the last",
+        ),
+    ];
+    for (text, help) in functions {
+        assert_eq!(helps(text), [help], "{text}");
+    }
+}

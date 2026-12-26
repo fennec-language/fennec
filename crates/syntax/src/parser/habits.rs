@@ -60,6 +60,7 @@ impl Parser {
             .or_else(|| made(&near, expected))
             .or_else(|| in_case(&near, expected))
             .or_else(|| names(&near, expected))
+            .or_else(|| values(&near, expected))
             .or_else(|| mark(&near, expected))
         {
             return Some(Diagnostic::new(message, self.span()).with_help(help));
@@ -355,6 +356,28 @@ fn in_case(near: &Near<'_>, expected: &str) -> Habit {
 }
 
 const EQUALS: &str = "`=` gives a name its value, and `==` compares";
+
+/// A value made, made another type or picked, as another language does it.
+fn values(near: &Near<'_>, expected: &str) -> Habit {
+    let line_ends = expected == "the end of the line";
+    let (message, help) = match (near.earlier, near.before, near.here) {
+        (_, name, "{") if line_ends && name.starts_with(|first: char| first.is_ascii_uppercase()) => (
+            "a value is made with `(` and `)`",
+            format!("write `{name}(...)`, with `=` after each field's name, as `{name}(name=\"Ada\")`"),
+        ),
+        (kind, ")", _) if line_ends && near.goes_on && is_type(kind) => (
+            "a value isn't made another type with brackets before it",
+            format!("write the type as a call, as `{kind}(count)`"),
+        ),
+        (_, _, "else") if matches!(expected, "`]`" | "`}`" | "`)`") => (
+            "the `if` after a `for` picks which items to keep, with no `else`",
+            "to choose what each becomes, write it in front, as `[x if x > 0 else 0 for x in items]`"
+                .to_owned(),
+        ),
+        _ => return None,
+    };
+    Some((message.to_owned(), help))
+}
 
 /// The names a loop, a `with` or an arrow function gives, written as other languages take them.
 fn names(near: &Near<'_>, expected: &str) -> Habit {

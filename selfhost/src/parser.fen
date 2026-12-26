@@ -324,7 +324,7 @@ struct Parser:
             fail Diagnostic(
                 message="expected an indented block",
                 span=self.span(),
-                help="indent the body 4 spaces more than the line ending in `:`",
+                help="indent the body 4 spaces more than the line ending in `:`, or write `pass` there if it does nothing",
             )
 
     def end_line(ref self) fails Diagnostic:
@@ -833,6 +833,10 @@ struct Parser:
             match self.peek():
                 case .Name(meant) if name == "shared":
                     help = f"`shared` goes with the type: write `{meant}: shared` and then the type"
+                case .Name(meant) if names_a_type(name) != names_a_type(meant):
+                    help = two_word_field(name, meant)
+                case _ if names_a_type(name):
+                    help = f"each parameter has a name: write `value: {name}`"
                 case _: pass
             fail Diagnostic(
                 message=f"parameter `{name}` needs a type",
@@ -979,7 +983,7 @@ struct Parser:
 def names_a_type(word: str) -> bool:
     return word in ["int", "float", "str", "bool", "bytes"] or "A" <= word[0] <= "Z"
 
-## What to write for a field with two words and no `:`, as other languages' `int count`,
+## What to write for a field or a parameter with two words and no `:`, as other languages' `int count`,
 ## `count int` and `mut count: int`.
 def two_word_field(first: str, second: str) -> str:
     if names_a_type(first) and not names_a_type(second):

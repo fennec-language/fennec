@@ -1214,9 +1214,10 @@ fn a_mistake_from_another_language_says_what_to_write() {
     ] {
         assert_eq!(helps(&format!("{cat}\n    {body}\n\n{main}")), help, "{body}");
     }
-    // With no `self` in hand there's none to write.
+    // With no `self` in hand it's taken first, or the function takes the name itself.
     let made = format!("{cat}\n    def made() -> Cat:\n        return Cat(name)\n\n{main}");
-    assert_eq!(helps(&made), ["give it a value first, as `name = ...`, or check the spelling"]);
+    let none = "a field is one value's own, and `made` has none: write `self` first in its parameters, then `self.name`, or give it a `name` of its own";
+    assert_eq!(helps(&made), [none]);
 
     // A case written without its dot.
     let seat = "enum Seat:\n    Free\n    Held(by: str)\n\ndef main(stdout: Stdout):\n    seat = Seat.Held(\"ann\")\n    stdout.print(";

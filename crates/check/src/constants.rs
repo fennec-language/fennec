@@ -133,7 +133,9 @@ impl FnCx<'_> {
         }
         self.error(
             Diagnostic::new(format!("`{name}` is a constant, so it can't change"), span)
-                .with_help(format!("make a changeable copy with a new name, like `mut copy = {name}`")),
+                .with_help(format!(
+                    "what a program changes is kept in `main`, as `mut {name} = ...`, and handed to what changes it, as `ref {name}`"
+                )),
         );
         true
     }

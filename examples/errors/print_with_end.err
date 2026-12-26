@@ -4,4 +4,4 @@ error: `print` has no parameter called `end`
 2 |     stdout.print("a", end="")
   |                           ^^
   |
-  = help: take `end=` off: `print` takes nothing by name
+  = help: write `stdout.write(text)`, which adds no new line after the text

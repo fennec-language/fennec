@@ -131,11 +131,15 @@ impl FnCx<'_> {
         if self.lookup(name).is_some() || self.named_constant(name, span).is_none() {
             return false;
         }
+        let help = if self.name == "main" {
+            format!("make a changeable copy with a new name, like `mut copy = {name}`")
+        } else {
+            format!(
+                "what a program changes is kept in `main`, as `mut {name} = ...`, and handed to what changes it, as `ref {name}`"
+            )
+        };
         self.error(
-            Diagnostic::new(format!("`{name}` is a constant, so it can't change"), span)
-                .with_help(format!(
-                    "what a program changes is kept in `main`, as `mut {name} = ...`, and handed to what changes it, as `ref {name}`"
-                )),
+            Diagnostic::new(format!("`{name}` is a constant, so it can't change"), span).with_help(help),
         );
         true
     }

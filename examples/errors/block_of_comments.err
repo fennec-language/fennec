@@ -1,0 +1,7 @@
+error: expected an indented block
+ --> examples/errors/block_of_comments.fen:4:1
+  |
+4 | def main(stdout: Stdout):
+  | ^^^
+  |
+  = help: indent the body 4 spaces more than the line ending in `:`, or write `pass` there if it does nothing

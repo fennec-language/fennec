@@ -2344,14 +2344,10 @@ impl FnCx<'_> {
                     self.built_elsewhere(type_name, &field.name, span)
                 } else {
                     let asked = case.filter(|_| args.is_empty());
-                    let said = left_out(&display, &field.name, (asked, fields.len()), span);
-                    match self.checker.field_type(type_name, case, &field.name) {
-                        // `struct Node:` with a `next: Node`, which no program can make one of.
-                        Type::Named(held) if held == type_name && case.is_none() => said.with_help(format!(
-                            "a `{display}` that always holds another never ends: write its type as `{display}?`, and pass `None` for the last"
-                        )),
-                        _ => said,
-                    }
+                    let own = Type::Named(type_name.to_owned());
+                    let never_ends =
+                        case.is_none() && self.checker.field_type(type_name, case, &field.name) == own;
+                    left_out(&display, &field.name, (asked, fields.len()), never_ends, span)
                 };
                 self.error(problem);
             }
@@ -2469,9 +2465,20 @@ fn passed_by_name(name: &str, given: &Expr) -> Diagnostic {
 
 /// A field left out where `shown` is made. A case written with no brackets, as in
 /// `effect is Effect.Haste` or `effect == .Haste`, asks which case it is, so `asked` has that case.
-fn left_out(shown: &str, field: &str, (asked, fields): (Option<&str>, usize), span: Span) -> Diagnostic {
+/// `never_ends` is whether the field holds another of the same, as `next` in a `struct Node:` with a
+/// `next: Node`, which no program can make one of.
+fn left_out(
+    shown: &str,
+    field: &str,
+    (asked, fields): (Option<&str>, usize),
+    never_ends: bool,
+    span: Span,
+) -> Diagnostic {
     let pass = format!("pass it, like `{shown}({field}=...)`");
     let help = match asked {
+        _ if never_ends => format!(
+            "a `{shown}` that always holds another never ends: write its type as `{shown}?`, and pass `None` for the last"
+        ),
         Some(case) => {
             let fields = vec!["_"; fields].join(", ");
             format!("{pass}; to ask whether a value is one, `match` it, with `case .{case}({fields}):`")

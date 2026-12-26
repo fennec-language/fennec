@@ -1187,7 +1187,7 @@ impl FnCx<'_> {
         {
             let message = format!("`{name}` compares its items with `<`, but {why}");
             // Its own order has to be written; a key says it here alone.
-            let fix = if fix.contains("key=") {
+            let fix = if holder.is_none() || fix.contains("key=") {
                 fix
             } else {
                 format!("{fix}, or say what to order by, as `key=(item) => item.name` does")

@@ -3123,3 +3123,137 @@ def main(stdout: Stdout):
     assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
     Ok(())
 }
+
+/// A value looked into once, its length, an item or a `bool` in it, and then kept somewhere, was held
+/// by its first name until the function left. So the next change where it was kept copied it whole.
+#[test]
+fn keeping_a_value_after_looking_into_it_copies_nothing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r"struct Inner:
+    keys: list[int]
+    flag = False
+    at = 3
+
+struct Node:
+    held: Inner
+    at = 0
+
+enum Value:
+    Off
+    Table(held: Inner)
+
+def fresh(n: int) -> Inner:
+    return Inner(keys=list(range(500 + n)))
+
+def in_a_struct(n: int) -> int:
+    got = fresh(n)
+    seen = len(got.keys)
+    mut node = Node(held=got)
+    node.held.keys.append(n)
+    return seen + len(node.held.keys)
+
+def in_a_list(n: int) -> int:
+    got = fresh(n)
+    if got.flag: return 0
+    mut many = [got]
+    many[0].keys.append(n)
+    return len(many[0].keys)
+
+def in_a_dict(n: int) -> int:
+    got = fresh(n)
+    if got.keys[n] == 1: return 0
+    mut named: dict[int, Inner] = {}
+    named[n] = got
+    named[n].keys.append(n)
+    return len(named[n].keys)
+
+def written_over(ref many: list[Inner], n: int) -> int:
+    got = fresh(n)
+    first = got.keys[0] + got.at
+    many[0] = got
+    many[0].keys.append(n)
+    return first + len(many[0].keys)
+
+def in_a_case(n: int) -> int:
+    got = fresh(n)
+    seen = len(got.keys)
+    mut value = Value.Table(held=got)
+    match value:
+        case .Table(ref held): held.keys.append(n)
+        case .Off: return seen
+    match value:
+        case .Table(held): return seen + len(held.keys)
+        case .Off: return 0
+
+def under_a_name(n: int) -> int:
+    got = fresh(n)
+    seen = len(got.keys)
+    mut mine = got
+    mine.keys.append(n)
+    return seen + len(mine.keys)
+
+def main(stdout: Stdout):
+    mut totals = [0] * 6
+    mut many = [fresh(0)]
+    for n in range(20):
+        totals[0] += in_a_struct(n)
+        totals[1] += in_a_list(n)
+        totals[2] += in_a_dict(n)
+        totals[3] += written_over(ref many, n)
+        totals[4] += in_a_case(n)
+        totals[5] += under_a_name(n)
+    stdout.print(totals)
+";
+    assert_eq!(printed_by("kept_after_looking", source)?, "[20400, 10210, 9708, 10270, 20400, 20400]\n");
+    let counts = counts_of("kept_after_looking_counts", source)?;
+    assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}
+
+/// A change through a tuple's part and a field, either first, or two fields deep in a dict's value,
+/// copied the list it changed each time, where one through either alone didn't.
+#[test]
+fn a_change_through_a_tuples_part_copies_nothing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Bag:
+    keys: list[int]
+
+struct Room:
+    bag: Bag
+
+struct Node:
+    pair: (list[int], int)
+    bags: dict[str, (Bag, int)]
+    rooms: dict[str, Room]
+
+def filled() -> Bag:
+    return Bag(keys=list(range(300)))
+
+def add(ref keys: list[int], n: int):
+    keys.append(n)
+
+def main(stdout: Stdout):
+    mut both = (filled(), 3)
+    mut node = Node(pair=(list(range(300)), 3), bags={"a": (filled(), 2)}, rooms={"a": Room(filled())})
+    mut rows = [(filled(), "a")]
+    for n in range(20):
+        both[0].keys.append(n)
+        both[0].keys[n] += 1
+        node.pair[0].append(n)
+        add(ref node.pair[0], n)
+        node.bags["a"][0].keys.append(n)
+        node.rooms["a"].bag.keys.append(n)
+        rows[0][0].keys.append(n)
+        add(ref rows[0][0].keys, n)
+    stdout.print(sum(both[0].keys), sum(node.pair[0]), sum(rows[0][0].keys), both[1], rows[0][1])
+    stdout.print(sum(node.bags["a"][0].keys), sum(node.rooms["a"].bag.keys))
+"#;
+    assert_eq!(printed_by("tuples_part", source)?, "45060 45230 45230 3 a\n45040 45040\n");
+    let counts = counts_of("tuples_part_counts", source)?;
+    assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}

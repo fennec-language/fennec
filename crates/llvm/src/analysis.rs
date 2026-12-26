@@ -6595,6 +6595,12 @@ pub(crate) fn analysis_key(analysis: &Analysis) -> Key {
     state.key()
 }
 
+/// What's known of a function by itself, for the tests of what reads it.
+#[cfg(all(test, not(windows)))]
+pub(crate) fn analyzed_alone(function: &Function) -> Analysis {
+    analyze(function, &|_| Vec::new(), &|_, _| false, &[], &|_| false)
+}
+
 #[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;

@@ -1548,6 +1548,8 @@ impl Lowering<'_> {
                 {
                     PlaceStep::Field(field.clone())
                 }
+                // A tuple's part is laid out as a field, and named as one.
+                (Step::Field(part), Type::Tuple(_)) => PlaceStep::Field(part.clone()),
                 (Step::Index(index), Type::List(_)) => PlaceStep::Item(index.clone()),
                 (Step::Inside, Type::Optional(_)) => PlaceStep::Inside,
                 (Step::Member(member), Type::Union(members)) => {
@@ -1561,13 +1563,17 @@ impl Lowering<'_> {
     }
 }
 
-/// Whether a place is a field of one item, or a field of that, as `shelf.named[key].items` is. A
-/// backend takes a list out of one only when it's appended to, whatever's read before that, and
-/// knows it by the item being read again after.
+/// Whether a place is a field of one item, as `shelf.named[key].items` is. A backend takes a list
+/// out of one only when it's appended to, whatever's read before that, and knows it by the item
+/// being read again after. It knows none further in, as `shelf.named[key].box.items`: those go as
+/// any other change to them does.
 fn through_an_item(place: &Place) -> bool {
-    let mut others = place.steps.iter().filter(|step| !matches!(step, Step::Field(_)));
-    matches!((others.next(), others.next()), (Some(Step::Index(_)), None))
-        && matches!(place.steps.last(), Some(Step::Field(_)))
+    let Some(([before @ .., Step::Index(_)], Step::Field(_))) =
+        place.steps.split_last().map(|(last, before)| (before, last))
+    else {
+        return false;
+    };
+    before.iter().all(|step| matches!(step, Step::Field(_)))
 }
 
 /// Where a list's method is given an item to hold, counting the list itself.

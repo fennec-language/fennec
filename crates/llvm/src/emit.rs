@@ -4381,7 +4381,7 @@ impl Emit<'_, '_, '_> {
             // The last use of an inline struct's local hands its blocks over.
             if let Operand::Local(from) = value
                 && self.owns_inline(*from)
-                && (self.known.moves(*from) || self.known.is_last_copy(self.at.0, self.at.1))
+                && self.hands_over(*from)
             {
                 self.assign_memory_owned(dest, &held)?;
                 let zero = self.zero_line(&kind, &held);
@@ -4396,10 +4396,7 @@ impl Emit<'_, '_, '_> {
             self.known.is_taken(dest) && matches!(value, Operand::Local(from) if self.known.is_taken(*from));
         if kind.counted() && !self.known.is_borrowed(dest) && !handed_over {
             match value {
-                Operand::Local(from)
-                    if self.owns(*from)
-                        && (self.known.moves(*from) || self.known.is_last_copy(self.at.0, self.at.1)) =>
-                {
+                Operand::Local(from) if self.owns(*from) && self.hands_over(*from) => {
                     let (slot, text) = (self.slot(*from), self.text_of(&kind));
                     self.line(&format!("store {text} zeroinitializer, ptr {slot}"));
                 }
@@ -4881,6 +4878,31 @@ impl Emit<'_, '_, '_> {
             }
         }
         let_go
+    }
+
+    /// Whether what this instruction reads out of a local goes where it's being put with its owner,
+    /// as nothing reads the local again.
+    pub(crate) fn hands_over(&self, local: LocalId) -> bool {
+        self.known.moves(local)
+            || self.known.is_last_copy(self.at.0, self.at.1)
+            || self.known.is_last_made(self.at, local)
+            || self.goes_here(local)
+    }
+
+    /// Whether a local is let go of straight after this instruction, which reads it once: what it
+    /// holds can go where it's being put, with its owner. Let go of after that instead, it was still
+    /// an owner as a new name for it was asked whether it's the only one.
+    fn goes_here(&self, local: LocalId) -> bool {
+        let (block, index) = self.at;
+        if !self.dying.after.get(&(block, index)).is_some_and(|dying| dying.contains(&local)) {
+            return false;
+        }
+        let mut reads = 0;
+        if let Some(inst) = self.function.blocks.get(block).and_then(|block| block.insts.get(index)) {
+            let count = |operand: &Operand| reads += usize::from(*operand == Operand::Local(local));
+            visit(&inst.kind, count, |_| {});
+        }
+        reads == 1
     }
 
     /// The owned locals this function reads for the last time at each instruction, which are let
@@ -5484,6 +5506,50 @@ mod tests {
             .into_iter()
             .find(|unit| unit.function == function)
             .map_or_else(String::new, |unit| unit.text))
+    }
+
+    /// What a local holds goes where it's put last with its owner, whichever way that's seen: read
+    /// only there, put last in a struct or given another name after one of two writes, or, for what
+    /// frees only memory, let go of there. Read twice there, it stays till both have it.
+    #[test]
+    fn whats_put_somewhere_last_goes_with_its_owner() -> Result<(), String> {
+        let types = "struct Held:\n    say: () -> int\n\nstruct Bag:\n    items: list[int]\n\nstruct Box:\n    bag: Bag\n    more = 0\n\n";
+        let gains = |body: &str| -> Result<usize, String> {
+            let source = format!("{types}{body}\ndef main(stdout: Stdout):\n    stdout.print(go(1))\n");
+            let text = text_of(&source, "go")?;
+            let own = text.split("\ndefine ").find(|one| one.contains("@\"f_go\"(")).ok_or("no `go`")?;
+            let one_more = |line: &&str| line.contains(" = add i64 %") && line.ends_with(", 1");
+            let kept = own.matches("call void @\"fen_keep_inline").count();
+            Ok(own.lines().filter(one_more).count() + kept)
+        };
+        // Calling what a struct holds holds it for the call: one more, wherever it came from.
+        for (body, called) in [
+            (
+                "def go(n: int) -> int:\n    say = () => n + 1\n    held = Held(say)\n    return held.say() + n\n",
+                1,
+            ),
+            (
+                "def go(n: int) -> int:\n    mut say = () => n + 1\n    if n > 3: say = () => n + 2\n    held = Held(say)\n    return held.say() + n\n",
+                1,
+            ),
+            (
+                "def go(n: int) -> int:\n    mut say = () => n + 1\n    if n > 3: say = () => n + 2\n    mut other = say\n    if n > 5: other = () => n + 7\n    return other() + n\n",
+                0,
+            ),
+            (
+                "def go(n: int) -> int:\n    bag = Bag(items=[n])\n    seen = len(bag.items)\n    box = Box(bag=bag)\n    return seen + len(box.bag.items)\n",
+                0,
+            ),
+            (
+                "def go(n: int) -> int:\n    items = [n]\n    seen = len(items)\n    rows = [items]\n    return seen + len(rows)\n",
+                0,
+            ),
+        ] {
+            assert_eq!(gains(body)?, called, "{body}");
+        }
+        let twice = "def go(n: int) -> int:\n    items = [n]\n    seen = len(items)\n    rows = [items, items]\n    return seen + len(rows)\n";
+        assert_eq!(gains(twice)?, 2);
+        Ok(())
     }
 
     /// A list whose items hold no blocks, ints or a struct of plain fields, is cleared by setting

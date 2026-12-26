@@ -34,8 +34,9 @@ pub(crate) struct Dying {
 /// of those with no owner of its own. And the locals that something else leans on some other way: read
 /// in its place, borrowed from or taken from.
 ///
-/// What a loop reads turn after turn is gone through too, if `owned` says it's the function's to let
-/// go of: the list of `for e in world.nums`, or what that was read out of.
+/// What's looked into is gone through too, if `owned` says it's the function's to let go of: `bag` for
+/// `len(bag.items)`, which is read again as long as `bag.items` is. And so is what a loop reads turn
+/// after turn: the list of `for e in world.nums`, or what that was read out of.
 pub(crate) fn standing(
     function: &Function,
     known: &Analysis,
@@ -45,15 +46,12 @@ pub(crate) fn standing(
         known.map_walks.iter().chain(&known.enumerated).map(|(made, held)| (*made, *held)).collect();
     let mut walked: BTreeSet<usize> = stands.values().map(|held| held.0).collect();
     for local in (0..function.locals.len()).map(LocalId) {
-        if known.read_once(local) {
-            continue;
-        }
         let mut held = local;
         for _ in 0..function.locals.len() {
             let Some(whole) = known.lender(held).or_else(|| known.alias(held)) else { break };
             held = whole;
         }
-        if owned(held.0) {
+        if owned(held.0) && (held != local || !known.read_once(local)) {
             walked.insert(held.0);
         }
     }
@@ -84,7 +82,7 @@ pub(crate) fn standing(
             let (mut reads, mut writes) = (Vec::new(), Vec::new());
             // An item read with no owner of its own leans on what holds it, not on its key.
             let holder = match &inst.kind {
-                InstKind::GetIndex { dest, object, .. } if only_borrowed(known, *dest) => Some(object),
+                InstKind::GetIndex { dest, object, .. } if known.is_borrowed(*dest) => Some(object),
                 _ => None,
             };
             visit(
@@ -150,18 +148,6 @@ pub(crate) fn standing(
     let stands =
         stands.keys().chain(&walked).filter_map(|at| Some((*at, whole_of(&stands, LocalId(*at))?))).collect();
     (stands, leaned_on)
-}
-
-/// Whether a local is read out of something with no owner of its own, and stands for nothing else.
-fn only_borrowed(known: &Analysis, local: LocalId) -> bool {
-    known.is_borrowed(local)
-        && !known.is_taken(local)
-        && known.alias(local).is_none()
-        && !known.unmade.contains(&local.0)
-        && !known.enumerated.contains_key(&local.0)
-        && !known.map_walks.contains_key(&local.0)
-        && !known.walk_items.contains_key(&local.0)
-        && !known.pairs.contains_key(&local.0)
 }
 
 /// The locals `eligible` allows that `function` reads for the last time at each instruction, and
@@ -333,5 +319,114 @@ fn quiet(layouts: &Layouts, ty: Ty, seen: &mut HashSet<u32>) -> bool {
             _ => true,
         }),
         _ => true,
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use fennec_check::Type;
+
+    use super::*;
+
+    const TYPES: &str = "struct Bag:\n    items: list[int]\n    full = False\n\nstruct Room:\n    bag: Bag\n    name = \"\"\n\ndef fresh(n: int) -> Bag:\n    return Bag(items=[n])\n\ndef put(ref bag: Bag, n: int):\n    bag.items.append(n)\n\n";
+
+    /// Where the named locals of a function called `go` are let go of before it leaves, as
+    /// `name: line`, the line being the one that reads it last, or, after `name, before: `, the
+    /// one that a block it isn't read in starts with.
+    fn let_go(body: &str) -> Result<Vec<String>, String> {
+        let source = format!("{TYPES}{body}");
+        let mut module = fennec_syntax::parse(&source).map_err(|err| format!("{err:?}"))?;
+        let checked = fennec_check::check_and_resolve(&mut module).map_err(|err| format!("{err:?}"))?;
+        let program = fennec_ir::lower(&module, &checked);
+        let function = program.functions.iter().find(|function| function.name == "go").ok_or("no `go`")?;
+        let known = crate::analysis::analyzed_alone(function);
+        let named = |local: LocalId| function.locals.get(local.0).and_then(|local| local.name.as_deref());
+        let owned = |at: usize| {
+            let holds = function.locals.get(at).is_some_and(|local| {
+                matches!(local.ty, Type::List(_) | Type::Dict(..) | Type::Named(_) | Type::Str)
+            });
+            let local = LocalId(at);
+            let looks = known.is_borrowed(local) || known.is_taken(local) || known.alias(local).is_some();
+            at >= function.params && holds && !looks
+        };
+        let (stands, leaned_on) = standing(function, &known, &owned);
+        let found = dying(function, &|at| owned(at) && !leaned_on.contains(&at), &stands);
+        let line = |block: usize, index: usize| {
+            let inst = function.blocks.get(block).and_then(|block| block.insts.get(index));
+            let start = inst.map_or(0, |inst| inst.span.start as usize);
+            let before = source.get(..start).unwrap_or_default().lines().count();
+            source.lines().nth(before.saturating_sub(1)).unwrap_or_default().trim().to_owned()
+        };
+        let after = found.after.iter().flat_map(|(at, locals)| {
+            locals.iter().filter_map(|local| Some(format!("{}: {}", named(*local)?, line(at.0, at.1))))
+        });
+        let entering = found.entering.iter().flat_map(|(at, locals)| {
+            locals.iter().filter_map(|local| Some(format!("{}, before: {}", named(*local)?, line(*at, 0))))
+        });
+        let mut said: Vec<String> = after.chain(entering).collect();
+        said.sort();
+        Ok(said)
+    }
+
+    /// A value that's only looked into, a field of it, a field of that or an item's, is let go of
+    /// at its last look. It was held until the function left, so once it was put somewhere too, the
+    /// next change there copied it whole.
+    #[test]
+    fn whats_looked_into_goes_at_its_last_look() -> Result<(), String> {
+        for (body, gone) in [
+            (
+                "def go(n: int) -> int:\n    got = fresh(n)\n    seen = len(got.items)\n    return seen + n\n",
+                "got: seen = len(got.items)",
+            ),
+            (
+                "def go(n: int) -> int:\n    got = fresh(n)\n    seen = len(got.items)\n    rows = [got]\n    more = n + 1\n    return seen + more + len(rows)\n",
+                "got: rows = [got]",
+            ),
+            (
+                "def go(n: int) -> int:\n    room = Room(bag=fresh(n))\n    seen = len(room.bag.items)\n    return seen + n\n",
+                "room: seen = len(room.bag.items)",
+            ),
+            (
+                "def go(n: int) -> int:\n    rows = [fresh(n)]\n    seen = len(rows[0].items)\n    return seen + n\n",
+                "rows: seen = len(rows[0].items)",
+            ),
+            (
+                "def go(n: int) -> int:\n    got = fresh(n)\n    if got.full: return 1\n    return n\n",
+                "got: if got.full: return 1",
+            ),
+        ] {
+            assert!(let_go(body)?.iter().any(|one| one == gone), "{body}{:?}", let_go(body)?);
+        }
+        Ok(())
+    }
+
+    /// One way on that looks no more lets go of it as it starts.
+    #[test]
+    fn a_way_on_that_looks_no_more_lets_go() -> Result<(), String> {
+        let body = "def go(n: int, some: bool) -> int:\n    got = fresh(n)\n    more = n + 1\n    if some: return len(got.items)\n    more_yet = more + n\n    return more_yet\n";
+        assert_eq!(
+            let_go(body)?,
+            ["got, before: more_yet = more + n", "got: if some: return len(got.items)"]
+        );
+        Ok(())
+    }
+
+    /// The list a loop goes through, read again each turn, goes as the loop ends.
+    #[test]
+    fn a_loops_own_list_goes_as_it_ends() -> Result<(), String> {
+        let body = "def go(n: int) -> int:\n    got = list(range(n))\n    mut seen = 0\n    for item in got: seen += item\n    more = n + 1\n    return seen + more\n";
+        assert_eq!(let_go(body)?, ["got, before: more = n + 1"]);
+        Ok(())
+    }
+
+    /// An item that's only looked at leans on what holds it, so its key goes at its last read. One
+    /// taken out to be changed goes back by its key, which is held.
+    #[test]
+    fn a_key_goes_unless_an_item_goes_back_by_it() -> Result<(), String> {
+        let looked = "def go(rows: dict[str, Bag], n: int) -> int:\n    key = f\"{n}\"\n    seen = len(rows[key].items)\n    return seen + n\n";
+        assert_eq!(let_go(looked)?, ["key: seen = len(rows[key].items)"]);
+        let changed = "def go(ref rows: dict[str, Bag], n: int) -> int:\n    key = f\"{n}\"\n    rows[key].items.append(n)\n    return n\n";
+        assert_eq!(let_go(changed)?, Vec::<String>::new());
+        Ok(())
     }
 }

@@ -4,7 +4,7 @@
 //! inside an optional. A backend or the optimizer can do that in place.
 
 use fennec_check::Type;
-use fennec_syntax::{BinOp, Expr, ExprKind, Span, WithName};
+use fennec_syntax::{BinOp, Expr, ExprKind, Span, UnaryOp, WithName};
 
 use super::order::Reads;
 use super::{Lowered, Lowering};
@@ -1028,6 +1028,15 @@ impl Lowering<'_> {
                     self.own_texts_within(&held, &mut Vec::new(), side.span)?;
                 }
             }
+        }
+        // `assert not (count > limit)` compares them as much as `assert count > limit` does.
+        if let ExprKind::Unary { op: UnaryOp::Not, expr } = &cond.kind
+            && let ExprKind::Binary { .. } = &expr.kind
+        {
+            let (test, sides) = self.asserted(expr)?;
+            let flipped = self.temporary(Type::Bool);
+            self.emit(InstKind::Unary { dest: flipped, op: UnaryOp::Not, value: test }, span);
+            return Ok((Operand::Local(flipped), sides));
         }
         let ExprKind::Binary { op, lhs, rhs } = &cond.kind else { return Ok((self.expr(cond)?, None)) };
         match op {

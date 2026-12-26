@@ -2042,6 +2042,12 @@ impl<'c> FnCx<'c> {
             let current = self.lookup(&self.followed_as(name)).map(|(ty, _)| self.checker.settled(&ty));
             let ty = match current {
                 Some(Type::Union(members)) if members.contains(&member) => Type::Union(members),
+                // One that may be None too, which has been said where it was asked, once.
+                Some(Type::Optional(inner))
+                    if *holds && matches!(&*inner, Type::Union(members) if members.contains(&member)) =>
+                {
+                    *inner
+                }
                 _ => match self.union_of(name) {
                     Some(ty) => ty,
                     None => continue,

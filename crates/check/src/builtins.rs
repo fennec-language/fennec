@@ -786,6 +786,10 @@ impl FnCx<'_> {
                 && let Some(help) = crate::habits::extra_argument_help(ty, name)
             {
                 problem.help = Some(help.to_owned());
+            } else if plain.len() > method.arity.1 && !named.is_empty() {
+                let by_name: Vec<String> = named.iter().map(|name| format!("`{name}=`")).collect();
+                let help = format!("what else it takes goes by name: {}", crate::holds::joined(&by_name));
+                problem.help = Some(help);
             }
             self.error(problem);
         }

@@ -2575,6 +2575,89 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// A value given to a function that changes its own copy is changed where it is when nothing reads
+/// it again, as in `world = step(world)`: the first one's constant list is copied, and no other.
+/// Where something does read it again, it's copied as before, and holds what it held.
+#[test]
+fn a_value_no_longer_read_is_changed_by_the_function_given_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("given_and_not_read")?;
+    std::fs::write(dir.join("given_and_not_read.fen"), GIVEN_AND_NOT_READ)?;
+    for how in [&[][..], &["--release"][..]] {
+        let (printed, counts) = printed_and_counts(&dir, "given_and_not_read", how)?;
+        assert_eq!(
+            printed, "200 [201, 1, 1] 400\n[3, 1, 2] [1, 2, 3]\nit's 9 [100, 200]\n[1] [1, 1]\n",
+            "{how:?}"
+        );
+        assert!(count(&counts, "copies") < Some(12) && counts.ends_with(" live 0"), "{how:?}: {counts}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+const GIVEN_AND_NOT_READ: &str = r#"struct Body:
+    marks: list[int]
+
+struct World:
+    bodies: list[Body]
+    names: list[str]
+    ticks = 0
+
+    def named(self, name: str) -> World:
+        mut out = self
+        out.names.append(name)
+        return out
+
+error Full:
+    size: int
+
+def step(world: World) -> World:
+    mut next = world
+    next.ticks += 1
+    next.bodies[0].marks[0] += 1
+    return next
+
+def stepped(world: World, times: int) -> World:
+    if times == 0:
+        return world
+    return stepped(step(world), times - 1)
+
+def in_order(items: list[int]) -> list[int]:
+    mut out = items
+    out.sort()
+    return out
+
+def filled(items: list[int], item: int) -> list[int] fails Full:
+    mut out = items
+    out.append(item)
+    if len(out) > 8:
+        fail Full(len(out))
+    return out
+
+def main(stdout: Stdout):
+    mut world = World([Body([1]), Body([1]), Body([1])], [])
+    for n in range(100):
+        world = step(world).named(f"{n}")
+    world = stepped(world, 100)
+    for n in range(300):
+        world = world.named("more")
+    stdout.print(world.ticks, [body.marks[0] for body in world.bodies], len(world.names))
+    mixed = [3, 1, 2]
+    stdout.print(mixed, in_order(mixed))
+    mut items = [100]
+    for n in range(2, 100):
+        before = items
+        items = filled(items, n * 100) except why:
+            stdout.print(f"it's {why.size} {before[:2]}")
+            break
+    marks = [1]
+    longer = filled(marks, 1) except why:
+        marks + [why.size]
+    stdout.print(marks, longer)
+"#;
+
 /// `ref` in a loop never copies, items that hold blocks of their own included: a dict, a list
 /// and a string. A `Table` gone through as a local, a parameter or a field, or by `enumerate`,
 /// a list in a field, an item changed through `units[id]`, and one copied out with `mut`,

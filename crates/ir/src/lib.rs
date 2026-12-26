@@ -50,6 +50,7 @@ pub mod facts;
 mod guard;
 mod lower;
 mod print;
+mod taken;
 mod validate;
 
 use fennec_check::Type;
@@ -60,6 +61,7 @@ pub use costs::{
 };
 pub use guard::guard_shared;
 pub use lower::{MAIN_SHOWN, Options, SHARED_IN_STD, lower, lower_some, lower_with};
+pub use taken::{change_in_place, only_taken};
 pub use validate::validate;
 
 /// A program's functions: those lowered so far, and those that couldn't be yet.

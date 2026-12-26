@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use fennec_syntax::{
     BinOp, Diagnostic, Edit, Expr, ExprKind, FStrPart, FnDef, Module, Pattern, Sources, Span, Stmt, StmtKind,
-    TokenKind, UnaryOp, lex_source,
+    TokenKind, UnaryOp, apply_fixes, lex_source, parse, read,
 };
 
 use crate::Lint;
@@ -35,20 +35,59 @@ fn widened(sources: &Sources, span: Span, (opened, closed): (usize, usize)) -> O
     Some(Span { start: base + u32::try_from(start).ok()?, end: base + u32::try_from(end).ok()? })
 }
 
-/// Lints whose fixes leave no bracket without its other half. A fix of a statement or an argument can
-/// run up to an expression in it, whose span leaves out the brackets around it, as the last one of
-/// `while (i < n):`. So the fix takes that one too, or, where something else is in between, there is
-/// no fix.
-pub(crate) fn with_whole_brackets(mut found: Vec<Lint>, sources: &Sources) -> Vec<Lint> {
+/// Lints whose fixes leave no bracket without its other half and lose no comment. A fix of a statement
+/// or an argument can run up to an expression in it, whose span leaves out the brackets around it, as
+/// the last one of `while (i < n):`. So the fix takes that one too. One that writes several lines as
+/// one puts the comments between them above it. Where neither can be done, there is no fix.
+pub(crate) fn with_whole_fixes(mut found: Vec<Lint>, sources: &Sources) -> Vec<Lint> {
     for lint in &mut found {
         let fixes = &mut lint.diagnostic.fixes;
-        if let Some(whole) = whole_brackets(fixes, sources) {
-            *fixes = whole;
-        } else {
-            fixes.clear();
-        }
+        let whole = whole_brackets(fixes, sources).and_then(|whole| with_comments(whole, sources));
+        *fixes = whole.unwrap_or_default();
     }
     found
+}
+
+/// A lint's fixes with the comments they'd take out put on lines of their own above the first. Fixes
+/// that only take code out, as an item nothing uses, take its comments along.
+fn with_comments(mut fixes: Vec<Edit>, sources: &Sources) -> Option<Vec<Edit>> {
+    if fixes.iter().all(|fix| fix.text.is_empty()) {
+        return Some(fixes);
+    }
+    let mut lost = Vec::new();
+    for fix in &fixes {
+        lost.extend(comments(&raw(sources, fix.span)?)?);
+    }
+    for fix in &fixes {
+        for comment in comments(&fix.text)? {
+            lost.iter().position(|lost| *lost == comment).map(|at| lost.remove(at));
+        }
+    }
+    if lost.is_empty() {
+        return Some(fixes);
+    }
+    let first = fixes.iter_mut().min_by_key(|fix| fix.span.start)?;
+    let (_, text, base) = sources.file_at(first.span)?;
+    let before = text.get(..usize::try_from(first.span.start.checked_sub(base)?).ok()?)?;
+    let indent = before.get(before.rfind('\n').map_or(0, |newline| newline + 1)..)?;
+    if !indent.trim().is_empty() {
+        return None;
+    }
+    let above: String = lost.iter().map(|comment| format!("{comment}\n{indent}")).collect();
+    first.text.insert_str(0, &above);
+    Some(fixes)
+}
+
+/// The comments in a piece of a program, or `None` if it can't be read alone.
+fn comments(text: &str) -> Option<Vec<String>> {
+    if !text.contains('#') {
+        return Some(Vec::new());
+    }
+    // Read inside brackets of its own, where a line's end and its indent mean nothing.
+    let around = text.matches(')').count() + 1;
+    let inside = format!("{}{text}", "(".repeat(around));
+    let found = lex_source(&inside).ok()?.comments;
+    found.iter().map(|span| inside.get(span.start as usize..span.end as usize).map(str::to_owned)).collect()
 }
 
 fn whole_brackets(fixes: &[Edit], sources: &Sources) -> Option<Vec<Edit>> {
@@ -59,6 +98,34 @@ fn whole_brackets(fixes: &[Edit], sources: &Sources) -> Option<Vec<Edit>> {
         whole.push(Edit { span: widened(sources, fix.span, lone)?, text: fix.text.clone() });
     }
     Some(whole)
+}
+
+/// Whether each text of several lines still reads the same once `span` is `written`. A change that
+/// moves lines in or out moves a text's own lines too, and one that ends beside its last words, as
+/// `"""one\n    two"""` does, holds the spaces its lines start with.
+pub(crate) fn keeps_texts(sources: &Sources, span: Span, written: &str) -> bool {
+    if !written.contains("\"\"\"") {
+        return true;
+    }
+    let Some((_, before, base)) = sources.file_at(span) else { return false };
+    let fix = Diagnostic::new("", span).with_fix(span, written);
+    let after = apply_fixes(before, base, &[fix]).and_then(|after| long_texts(&after));
+    after.is_some_and(|after| long_texts(before) == Some(after))
+}
+
+/// The texts in `source` that have a line's end in them, in the order they're written.
+fn long_texts(source: &str) -> Option<Vec<String>> {
+    let module = parse(source).ok()?;
+    let mut found = Vec::new();
+    read::exprs(&module, &mut |expr| match &expr.kind {
+        ExprKind::Str(text) => found.extend(text.contains('\n').then(|| text.clone())),
+        ExprKind::FStr(parts) => found.extend(parts.iter().filter_map(|part| match part {
+            FStrPart::Text(text) => text.contains('\n').then(|| text.clone()),
+            FStrPart::Expr { .. } => None,
+        })),
+        _ => {}
+    });
+    Some(found)
 }
 
 /// How many `(` in `text` have no `)` after them there, and how many `)` have no `(` before them,
@@ -150,7 +217,7 @@ fn rebound(def: &FnDef) -> HashSet<String> {
     }
     let mut found = HashSet::new();
     block(&def.body, &mut found);
-    fennec_syntax::read::in_function(def, &mut |expr| match &expr.kind {
+    read::in_function(def, &mut |expr| match &expr.kind {
         ExprKind::Comprehension { names, .. } | ExprKind::Lambda { params: names, .. } => {
             found.extend(names.iter().cloned());
         }
@@ -189,7 +256,7 @@ fn compared_bools(module: &Module) -> HashSet<(u32, u32)> {
     let mut judged: HashMap<(u32, u32), bool> = HashMap::new();
     for def in functions(module) {
         let rebound = rebound(def);
-        fennec_syntax::read::in_function(def, &mut |expr| {
+        read::in_function(def, &mut |expr| {
             if let ExprKind::Binary { op: BinOp::Eq | BinOp::NotEq, lhs, rhs } = &expr.kind
                 && matches!(rhs.kind, ExprKind::Bool(_))
             {
@@ -358,7 +425,7 @@ fn concat_to_fstring(expr: &Expr, sources: &Sources) -> Option<Lint> {
 fn expressions(module: &Module, sources: &Sources) -> Vec<Lint> {
     let mut found = Vec::new();
     let bools = compared_bools(module);
-    fennec_syntax::read::exprs(module, &mut |expr| {
+    read::exprs(module, &mut |expr| {
         found.extend(plain_compare(expr, sources, &bools));
         found.extend(negated_compare(expr, sources));
         found.extend(plain_fstring(expr, sources));

@@ -7,7 +7,7 @@ use fennec_syntax::{
 };
 
 use crate::Lint;
-use crate::rewrites::{operand, raw};
+use crate::rewrites::{keeps_texts, operand, raw};
 use crate::sizes::{blocks, end_of, functions};
 
 /// Whether code after this statement in its block can never run.
@@ -104,8 +104,8 @@ fn column(text: &str, at: usize) -> Option<usize> {
 }
 
 /// An `else` after branches that all leave, whose body can follow the `if` a level out. It's
-/// left alone when moving the body could change it: a comment beside `else:`, or a line in the
-/// body less indented than the body.
+/// left alone when moving the body could change it: a comment beside `else:`, a line in the body
+/// less indented than the body, or a text of several lines that holds its lines' indents.
 fn needless_else(stmt: &Stmt, sources: &Sources) -> Option<Lint> {
     let StmtKind::If { branches, otherwise: Some(otherwise) } = &stmt.kind else { return None };
     if !branches.iter().all(|(_, body)| always_leaves(body)) {
@@ -130,9 +130,13 @@ fn needless_else(stmt: &Stmt, sources: &Sources) -> Option<Lint> {
     }
     let at = |offset: usize| u32::try_from(offset).ok().map(|offset| offset + base);
     let span = Span { start: at(else_at)?, end: at(body_start + body.len())? };
+    let moved = moved.join("\n");
+    if !keeps_texts(sources, span, &moved) {
+        return None;
+    }
     let diagnostic = Diagnostic::new("every branch above leaves, so this needs no `else`", span)
         .with_help("its body can follow the `if`, a level out")
-        .with_fix(span, moved.join("\n"));
+        .with_fix(span, moved);
     Some(Lint::new("needless-else", diagnostic))
 }
 

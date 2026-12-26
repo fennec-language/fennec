@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Sources, Span, Stmt, StmtKind};
 
 use crate::Lint;
+use crate::rewrites::keeps_texts;
 use crate::sizes::{blocks, functions};
 
 /// The fewest branches that make a chain a `match`.
@@ -126,8 +127,9 @@ fn chains(stmts: &[Stmt], sources: &Sources, found: &mut Vec<Lint>) {
         if let Some((subject, written, end)) = as_match(stmt, sources)
             && let Some((_, _, base)) = sources.file_at(stmt.span)
             && let Ok(end) = u32::try_from(end)
+            && let span = (Span { start: stmt.span.start, end: base + end })
+            && keeps_texts(sources, span, &written)
         {
-            let span = Span { start: stmt.span.start, end: base + end };
             let message = format!("each branch compares `{subject}` with a value: write this as a `match`");
             let diagnostic =
                 Diagnostic::new(message, Span { start: stmt.span.start, end: stmt.span.start + 2 })

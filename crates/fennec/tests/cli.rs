@@ -5910,6 +5910,32 @@ fn fix_never_gives_main_a_capability() {
     );
 }
 
+/// The name a loop over a copy goes over is written only where the program has such a loop: words
+/// like it in a text of several lines or a comment, and a function whose name ends in `copy`, stay.
+/// Each loop has a name of its own, and what a call gives back needs none.
+#[test]
+fn fix_names_only_what_a_loop_really_copies() {
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-cli-{}-looked-like-a-copy", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    let fixed = |name: &str, source: &str| {
+        let program = dir.join(name);
+        std::fs::write(&program, source).unwrap();
+        let fixed = fennec(&["fix", &program.to_string_lossy()], "").unwrap();
+        assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+        std::fs::read_to_string(&program).unwrap()
+    };
+    let none = "NOTE = \"\"\"\nfor item in copy(items):\n    pass\n\"\"\"\n\ndef next_copy(items: list[int]) -> list[int]:\n    return [item + 1 for item in items]\n\ndef main(stdout: Stdout):\n    items = [1, 2]\n    for item in next_copy(items):\n        stdout.print(item)\n    for item in items:  # not copy(items):\n        stdout.print(item, NOTE)\n";
+    let two = "struct World:\n    rows: list[list[int]]\n\ndef main(stdout: Stdout):\n    mut world = World([[1, 2]])\n    for item in copy(world.rows[0]):\n        world.rows[0].append(item)\n    for at, item in enumerate(copy(world.rows[0])):  # copy(world)\n        world.rows[0].append(item + at)\n    for word in copy(\"a b\".split()):\n        stdout.print(word)\n    stdout.print(world.rows)\n";
+    assert_eq!(fixed("none.fen", none), none);
+    assert_eq!(
+        fixed("two.fen", two),
+        "struct World:\n    rows: list[list[int]]\n\ndef main(stdout: Stdout):\n    mut world = World([[1, 2]])\n    rows_before = world.rows[0]\n    for item in rows_before:\n        world.rows[0].append(item)\n    rows_before_2 = world.rows[0]\n    for at, item in enumerate(rows_before_2):  # copy(world)\n        world.rows[0].append(item + at)\n    for word in \"a b\".split():\n        stdout.print(word)\n    stdout.print(world.rows)\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `fennec fix` takes a plain `copy(...)` off, since every copy is a snapshot already, and keeps
 /// one that changes fields. A loop over a copy goes over a name made the line before, as the loop
 /// rule asks, rather than over what it changes.

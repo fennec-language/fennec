@@ -97,6 +97,7 @@ fn fixed_params(source: &str) -> String {
 fn fixed_by(source: &str, made: &dyn Fn(&str) -> bool) -> String {
     let lints = found(source).unwrap_or_default();
     fixed_in_brackets(source, made);
+    fixed_beside_comments(source, made);
     apply(source, lints, made)
 }
 
@@ -150,6 +151,40 @@ fn fixed_in_brackets(source: &str, made: &dyn Fn(&str) -> bool) {
         assert!(!fixed.starts_with("this doesn't parse"), "{fixed}\nwas\n{bracketed}");
         if as_many && fixed != bracketed {
             assert_eq!(shape(&fixed), shape(&plain), "{fixed}\nwas\n{bracketed}");
+        }
+    }
+}
+
+/// Holds that the fixes keep a comment, and give the same program, with one at the end of each line or
+/// above it, one at a time. What nothing uses or reaches takes the comments in it along.
+fn fixed_beside_comments(source: &str, made: &dyn Fn(&str) -> bool) {
+    let made = |rule: &str| made(rule) && !["unused-import", "unused-item", "unreachable"].contains(&rule);
+    let lints = found(source).unwrap_or_default();
+    let plain_lints = lints.len();
+    let plain = shape(&apply(source, lints, &made));
+    let lines: Vec<&str> = source.split_inclusive('\n').collect();
+    for (at, line) in lines.iter().enumerate() {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let beside = format!("{}  # kept (\n", line.trim_end());
+        let above = format!("{}# kept (\n{line}", " ".repeat(indent));
+        for commented in [beside, above] {
+            let mut written = lines.clone();
+            written[at] = &commented;
+            let written = written.concat();
+            if shape(&written) != shape(source) || !written.contains("# kept (") {
+                continue;
+            }
+            let lints = found(&written).unwrap_or_default();
+            let as_many = lints.len() == plain_lints;
+            let fixed = apply(&written, lints, &made);
+            if fixed.is_empty() {
+                continue;
+            }
+            assert!(!fixed.starts_with("this doesn't parse"), "{fixed}\nwas\n{written}");
+            assert!(fixed.contains("# kept ("), "{fixed}\nwas\n{written}");
+            if as_many {
+                assert_eq!(shape(&fixed), plain, "{fixed}\nwas\n{written}");
+            }
         }
     }
 }
@@ -1176,6 +1211,46 @@ fn an_else_after_branches_that_leave_goes() {
         let source = format!("{head}{kept}");
         assert!(!rules(&source).contains(&"needless-else"), "{kept}");
     }
+}
+
+/// A fix that writes several lines as one keeps their comments, above it.
+#[test]
+fn a_fix_that_joins_lines_keeps_their_comments() {
+    assert_eq!(
+        fixed(
+            "def f(n: int):\n    mut i = 0  # from the first\n    # To the last.\n    while i < n:\n        g(i)\n        i += 1  # on\n"
+        ),
+        "def f(n: int):\n    # from the first\n    # To the last.\n    # on\n    for i in range(n):\n        g(i)\n"
+    );
+    assert_eq!(
+        fixed(
+            "def f(ps: list[P]) -> list[str]:\n    mut names = []\n    for p in ps:\n        # Only those alive.\n        if p.alive:\n            names.append(p.name)\n    return names\n"
+        ),
+        "def f(ps: list[P]) -> list[str]:\n    # Only those alive.\n    mut names = [p.name for p in ps if p.alive]\n    return names\n"
+    );
+}
+
+/// A fix that moves lines in or out leaves alone a text of several lines that holds the spaces its
+/// lines start with. One whose `"""` closes on a line of its own reads the same wherever it is, so
+/// it moves with the rest.
+#[test]
+fn a_fix_that_moves_lines_keeps_what_a_text_says() {
+    let needless = |text: &str| {
+        format!("def f(a: int) -> str:\n    if a < 0:\n        return \"\"\n    else:\n        {text}\n")
+    };
+    assert_eq!(rules(&needless("return \"\"\"one\n            two\"\"\"")), NONE);
+    assert_eq!(rules(&needless("return f\"\"\"one\n            {a}\"\"\"")), NONE);
+    assert_eq!(
+        fixed(&needless("return \"\"\"\n        one\n          two\n        \"\"\"")),
+        "def f(a: int) -> str:\n    if a < 0:\n        return \"\"\n    return \"\"\"\n    one\n      two\n    \"\"\"\n"
+    );
+    let chain = |text: &str| {
+        format!(
+            "def f(a: int) -> str:\n    if a == 1:\n        x = {text}\n    elif a == 2:\n        x = \"b\"\n    elif a == 3:\n        x = \"c\"\n    else:\n        x = \"d\"\n    return x\n"
+        )
+    };
+    assert_eq!(rules(&chain("\"\"\"one\n    two\"\"\"")), NONE);
+    assert_eq!(rules(&chain("\"\"\"\n        one\n        \"\"\"")), ["elif-to-match"]);
 }
 
 #[test]

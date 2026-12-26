@@ -1,0 +1,102 @@
+from std.collections import Id, Table
+
+struct Unit:
+    hp: int
+    tags: list[int]
+
+error Tired:
+    At(hp: int)
+
+## No unit's `hp` is under none, and each has an even number of tags.
+struct Kept:
+    each: list[Unit] where all([unit.hp >= 0 and len(unit.tags) % 2 == 0 for unit in each])
+
+struct Deep:
+    kept: list[Kept] where len(kept) < 5
+    more: Table[Unit] where all([unit.hp >= 0 for unit in more])
+
+def units(count: int) -> list[Unit]:
+    return [Unit(hp=at, tags=[]) for at in range(count)]
+
+def bump(ref unit: Unit, by: int):
+    unit.hp -= by
+    unit.tags.append(by)
+
+## Broken in the middle of each turn, and whole again at its end, however it ends.
+def turns(ref kept: Kept, stop: int) -> int:
+    mut seen = 0
+    for ref unit in kept.each:
+        unit.hp -= 50
+        bump(ref unit, by=3)
+        seen += sum([other.hp for other in kept.each])
+        unit.tags.append(len(kept.each))
+        unit.hp += 54
+        if unit.hp == stop: break
+        if unit.hp % 2 == 0: continue
+        unit.tags.append(1)
+        unit.tags.append(kept.each[0].hp)
+        if unit.hp == stop + 1: return seen
+    return seen + 1000
+
+def failing(ref kept: Kept, stop: int) fails Tired:
+    for ref unit in kept.each:
+        unit.hp -= 50
+        unit.hp += len(kept.each) + 50
+        if unit.hp == stop: fail .At(unit.hp + len(kept.each))
+
+def nested(ref deep: Deep) -> int:
+    mut seen = 0
+    for ref kept in deep.kept:
+        for ref unit in kept.each:
+            unit.hp -= 9
+            seen += len(kept.each) + len(deep.kept)
+            unit.hp += 10
+    for ref unit in deep.more:
+        unit.hp -= 9
+        seen += sum([other.hp for other in deep.more])
+        unit.hp += 10
+    return seen
+
+struct Named:
+    more: Table[Unit] where all([unit.hp >= 0 for unit in more])
+    named: dict[str, Unit] where all([unit.hp >= 0 for unit in named.values()])
+
+def by_key(ref all: Named) -> int:
+    mut seen = 0
+    for id, ref unit in all.more.items():
+        unit.hp -= 9
+        seen += all.more[id].hp
+        unit.hp += 10
+    for name, ref unit in all.named.items():
+        bump(ref unit, by=9)
+        if name == "b":
+            unit.hp += 9
+            continue
+        seen += len(all.named)
+        unit.hp += 10
+    return seen
+
+def waits(count: int) -> Iterator[int]:
+    mut kept = Kept(units(count))
+    for ref unit in kept.each:
+        unit.hp -= 9
+        yield kept.each[0].hp
+        unit.hp += 10
+        yield unit.hp
+    yield sum([unit.hp for unit in kept.each])
+
+def main(stdout: Stdout):
+    mut kept = Kept(units(8))
+    for stop in [100, 4, 5, 6]:
+        stdout.print(turns(ref kept, stop), kept)
+    failing(ref kept, stop=13) except .At(hp): stdout.print("tired", hp)
+    failing(ref kept, stop=21) except .At(hp): stdout.print("tired", hp)
+    stdout.print(kept)
+    mut more = Table[Unit]()
+    for unit in units(3):
+        _ = more.add(unit)
+    mut deep = Deep([Kept(units(2)), Kept(units(3))], more)
+    stdout.print(nested(ref deep), deep.kept, [unit for unit in deep.more])
+    mut all = Named(deep.more, {"a": Unit(1, []), "b": Unit(4, []), "c": Unit(2, [])})
+    stdout.print(by_key(ref all), all.named, [unit.hp for unit in all.more])
+    stdout.print(list(waits(4)))

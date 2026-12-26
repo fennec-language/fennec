@@ -17,7 +17,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use fennec_check::Type;
 
 use crate::costs::insts::{operands, reads, terminator_reads};
-use crate::{BinOp, Function, Inst, InstKind, Local, LocalId, Operand, Program, Terminator};
+use crate::{
+    BinOp, Block, FormatPart, Function, Inst, InstKind, Local, LocalId, Operand, Program, Terminator,
+};
 
 /// The built-in that gives a value of any type holding nothing, for a place nothing reads before
 /// it's written again. A program never comes to read one.
@@ -135,12 +137,15 @@ fn found(program: &Program, left_out: &HashSet<String>) -> Vec<(usize, Found)> {
         .map(|function| (function.name.clone(), function.mut_params.clone()))
         .collect();
     let holds = Holds::new(program);
+    let resumes: HashSet<&str> = program.generators.iter().map(|def| def.resume.as_str()).collect();
     program
         .functions
         .iter()
         .enumerate()
         .filter(|(_, function)| !left_out.contains(&function.name))
-        .map(|(at, function)| (at, to_let_go(function, &holds, &changed_by)))
+        .map(|(at, function)| {
+            (at, to_let_go(function, &holds, &changed_by, resumes.contains(function.name.as_str())))
+        })
         .filter(|(_, (places, _))| !places.is_empty())
         .collect()
 }
@@ -186,8 +191,17 @@ fn write_in(function: &mut Function, places: Vec<Gone>) {
 }
 
 /// The places of `function` to let go of early, each with its type and where.
-fn to_let_go(function: &Function, holds: &Holds<'_>, changed_by: &HashMap<String, Vec<usize>>) -> Found {
-    let writes = Writes::of(function);
+///
+/// In a function that `resumes` a generator, a local that isn't read again before it returns is one
+/// too. The backend sees that by itself of a local with one value, but a name changed on the way,
+/// as a `ref` case's is, has another out of the generator's block each time it goes on.
+fn to_let_go(
+    function: &Function,
+    holds: &Holds<'_>,
+    changed_by: &HashMap<String, Vec<usize>>,
+    resumes: bool,
+) -> Found {
+    let writes = Writes::of(function, resumes);
     let mut places: Vec<(&Place, &Type)> = Vec::new();
     let mut of_root: HashMap<LocalId, Vec<&Place>> = HashMap::new();
     for (place, value, _) in &writes.all {
@@ -201,7 +215,7 @@ fn to_let_go(function: &Function, holds: &Holds<'_>, changed_by: &HashMap<String
     if places.is_empty() {
         return Found::default();
     }
-    let looked = Looked::at(function, &writes, changed_by);
+    let looked = Looked::at(function, &writes, changed_by, resumes);
     let (mut alone, mut copied) = (BTreeSet::new(), BTreeSet::new());
     let mut found = Vec::new();
     for (place, ty) in places {
@@ -231,13 +245,19 @@ struct Writes {
 }
 
 impl Writes {
-    fn of(function: &Function) -> Self {
+    fn of(function: &Function, resumes: bool) -> Self {
         // A local of the function's own is let go of where it's read last without this. What a
         // `ref` parameter holds is the caller's, and one put back somewhere stands for what's there.
         let mut kept: HashSet<LocalId> = function.mut_params.iter().copied().map(LocalId).collect();
         kept.extend(insts(function).filter_map(|inst| match &inst.kind {
             InstKind::SetField { value: Operand::Local(value), .. }
             | InstKind::SetIndex { value: Operand::Local(value), .. } => Some(*value),
+            // One whose `ref` case a generator is in, which has a value out of its block too.
+            InstKind::GetCaseField { value: Operand::Local(value), .. }
+                if resumes && value.0 >= function.params =>
+            {
+                Some(*value)
+            }
             _ => None,
         }));
         let mut writes = Self { all: Vec::new(), of: HashMap::new() };
@@ -281,6 +301,39 @@ fn written(inst: &InstKind, kept: &HashSet<LocalId>) -> Option<(Place, LocalId)>
     }
 }
 
+/// The locals of a block that `object.field += text` goes by, whose text the backend grows where it
+/// is, and those of `object.field += "a" + b` where nothing `b` is read out of could be the text.
+fn text_grown_in_a_field(function: &Function, block: &Block) -> Vec<LocalId> {
+    let given = |part: &FormatPart| match part {
+        FormatPart::Value { value: Operand::Local(part), .. } => {
+            part.0 < function.params && !function.mut_params.contains(&part.0)
+        }
+        _ => true,
+    };
+    let grown = |read: &Inst, joined: Option<LocalId>, grow: &Inst, put: &Inst| {
+        let InstKind::GetField { dest, object: Operand::Local(from), field } = &read.kind else {
+            return None;
+        };
+        let InstKind::Binary { dest: sum, op: BinOp::Add, lhs, rhs } = &grow.kind else { return None };
+        let InstKind::SetField { object, path, value } = &put.kind else { return None };
+        let text = Operand::Local(*dest);
+        let same = sum == dest && *lhs == text && *value == text && object == from;
+        let is_text = function.locals.get(dest.0).is_some_and(|local| local.ty == Type::Str);
+        let added = joined.is_none_or(|joined| *rhs == Operand::Local(joined));
+        (same && is_text && added && *path == [field.clone()]).then_some(*dest)
+    };
+    let by_one = block.insts.windows(3).filter_map(|insts| {
+        let [read, grow, put] = insts else { return None };
+        grown(read, None, grow, put)
+    });
+    let joined = block.insts.windows(4).filter_map(|insts| {
+        let [read, join, grow, put] = insts else { return None };
+        let InstKind::Format { dest, parts } = &join.kind else { return None };
+        if parts.iter().all(given) { grown(read, Some(*dest), grow, put) } else { None }
+    });
+    by_one.chain(joined).collect()
+}
+
 /// How a place stands before an instruction, going back from what comes after.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum After {
@@ -295,6 +348,8 @@ enum After {
 struct Looked<'f> {
     function: &'f Function,
     writes: &'f Writes,
+    /// Whether it resumes a generator (see [`to_let_go`]).
+    resumes: bool,
     /// The blocks that go on to each.
     before: Vec<Vec<usize>>,
     /// The locals read after each block, before they're written again.
@@ -316,6 +371,9 @@ struct Looked<'f> {
     /// Those changed by an instruction that isn't seen to write them, as a call given one by `ref`
     /// does: an index that was moved so names another item after.
     moved: HashSet<LocalId>,
+    /// Those text is read to out of a field, added to in and put straight back from, which the
+    /// backend does where the text is.
+    grown: HashSet<LocalId>,
     /// The locals a change to a place goes by, there and back (see [`crate::ChangedPlace`]), which
     /// the backend takes out and puts back together.
     together: HashSet<LocalId>,
@@ -344,10 +402,16 @@ struct TakenFrom {
 }
 
 impl<'f> Looked<'f> {
-    fn at(function: &'f Function, writes: &'f Writes, changed_by: &HashMap<String, Vec<usize>>) -> Self {
+    fn at(
+        function: &'f Function,
+        writes: &'f Writes,
+        changed_by: &HashMap<String, Vec<usize>>,
+        resumes: bool,
+    ) -> Self {
         let mut looked = Self {
             function,
             writes,
+            resumes,
             before: vec![Vec::new(); function.blocks.len()],
             read_later: crate::taken::read_later(function),
             in_use: HashMap::new(),
@@ -363,6 +427,7 @@ impl<'f> Looked<'f> {
                     changed(&inst.kind, changed_by).into_iter().filter(move |local| Some(*local) != written)
                 })
                 .collect(),
+            grown: HashSet::new(),
             together: HashSet::new(),
         };
         for place in &function.places {
@@ -403,6 +468,14 @@ impl<'f> Looked<'f> {
                 looked.in_use.entry(local).or_default().insert(at);
             }
         }
+        let times =
+            |text: &LocalId| looked.named.get(text).into_iter().flat_map(BTreeMap::values).flatten().count();
+        looked.grown = function
+            .blocks
+            .iter()
+            .flat_map(|block| text_grown_in_a_field(function, block))
+            .filter(|text| times(text) == 3)
+            .collect();
         looked
     }
 
@@ -424,7 +497,8 @@ impl<'f> Looked<'f> {
         let reads: BTreeSet<LocalId> = if whole {
             BTreeSet::from([place.root])
         } else {
-            steps.iter().filter(|(_, along)| **along == far).map(|(local, _)| *local).collect()
+            let there = steps.iter().filter(|(_, along)| **along == far).map(|(local, _)| *local);
+            there.filter(|local| !self.grown.contains(local)).collect()
         };
         // One put straight back is taken out and put back by the backend, which costs less, where
         // the local it's in is given nothing else.
@@ -509,7 +583,8 @@ impl<'f> Looked<'f> {
             }
             let watched = |local: &LocalId| taken.waits_for.contains(local) || taken.leading.contains(local);
             let mut live = self.live_at_end(at, watched);
-            let mut stands = at_end(after.get(at).copied().unwrap_or(After::Read), &block.end, place);
+            let mut stands =
+                at_end(after.get(at).copied().unwrap_or(After::Read), &block.end, place, self.dies(place));
             let mut ahead = to_change.contains(&at);
             let is_gone = |stands: After, ahead: bool, live: &BTreeSet<LocalId>, there: Option<bool>| {
                 stands == After::WrittenOver
@@ -636,7 +711,8 @@ impl<'f> Looked<'f> {
             InstKind::GetIndex { index, .. } => {
                 let listed = self.function.locals.get(from.0).map(|local| &local.ty);
                 // Finding a dict's value again takes a lookup, and one there is known only by its key.
-                let list = matches!(listed, Some(Type::List(_) | Type::Array(..)));
+                let list = matches!(listed, Some(Type::List(_) | Type::Array(..)))
+                    || self.resumes && matches!(listed, Some(Type::Table(_)));
                 (list && along == place.path.len() && place.index.as_ref() == Some(index))
                     .then_some(along + 1)
             }
@@ -701,6 +777,11 @@ impl<'f> Looked<'f> {
         later.chain(end).filter(watched).collect()
     }
 
+    /// Whether a place is a local that nothing reads once the function returns, where that counts.
+    fn dies(&self, place: &Place) -> bool {
+        self.resumes && place.path.is_empty() && place.index.is_none() && place.root.0 >= self.function.params
+    }
+
     /// How a place stands at the end of each block, by what comes after it.
     fn what_comes_after(&self, place: &Place) -> Vec<After> {
         let blocks = &self.function.blocks;
@@ -723,7 +804,7 @@ impl<'f> Looked<'f> {
             let Some(block) = blocks.get(at) else { continue };
             let read = block.end.targets().iter().any(|next| starts.get(next.0) == Some(&After::Read));
             let end = if read { After::Read } else { After::WrittenOver };
-            let mut stands = at_end(end, &block.end, place);
+            let mut stands = at_end(end, &block.end, place, self.dies(place));
             if self.ends.contains(&at) || index.is_some_and(|index| index.contains_key(&at)) {
                 for inst in block.insts.iter().rev() {
                     stands = self.stand_before(&inst.kind, place, stands);
@@ -958,9 +1039,10 @@ fn changed(inst: &InstKind, changed_by: &HashMap<String, Vec<usize>>) -> Vec<Loc
 }
 
 /// How a place stands at a block's end, before what ends it.
-fn at_end(after: After, end: &Terminator, place: &Place) -> After {
+fn at_end(after: After, end: &Terminator, place: &Place, dies: bool) -> After {
     // A crash leaves nothing to read it: what a `lock` holds is put back as it was.
     match end {
+        Terminator::Return(_) if dies && !terminator_reads(end).contains(&place.root) => After::WrittenOver,
         Terminator::Return(_) => After::Read,
         _ if terminator_reads(end).contains(&place.root) => After::Read,
         _ => after,
@@ -974,13 +1056,17 @@ mod tests {
     /// What `main` lets go of early: the places it puts a value in that holds nothing, and whether
     /// that's after a print in the same block.
     fn let_go(source: &str) -> Vec<String> {
+        let_go_in(source, "main")
+    }
+
+    fn let_go_in(source: &str, name: &str) -> Vec<String> {
         let mut module = fennec_syntax::parse(source).unwrap();
         let checked = fennec_check::check_and_resolve(&mut module).unwrap();
         let mut program = lower(&module, &checked);
         assert!(program.not_lowered.is_empty(), "{:?}", program.not_lowered);
         crate::change_in_place(&mut program);
         validate(&program).unwrap();
-        let main = program.functions.iter().find(|function| function.name == "main").unwrap();
+        let main = program.functions.iter().find(|function| function.name == name).unwrap();
         let mut found = Vec::new();
         for block in &main.blocks {
             let mut prints = 0;
@@ -996,6 +1082,9 @@ mod tests {
                 let place = match &pair[1].kind {
                     crate::InstKind::SetField { path, .. } => path.join("."),
                     crate::InstKind::SetIndex { path, .. } => format!("{}[]", path.join(".")),
+                    crate::InstKind::Copy { dest, .. } => {
+                        format!("local {}", main.locals[dest.0].name.as_deref().unwrap_or(""))
+                    }
                     other => format!("{other:?}"),
                 };
                 found.push(format!("{place}{}", " after a print".repeat(prints)));
@@ -1028,6 +1117,19 @@ mod tests {
             ),
             ["mode"]
         );
+    }
+
+    /// Text put straight back once it's added to grows where it is without this, which costs more:
+    /// `json` writes each field so. What's added may be read out of the text itself, or not.
+    #[test]
+    fn text_that_grows_in_a_field_stays() {
+        let source = |added: &str| {
+            format!(
+                "struct Page:\n    text = \"\"\n    first = True\n    def field(ref self, name: str):\n        other = self.text\n        self.text += {added}\n        self.text += \"b\"\n\ndef main(stdout: Stdout):\n    mut page = Page()\n    page.field(\"a\")\n    stdout.print(page.text)\n"
+            )
+        };
+        assert_eq!(let_go_in(&source("\"<\" + name + \">\""), "Page.field"), Vec::<String>::new());
+        assert_eq!(let_go_in(&source("\"<\" + name + str(len(name)) + \">\""), "Page.field"), ["text"]);
     }
 
     /// An item of what an optional holds, changed where it is: the backend takes it out of the
@@ -1079,6 +1181,31 @@ mod tests {
         assert_eq!(changed("moved(ref at)"), Vec::<String>::new());
         assert_eq!(changed("at += 1"), Vec::<String>::new());
         assert_eq!(changed("stdout.print(at)"), ["[]"]);
+    }
+
+    /// A generator that goes on reads what it kept out of its block, so a name has two values. A
+    /// loop's item, read again after the `yield`, is let go of in its list, and what a `ref` case is
+    /// of once its name is read, as nothing reads it before the function returns.
+    #[test]
+    fn a_generator_lets_go_of_what_it_reads_again_after_a_yield() {
+        let steps = |body: &str| {
+            let source = format!(
+                "enum Mode:\n    Empty\n    Many(held: list[int])\n\ndef steps(count: int) -> Iterator[int]:\n    {}\n\n\
+                 def main(stdout: Stdout):\n    for at in steps(3): stdout.print(at)\n",
+                body.replace('\n', "\n    ")
+            );
+            let_go_in(&source, "steps.resume")
+        };
+        let after = "for ref row in rows:\n    yield len(row)\n    row.append(1)";
+        assert_eq!(steps(&format!("mut rows = [[1], [2]]\n{after}")), ["[]"]);
+        // Nothing's changed after it.
+        let before = "for ref row in rows:\n    yield 1\n    yield len(row)";
+        assert_eq!(steps(&format!("mut rows = [[1], [2]]\n{before}")), Vec::<String>::new());
+        let case = "mut mode: Mode = .Many([1])\nfor at in range(count):\n    match mode:\n        \
+                    case .Many(ref held):\n            held.append(at)\n            yield len(held)\n            \
+                    held.append(at)\n        case .Empty: yield 0";
+        // Once before each change.
+        assert_eq!(steps(case), ["local mode", "local mode"]);
     }
 
     /// Read before it's written over, on any way there, a place keeps what it holds till then.

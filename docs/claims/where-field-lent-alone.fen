@@ -18,6 +18,9 @@ def main(stdout: Stdout):
     for ref level in team.levels:
         level -= 5
         level += 5
+    for ref level in team.levels:
+        level -= 5
+        level += 4 + len(team.levels) // 2
     stdout.print(stats, team)
     lowered(ref stats.level, by=5)
     stdout.print(stats)

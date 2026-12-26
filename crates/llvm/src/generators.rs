@@ -3,7 +3,7 @@
 //! Every generator's block starts the same way, so a loop reads one without knowing which it is.
 
 use fennec_check::Type;
-use fennec_ir::{GeneratorDef, LocalId, Operand, slot};
+use fennec_ir::{GeneratorDef, InstKind, LocalId, Operand, slot};
 use fennec_rt::embed::layout::{FIELDS, GEN_FAILURE, GEN_ITEM, GEN_PC, GEN_RESUME, GEN_STARTED};
 use fennec_syntax::Span;
 
@@ -114,7 +114,12 @@ impl<'p> Emit<'_, '_, 'p> {
     /// the generator ran, so the first change to it after each `yield` copied it all.
     fn take_kept(&mut self, dest: LocalId, kind: &Kind, at: &str) -> Result<(), String> {
         let as_held = self.kind_of(dest)? == kind;
-        if !as_held || self.known.is_borrowed(dest) || self.known.is_taken(dest) {
+        // The workers of a `parallel` stream read its list and its function from here until it ends.
+        let streams =
+            self.function.blocks.iter().flat_map(|block| &block.insts).any(
+                |inst| matches!(&inst.kind, InstKind::Builtin { name, .. } if name == "parallel.stream"),
+            );
+        if !as_held || streams || self.known.is_borrowed(dest) || self.known.is_taken(dest) {
             return self.read_into(dest, kind, at, "");
         }
         if kind.in_memory() {

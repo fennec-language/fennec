@@ -257,6 +257,13 @@ impl FnCx<'_> {
     /// a type holds, since its methods are generated from what it holds.
     fn fits_interface_or_says_why(&mut self, ty: &Type, interface: &str) -> Result<(), (String, String)> {
         let fits = self.fits_interface(ty, interface);
+        // A field whose type was refused is told there, and nothing's written to save it.
+        if fits.is_err()
+            && matches!(interface, "Serializable" | "Deserializable")
+            && self.holds_refused(ty, &mut Vec::new())
+        {
+            return Ok(());
+        }
         if fits.is_err()
             && matches!(interface, "Serializable" | "Deserializable")
             && let Some((place, what, field, owner)) = crate::saving::what_stops_saving(self.checker, ty)
@@ -277,6 +284,18 @@ impl FnCx<'_> {
             ));
         }
         fits
+    }
+
+    /// Whether a type, or what one of its fields holds, was refused. `seen` holds the types looked at.
+    fn holds_refused(&self, ty: &Type, seen: &mut Vec<Type>) -> bool {
+        if ty.has_refused() {
+            return true;
+        }
+        if seen.contains(ty) {
+            return false;
+        }
+        seen.push(ty.clone());
+        self.checker.held_in(ty).iter().any(|held| self.holds_refused(held, seen))
     }
 
     /// Why a value of this type can't be saved for what it is or holds, whatever has the methods, and

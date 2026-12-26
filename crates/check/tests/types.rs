@@ -590,6 +590,59 @@ fn what_goes_where_a_refused_type_is_isnt_a_mistake_too() {
     assert_eq!(problems(program), ["a dict can't hold optional values @ dict[str, int?]"; 2]);
 }
 
+/// A name that doesn't exist is one mistake, wherever its value goes next: a name with a type written
+/// keeps it, and one without stays unknown. Nothing's said of ordering it, saving it, or which of a
+/// type's operators it was meant for.
+#[test]
+fn an_unknown_name_is_told_once_wherever_it_goes() {
+    let program = "
+        from std import json
+
+        enum Light:
+            On
+            Off
+
+        enum Other:
+            Off
+
+        struct Length:
+            n: float
+
+            def -(self, other: Length) -> Length:
+                return Length(self.n - other.n)
+
+            def -(self, other: float) -> float:
+                return self.n - other
+
+        struct Entry:
+            tags = nowhere
+
+        def typed() -> Light:
+            last: Light? = nowhere
+            return last else .Off
+
+        def slow(ref speed: float):
+            speed = 1.5
+
+        def later() -> float:
+            mut speed = nowhere
+            speed = 7
+            slow(ref speed)
+            return speed
+
+        def ordered(size: float) -> bool:
+            return (nowhere, size) < (size, size) or max([(size, nowhere)]) == (size, size)
+
+        def apart(first: Length) -> Length:
+            length = nowhere
+            return first - length
+
+        def saved() -> str:
+            return json.dumps([Entry()])
+    ";
+    assert_eq!(problems(program), ["`nowhere` doesn't exist @ nowhere"; 6]);
+}
+
 /// Each sized number type is a type of its own: `i64` is `int` and `f64` is `float`, and sizes
 /// never mix, with each other or with `int` and `float`, until one side is converted.
 #[test]

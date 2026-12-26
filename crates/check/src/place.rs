@@ -776,7 +776,13 @@ impl Checker {
     /// the items its declared type says, as `list[list[int]?]` given a comprehension making
     /// `list[list[int]]`: narrower items would refuse the `None` it can still be given. A tuple
     /// holds what a name for each of its items would.
+    ///
+    /// Where the value or the name's own type was refused, only the other says what the name holds,
+    /// and where that's the value, it's one mistake: the name is still of the type refused.
     pub(crate) fn held_as(&mut self, declared: &Type, ty: Type) -> Type {
+        if self.settled(&ty) == Type::Unknown || self.settled(declared) == Type::Unknown {
+            return declared.clone();
+        }
         if let Type::Optional(inner) = self.settled(declared)
             && self.settled(&inner).maybe_none()
             && matches!(self.settled(&ty), Type::Optional(_) | Type::None)

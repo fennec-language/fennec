@@ -913,19 +913,22 @@ impl FnCx<'_> {
         signature.returns
     }
 
+    /// A type's definitions of an operator after its first, `key`, each for another type on the right.
+    fn others_of(&self, key: &str) -> impl Iterator<Item = &String> {
+        let again = format!("{key}{}", crate::extend::OTHER_RIGHT);
+        let from = self.checker.program.functions.range(again.clone()..);
+        from.map(|(found, _)| found).take_while(move |found| found.starts_with(&again))
+    }
+
+    /// Whether a type defines the operator `key` again, for another type on the right.
+    pub(crate) fn has_others(&self, key: &str) -> bool {
+        self.others_of(key).next().is_some()
+    }
+
     /// Which of a type's definitions of an operator a use of it calls: the one defined for exactly
     /// the type on the right, when the type has one again for another, or else its first, `key`.
     pub(crate) fn operator_for(&mut self, receiver: &Type, key: String, right: &Type) -> String {
-        let again = format!("{key}{}", crate::extend::OTHER_RIGHT);
-        let others: Vec<String> = self
-            .checker
-            .program
-            .functions
-            .range(again.clone()..)
-            .map(|(found, _)| found)
-            .take_while(|found| found.starts_with(&again))
-            .cloned()
-            .collect();
+        let others: Vec<String> = self.others_of(&key).cloned().collect();
         if others.is_empty() {
             return key;
         }

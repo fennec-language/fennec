@@ -41,7 +41,7 @@ const CALLS: [Call; 24] = [
     |a, b, _| embed::strings::char_at(a, b),
     |a, b, _| embed::strings::compare(a, b),
     |a, b, _| i64::from(embed::strings::contains(a, b)),
-    |a, b, _| embed::strings::join(a, b),
+    |a, b, _| embed::lists::grow_by(a, b.clamp(0, MOST_COUNT)),
     |a, b, c| embed::strings::slice(a, b, c, 0, 0),
     |a, _, _| embed::strings::int_text(a),
     |a, b, _| embed::dicts::new(a, b.clamp(0, MOST_COUNT)),

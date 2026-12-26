@@ -116,17 +116,15 @@ extend str:
     ## assert "a\nb\r\nc\n".lines() == ["a", "b", "c"]
     ## ```
     def lines(self) -> list[str]:
-        parts = self.split("\n")
-        last = len(parts) - 1
-        mut found = []
-        for at, part in enumerate(parts):
-            if at == last:
-                if part != "":
-                    found.append(part)
-            elif part.endswith("\r"):
-                found.append(part[:-1])
-            else:
-                found.append(part)
+        mut found = list[str]()
+        for part in self.split("\n"):
+            found.append(part[:-1] if part.endswith("\r") else part)
+        # What's after the last `\n` is a line only where there's something, and keeps its `\r`.
+        after = found.pop() else ""
+        if self.endswith("\r"):
+            found.append(f"{after}\r")
+        elif after != "":
+            found.append(after)
         return found
 
     ## The text with `fill` after it to make it `width` characters, as it is if it's that long
@@ -204,9 +202,12 @@ extend str:
     ## ```
     def count(self, part: str) -> int:
         if part == "": return len(self) + 1
-        # Each one taken out leaves the text shorter by its bytes. Looking for them one by one in
-        # what's left copied the rest of the text for each.
-        return (text_size(self) - text_size(self.replace(part, ""))) // text_size(part)
+        # One between each two parts it splits the text into, which a loop finds one by one and makes
+        # nothing of.
+        mut found = -1
+        for _ in self.split(part):
+            found += 1
+        return found
 
     ## Where the last `part` in the text starts, or `None` if it isn't there. An empty `part` is
     ## found at the end, as Python finds it.

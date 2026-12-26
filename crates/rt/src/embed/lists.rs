@@ -647,6 +647,14 @@ pub extern "C" fn grow(list: i64) -> i64 {
     super::made_with("fennec_list_grow", |state| with_one_more(state, list).unwrap_or(list))
 }
 
+/// `grow` by `more` items at once, for `items += more`.
+pub extern "C" fn grow_by(list: i64, more: i64) -> i64 {
+    super::made_with("fennec_list_grow_by", |state| {
+        let more = usize::try_from(more).unwrap_or(0);
+        marked_append(state, list, more).or_else(|| grow_in(state, list, more)).unwrap_or(list)
+    })
+}
+
 /// What `fennec_list_grow` does, for a list the runtime adds to itself: takes over the list's
 /// owner and gives back one with a zeroed item more on the end. That's the same block when it had
 /// one owner and room, a list a lock's log marked changed where it is with the append noted for a
@@ -1348,12 +1356,10 @@ fn insert_into(list: i64, at: i64, (start, end): (i64, i64)) -> i64 {
     })
 }
 
-/// Whether an item of a word equals a word.
+/// Whether an item of a word equals a word. A float isn't asked for here: compiled code looks through
+/// a list of those itself.
 fn same_item(state: &State, element: &Element, item: u64, word: u64) -> bool {
     match element {
-        Element::Float | Element::F32 => {
-            crate::value::floats_same(f64::from_bits(item), f64::from_bits(word))
-        }
         Element::Str | Element::Boxed(_) | Element::Maybe(_) | Element::List(_) | Element::ListOf(_) => {
             super::heap::same(state, item, word)
         }
@@ -1466,32 +1472,6 @@ pub extern "C" fn truncate(list: i64, length: i64) -> i64 {
     })
 }
 
-/// `buffer.extend(other)`: takes over a list's owner and gives back one only that owner holds
-/// with `other`'s items after its own, the same kind of item, each held once more.
-pub extern "C" fn extend(list: i64, other: i64) -> i64 {
-    super::made_with("fennec_list_extend", |state| {
-        let Some(more) = u64::try_from(other).ok().and_then(|other| state.heap.block(other)) else {
-            return list;
-        };
-        let Some(element) = element_of(state, more) else { return list };
-        // Counted by the blocks: items of no words are still items (#2911).
-        let stride = element.words();
-        let added = items(more, stride).to_vec();
-        let more = count_of(more);
-        let used =
-            state.heap.block(u64::try_from(list).unwrap_or(0)).map_or(0, |block| count_of(block) * stride);
-        let grown = marked_append(state, list, more).or_else(|| grow_in(state, list, more)).unwrap_or(list);
-        if let Some(block) = u64::try_from(grown).ok().and_then(|at| state.heap.block_mut(at))
-            && let Some(slots) =
-                block.get_mut(LIST_HEADER_WORDS + used..LIST_HEADER_WORDS + used + added.len())
-        {
-            slots.copy_from_slice(&added);
-        }
-        retain_items(state, &element, &added);
-        grown
-    })
-}
-
 /// Fails with the language's message for `pop` on an empty list.
 pub extern "C" fn pop_empty(start: i64, end: i64) {
     attempt(|_: &mut State| -> Result<(), Diagnostic> {
@@ -1526,33 +1506,6 @@ pub extern "C" fn slice(list: i64, from: i64, to: i64) -> i64 {
         let Some(block) = copy_of(state, address, (element.as_ref(), number), kept, 0) else { return 0 };
         state.heap.insert(block)
     })
-}
-
-/// `a + b`: a new list owned once of a list's items and then another's of the same kind, made with
-/// room for both. A copy of the first, extended, was moved into a bigger block straight away.
-pub extern "C" fn joined_to(list: i64, other: i64) -> i64 {
-    super::made_with("fennec_list_joined_to", |state| {
-        let both = u64::try_from(list).ok().zip(u64::try_from(other).ok());
-        both.and_then(|both| join(state, both)).map_or(0, |block| state.heap.insert(block))
-    })
-}
-
-/// The block of `joined_to`, not in the heap yet.
-fn join(state: &mut State, (list, other): (u64, u64)) -> Option<Box<[u64]>> {
-    let block = state.heap.block(list)?;
-    let element = element_of(state, block)?;
-    let number = shape_word(block)?.checked_sub(state.tables.str_shape + 1 + super::dicts::SHAPES)?;
-    let count = count_of(block);
-    let all = count + count_of(state.heap.block(other)?);
-    let number = usize::try_from(number).ok()?;
-    let mut made = copy_of(state, list, (element.as_ref(), number), 0..count, all)?;
-    let stride = element.words();
-    let added = items(state.heap.block(other)?, stride);
-    let into = made.get_mut(LIST_HEADER_WORDS + count * stride..)?.get_mut(..added.len())?;
-    into.copy_from_slice(added);
-    retain_items(state, &element, into);
-    *made.get_mut(2)? = u64::try_from(all).ok()?;
-    Some(made)
 }
 
 /// The number a kind of item goes by, given it now if it has none. The last few asked for are kept

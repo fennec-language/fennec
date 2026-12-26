@@ -25,6 +25,10 @@ pub const LIST_ROOM: i32 = 24;
 /// Where a list's items start.
 pub const LIST_ITEMS: i32 = 32;
 
+/// The longest text looked for in another, in bytes, by comparing all of it at each place that its
+/// ends fit. A longer one goes to `str`'s search, which takes time in proportion to both texts however
+/// they repeat themselves.
+pub const QUICK_PART: usize = 32;
 /// A string's length in bytes.
 pub const TEXT_BYTES: i32 = 16;
 /// A string's length in characters.
@@ -163,7 +167,7 @@ mod tests {
     }
 
     #[test]
-    fn strings_join_and_grow_a_word_at_a_time_from_any_byte() {
+    fn strings_grow_a_word_at_a_time_from_any_byte() {
         let str = Rc::new(Element::Str);
         let tables = Tables { shapes: vec![Rc::clone(&str)], elements: vec![str], ..Tables::default() };
         start(tables, crate::Inputs::default());
@@ -178,14 +182,6 @@ mod tests {
         }
         grown = strings::append(grown, grown);
         assert_eq!(text_of(grown), expected.repeat(2));
-        let list = lists::new(0, 7);
-        for (at, piece) in (LIST_ITEMS..).step_by(8).zip(pieces) {
-            set_word(list, at, u64::try_from(string(piece)).unwrap());
-        }
-        assert_eq!(text_of(strings::join(string(", "), list)), pieces.join(", "));
-        assert_eq!(text_of(strings::join(string(""), list)), pieces.concat());
-        let chars = u64::try_from(pieces.join("--").chars().count()).unwrap();
-        assert_eq!(word(strings::join(string("--"), list), TEXT_CHARS), Some(chars));
         finish();
     }
 

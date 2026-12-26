@@ -1,0 +1,111 @@
+## `items += more`, `items.extend(more)` and `a + b`, for each kind of item a list lays out its own
+## way, with the list alone, shared, added to itself, empty, in something else, and under a lock whose
+## block fails.
+error Late:
+    pass
+
+enum Way:
+    Up
+    Named(label: str)
+    To(x: int, y: int)
+
+struct Spot:
+    x: int
+    y: int
+
+struct Unit:
+    name: str
+    spots: list[Spot]
+    at: float
+
+struct World:
+    names: list[str]
+    units: list[Unit]
+    rows: list[list[int]]
+
+struct Mark:
+    pass
+
+def long(at: int) -> str:
+    return f"a name too long to be kept in its header {at}"
+
+def every_way[T](items: list[T], more: list[T], stdout: Stdout):
+    kept = items
+    mut grown = items
+    grown += more
+    stdout.print("+=", len(grown), grown)
+    mut extended = items
+    extended.extend(more)
+    extended.extend(more)
+    extended.extend([])
+    stdout.print("extend", len(extended), extended)
+    joined = items + more
+    stdout.print("+", len(joined), joined == grown, joined[:len(items)] == kept)
+    mut own = items
+    own += own
+    own.extend(own)
+    stdout.print("itself", len(own), own == items + items + items + items)
+    mut slowly = list[T]()
+    for _ in range(9):
+        slowly += more
+        slowly.extend(items)
+    stdout.print(
+        "slowly",
+        len(slowly),
+        slowly[-len(items):] == items,
+        items + [] == items,
+        [] + more == more,
+    )
+    stdout.print("kept", kept)
+
+def add_to(ref rows: list[list[int]], ref names: list[str], fails: bool) -> int fails Late:
+    rows[0] += [4, 5]
+    rows[1].extend(rows[0])
+    rows += [[9], [8, 7]]
+    names += names
+    names.extend([long(5), "z"])
+    if fails: fail Late()
+    return len(rows)
+
+def changed(world: shared World, fails: bool) -> int fails Late:
+    lock world as ref held:
+        held.units += [Unit(name=long(3), spots=[Spot(x=1, y=1)], at=0.5)]
+        held.units[0].spots.extend([Spot(x=2, y=2)])
+        return add_to(ref held.rows, ref held.names, fails=fails)?
+
+def main(stdout: Stdout):
+    every_way([1, 2, 3], [4, 5], stdout)
+    every_way([1.5], [2.5, -0.0], stdout)
+    every_way([True, False], [True], stdout)
+    every_way(["a", long(1)], [long(2), "b", ""], stdout)
+    every_way([Spot(x=1, y=2)], [Spot(x=3, y=4), Spot(x=5, y=6)], stdout)
+    every_way(
+        [Unit(name=long(3), spots=[Spot(x=1, y=1)], at=0.5)],
+        [Unit(name="u", spots=[], at=1.0)],
+        stdout,
+    )
+    every_way([[1], [2, 3]], [[], [4]], stdout)
+    every_way([{"k": 1}], [{long(4): 2}, {}], stdout)
+    every_way([Way.Up, Way.Named(label=long(6))], [Way.To(x=1, y=2), Way.Named(label="n")], stdout)
+    every_way([None, long(7)], ["c", None], stdout)
+    every_way([None, 7], [8, None], stdout)
+    every_way([(1, long(8))], [(2, "p"), (3, long(9))], stdout)
+    every_way([Mark()], [Mark(), Mark()], stdout)
+
+    mut world = World(names=["a", long(1)], units=[], rows=[[1], [2, 3]])
+    before = world
+    world.names += [long(2)]
+    world.units.extend([Unit(name=long(3), spots=[Spot(x=1, y=1)], at=0.5)])
+    world.units += world.units
+    world.units[0].spots += world.units[1].spots
+    world.rows[1] += world.rows[1]
+    world.rows[0].extend(world.rows[1])
+    stdout.print(world)
+    stdout.print(before)
+
+    shared world_held = World(names=["a", long(1)], units=[], rows=[[1], [2, 3]])
+    for fails in [True, False, True]:
+        added = changed(world_held, fails) except Late(): -1
+        stdout.print("added", added)
+        lock world_held as held:
+            stdout.print(held)

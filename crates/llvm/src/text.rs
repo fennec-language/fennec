@@ -2214,7 +2214,6 @@ tagged:
                 self.assign(dest.ok_or("no result")?, &found)
             }
             "str.join" => {
-                let separator = self.block_operand(first.ok_or("no argument")?, made)?;
                 let (list, kind) = self.operand(args.get(1).ok_or("no argument")?)?;
                 // Pieces kept as the string they're joined into are that string.
                 if kind == Kind::Str {
@@ -2225,11 +2224,9 @@ tagged:
                     let header = self.text_from_borrowed_block(&list);
                     return self.assign(dest.ok_or("no result")?, &header);
                 }
-                self.declare("declare ptr @fennec_str_join(ptr, ptr) nounwind");
-                let temp = self.temp();
-                self.line(&format!("{temp} = call ptr @fennec_str_join(ptr {separator}, ptr {list})"));
-                let temp = self.text_value(&temp);
-                self.assign(dest.ok_or("no result")?, &temp)
+                let (separator, _) = self.operand(first.ok_or("no argument")?)?;
+                let joined = self.header_join(&separator, &list)?;
+                self.assign(dest.ok_or("no result")?, &joined)
             }
             // `strip(chars)` and its sides, as `loop_builtin` takes the ones with no characters
             // given: the runtime's own code, giving the text itself back when nothing comes off.
@@ -2264,7 +2261,7 @@ tagged:
                 self.assign(dest.ok_or("no result")?, &new)
             }
             "str.find" => {
-                let at = self.temp();
+                let mut at = self.temp();
                 let range = self.slice_range(first.ok_or("no argument")?)?;
                 if let Some(SliceRange { text, words: [t0, t1, t2], ends: [from, to] }) = range {
                     // A slice's range of a string in a block, read where it is; an inline string's,
@@ -2303,17 +2300,9 @@ tagged:
                         "{at} = phi i64 [ {long_at}, %{long_end} ], [ {short_at}, %{short_end} ]"
                     ));
                 } else {
-                    // Both go as their headers' words, so neither is made a block first.
                     let (text, _) = self.operand(first.ok_or("no argument")?)?;
                     let (part, _) = self.operand(args.get(1).ok_or("no argument")?)?;
-                    let [t0, t1, t2] = [0, 1, 2].map(|at| self.header_word(&text, at));
-                    let [p0, p1, p2] = [0, 1, 2].map(|at| self.header_word(&part, at));
-                    self.declare(
-                        "declare i64 @fennec_str_find_header(i64, i64, i64, i64, i64, i64) nounwind",
-                    );
-                    self.line(&format!(
-                        "{at} = call i64 @fennec_str_find_header(i64 {t0}, i64 {t1}, i64 {t2}, i64 {p0}, i64 {p1}, i64 {p2})"
-                    ));
+                    at = self.headers_find(&part, &text);
                 }
                 // -1 when it isn't there, which is `None`.
                 let dest = dest.ok_or("no result")?;
@@ -2347,15 +2336,7 @@ tagged:
                 }
                 let (separator, _) = self.operand(args.get(1).ok_or("no separator")?)?;
                 let (at, _) = self.operand(args.get(2).ok_or("no place")?)?;
-                let [t0, t1, t2] = [0, 1, 2].map(|word| self.header_word(&text, word));
-                let [s0, s1, s2] = [0, 1, 2].map(|word| self.header_word(&separator, word));
-                self.declare(
-                    "declare i64 @fennec_str_split_at_header(i64, i64, i64, i64, i64, i64, i64) nounwind",
-                );
-                let end = self.temp();
-                self.line(&format!(
-                    "{end} = call i64 @fennec_str_split_at_header(i64 {t0}, i64 {t1}, i64 {t2}, i64 {s0}, i64 {s1}, i64 {s2}, i64 {at})"
-                ));
+                let end = self.header_split_at(&text, &separator, &at);
                 self.assign(dest.ok_or("no result")?, &end)
             }
             // With no separator, on runs of spaces. An empty one fails. Headers go to the runtime

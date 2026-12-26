@@ -128,8 +128,7 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_list_reserve",
     "fennec_list_unshare",
     "fennec_list_pop_unshare",
-    "fennec_list_extend",
-    "fennec_list_joined_to",
+    "fennec_list_grow_by",
     "fennec_list_truncate",
     "fennec_list_slice",
     "fennec_list_sorted",
@@ -152,7 +151,6 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_str_reversed",
     "fennec_str_strip",
     "fennec_str_strip_chars",
-    "fennec_str_join",
     "fennec_str_codes",
     "fennec_str_repr",
     "fennec_str_spec_text",
@@ -444,8 +442,7 @@ export! {
     fennec_list_unshare(a0: i64) -> i64 => lists::unshare(a0);
     fennec_list_clear(a0: i64) => lists::clear(a0);
     fennec_list_insert(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => lists::insert(a0, a1, a2, a3);
-    fennec_list_extend(a0: i64, a1: i64) -> i64 => lists::extend(a0, a1);
-    fennec_list_joined_to(a0: i64, a1: i64) -> i64 => lists::joined_to(a0, a1);
+    fennec_list_grow_by(a0: i64, a1: i64) -> i64 => lists::grow_by(a0, a1);
     fennec_list_contains(a0: i64, a1: i64) -> i8 => lists::contains(a0, a1);
     fennec_pop_empty(a0: i64, a1: i64) => lists::pop_empty(a0, a1);
     fennec_parse_int(a0: i64, a1: &mut i64) -> i64 => numbers::parse_int(a0, a1);
@@ -526,7 +523,6 @@ export! {
     fennec_list_joined(a0: i64, a1: i64) -> i64 => lists::joined(a0, a1);
     fennec_str_strip(a0: i64, a1: i64) -> i64 => strings::strip(a0, a1);
     fennec_str_strip_chars(a0: i64, a1: i64, a2: i64) -> i64 => strings::strip_chars(a0, a1, a2);
-    fennec_str_join(a0: i64, a1: i64) -> i64 => strings::join(a0, a1);
     fennec_notes_add(a0: i64, a1: i64) -> i64 => notes::add(a0, a1);
     fennec_notes_list(a0: i64) -> i64 => notes::list(a0);
     fennec_notes_shown(a0: i64) -> i64 => notes::shown(a0);

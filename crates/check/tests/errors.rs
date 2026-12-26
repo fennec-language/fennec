@@ -267,6 +267,11 @@ fn except_drops_no_failure_without_a_word() {
         ["`case other:` names the failure again, which `why` already names"]
     );
     assert_eq!(body("x = load(n) except _: 0"), ["`except _` drops every failure"]);
+    // One inside another's block is told the same, never about the name its failure is held by.
+    assert_eq!(
+        body("x = load(n) except _:\n        y = load(n) except _:\n            return 0\n        return y"),
+        ["`except _` drops every failure", "`except _` drops every failure"]
+    );
     assert_eq!(
         body("x = load(n) except Bad(): 0"),
         ["`Bad()` takes every case of `Bad`, which drops them all"]
@@ -1439,10 +1444,19 @@ def main(stdout: Stdout):
     one = find('a') except LookupError(): None else 'nobody'
     two = find('b') except LookupError():
         None else 'either'
-    stdout.print(one, two)
+    three = find('c') except LookupError():
+        four = find('d') except LookupError(): None else 'none'
+        four
+    stdout.print(one, two, three)
 "
     .replace('\'', "\"");
-    assert_eq!(problems(&source), ["`except` and `else` don't go on one line @ None else \"nobody\""]);
+    assert_eq!(
+        problems(&source),
+        [
+            "`except` and `else` don't go on one line @ None else \"nobody\"",
+            "`except` and `else` don't go on one line @ None else \"none\""
+        ]
+    );
 }
 
 /// A whole number written after `else` is a float where it stands in for one, and that's all: an int

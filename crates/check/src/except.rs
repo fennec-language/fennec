@@ -9,7 +9,13 @@ use crate::types::Type;
 
 /// The name the one-case form, `except InvalidValue(): 8080`, gives the failure, which nobody
 /// can write.
-pub(crate) const ONE_CASE: &str = "except'failure";
+const ONE_CASE: &str = "except'failure";
+
+/// Whether an `except` handles one case, named or `_`, by the name its failure has. One inside
+/// another's block has the name used again, told apart as `except'failure'1`.
+pub(crate) fn is_one_case(name: &str) -> bool {
+    name.starts_with(ONE_CASE)
+}
 
 impl FnCx<'_> {
     /// What a block that drops its failure is told to do: show it through the `Stdout` the
@@ -176,8 +182,10 @@ impl FnCx<'_> {
         if !matches!(self.checker.settled(&given), Type::Optional(_)) {
             return;
         }
-        let Some((ONE_CASE, body)) = handler.failure_named() else { return };
-        let Some((_, [arm])) = arms_under(ONE_CASE, body) else { return };
+        let Some((name, body)) = handler.failure_named().filter(|(name, _)| is_one_case(name)) else {
+            return;
+        };
+        let Some((_, [arm])) = arms_under(name, body) else { return };
         if let [Stmt { kind: StmtKind::Expr(gives), .. }] = arm.body.as_slice()
             && let ExprKind::Else { except: false, .. } = &gives.kind
             && on_the_line(arm)
@@ -231,7 +239,7 @@ impl FnCx<'_> {
     /// One `case` arm under `except why:`, or the one case of `except Case(): value`. Whether it
     /// takes a whole type of error, which is refused.
     fn except_arm(&mut self, name: &str, arm: &MatchArm) -> bool {
-        let one_case = name == ONE_CASE;
+        let one_case = is_one_case(name);
         let mut whole_type = false;
         for pattern in alternatives(&arm.pattern) {
             match pattern {

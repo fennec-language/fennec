@@ -441,7 +441,7 @@ fn nested_matches(module: &Module) -> Vec<Diagnostic> {
         if let ExprKind::Else { default, except: true, .. } = &expr.kind
             && by_hand(expr.span)
             && let Some((name, body)) = default.failure_named()
-            && name != crate::except::ONE_CASE
+            && !crate::except::is_one_case(name)
             && crate::except::arms_under(name, body).is_none()
             && let Some(span) = crate::except::nested_match(name, body)
         {

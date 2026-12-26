@@ -22,9 +22,9 @@ const SHORT_ENOUGH: [&str; 19] = [
 const SHORT_RULE: &str = "a name of one or two letters is one of `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db`, `tx` and `ch`, or a two-letter word like `to`, so write a word";
 
 /// Two-letter names that are words, not abbreviations.
-const WORDS: [&str; 18] = [
+const WORDS: [&str; 21] = [
     "at", "by", "to", "of", "on", "in", "is", "it", "up", "go", "do", "no", "ok", "or", "as", "if", "be",
-    "we",
+    "we", "me", "us", "my",
 ];
 
 /// The builtins a local could hide.

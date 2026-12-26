@@ -622,6 +622,18 @@ pub(crate) fn holds_union(ty: &Type) -> bool {
     }
 }
 
+/// Why a union can't be saved, and what to do instead, when one of its members can't be told apart
+/// by its name. It's saved tagged with the member's name, which `list[int]` hasn't got.
+pub(crate) fn not_told_apart(ty: &Type) -> Option<(String, String)> {
+    let Type::Union(members) = ty else { return None };
+    let known = |member: &&Type| !matches!(member, Type::Unknown | Type::Var(_) | Type::Param(_));
+    let member = members.iter().filter(known).find(|member| !tested_by_name(member))?;
+    Some((
+        format!("{} in a union can't be saved yet", crate::types::a(member)),
+        "save an enum with a case for each type instead".to_owned(),
+    ))
+}
+
 /// Whether a union's member can be told apart by its name alone, as `value is Circle` does.
 pub(crate) fn tested_by_name(member: &Type) -> bool {
     match member {

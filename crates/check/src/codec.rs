@@ -16,7 +16,7 @@ codec_fields!(ParamType { name, ty, is_mut, default });
 codec_fields!(Struct { generics, fields, rules, annotations });
 codec_fields!(Enum { generics, cases, rules });
 codec_fields!(Types { functions });
-codec_fields!(Body { exprs, names, names_outer });
+codec_fields!(Body { exprs, names, names_outer, calls });
 codec_units!(Num[I8, I16, I32, U8, U16, U32, U64, F32]);
 codec_units!(Saver[Library, Program]);
 

@@ -1741,3 +1741,44 @@ fn a_type_parameter_called_what_a_type_is_is_only_itself() {
         ["`str` is a builtin's name, which a type parameter can't take @ str"]
     );
 }
+
+/// A type parameter inside one of a union's members is worked out from a value that is that member,
+/// where a `list[int]` was told that it should be an `int | list[value]`. One that what's given
+/// says nothing of has to be written.
+#[test]
+fn a_type_parameter_in_a_unions_member_is_chosen_by_the_call() {
+    let program = "
+        struct Box[T]:
+            items: list[T] | int
+
+        struct Pair[T]:
+            left: T
+            right: T
+
+        def size[T](items: list[T] | str) -> int:
+            return 1
+
+        def first[T](held: Pair[T] | list[T], other: T) -> T:
+            return other
+
+        def none[T]() -> int:
+            return 1
+
+        def of_ints() -> int:
+            return size([1]) + first([1], 2) + first(Pair(1, 2), 3)
+
+        def of_words(some: list[str] | str) -> str:
+            _ = size(some)
+            return first(['a'], 'b')
+
+        def boxed() -> Box[str]:
+            return Box(['a'])
+    ";
+    let program = crate::dedent(&program.replace('\'', "\""));
+    assert_eq!(problems(&program), Vec::<String>::new());
+    let wrong = |line: &str| problems(&format!("{program}\ndef wrong() -> int:\n    return {line}\n"));
+    assert_eq!(wrong("size(\"text\")"), ["can't tell what `T` is in this call @ size(\"text\")"]);
+    assert_eq!(wrong("none()"), ["can't tell what `T` is in this call @ none()"]);
+    assert_eq!(wrong("size[int](\"text\") + none[str]()"), Vec::<String>::new());
+    assert_eq!(wrong("first([1], \"a\")"), ["`other` should be an int, but this is a str @ \"a\""]);
+}

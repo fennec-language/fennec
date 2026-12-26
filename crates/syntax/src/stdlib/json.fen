@@ -1292,26 +1292,29 @@ struct JsonReader:
         value = float(whole) / POWERS[places]
         return -value if negative else value
 
-    ## A `u64`: JSON's whole number, its digits read past the largest `int` too. What isn't plain
-    ## digits is read as an `int`, which says what's wrong with it, and a negative one doesn't fit.
+    ## A `u64`: JSON's whole number, its digits read past the largest `int` too, in quotes as a
+    ## dict's key. What isn't plain digits is read as an `int`, which says what's wrong with it, and
+    ## a negative one doesn't fit.
     def u64(ref self) -> u64 fails ParseError:
-        mut start = self._at
-        mut byte = text_byte(self._source, start)
+        mut opening = self._at
+        mut byte = text_byte(self._source, opening)
         while byte == 32 or byte == 10 or byte == 13 or byte == 9:
-            start += 1
-            byte = text_byte(self._source, start)
+            opening += 1
+            byte = text_byte(self._source, opening)
+        quoted = self._in_key and byte == 34
+        start = opening + 1 if quoted else opening
         mut at = start
         while text_byte(self._source, at) >= 48 and text_byte(self._source, at) <= 57:
             at += 1
         after = text_byte(self._source, at)
-        plain = at > start and after != 46 and after != 101 and after != 69
+        plain = after == 34 if quoted else after != 46 and after != 101 and after != 69
         if not plain or at - start < 19 or text_byte(self._source, start) == 48:
-            self._at = start
+            self._at = opening
             n = self.int()?
             return u64.from(n) except why:
                 if not self._explain: fail no_reason()
                 fail self.here(why.message())
-        self._at = at
+        self._at = at + 1 if quoted else at
         return u64.parse(text_part(self._source, start, at)) except why:
             if not self._explain: fail no_reason()
             fail self.here(why.message())

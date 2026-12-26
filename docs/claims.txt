@@ -630,6 +630,7 @@ id-saves-as-slot-only | runs | crates/fennec/tests/llvm/saving.rs::a_table_saved
 one-whose-item-gone-saves | runs | crates/fennec/tests/llvm/saving.rs::a_table_saved_exactly_keeps_no_id_whose_item_has_gone
 load-refuses-id-whose-generation | runs | crates/fennec/tests/llvm/saving.rs::a_table_saved_exactly_keeps_no_id_whose_item_has_gone
 union-saves-tagged-with-member | runs | docs/claims/saved-in-json-and-toml.fen crates/fennec/tests/llvm/saving.rs::union_members_are_saved_tagged_in_every_format
+not-built-yet-union-with | refused | crates/check/tests/library.rs::a_union_whose_members_names_dont_tell_isnt_saved_yet
 json-null-value-field-left | runs | docs/claims/null-and-left-out.fen
 default-fills-only-field-left | runs | docs/claims/null-and-left-out.fen
 field-isnt-optional-fails-null | runs | docs/claims/null-and-left-out.fen

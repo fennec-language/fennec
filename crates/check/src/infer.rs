@@ -253,7 +253,9 @@ impl Checker {
                 p1.iter().zip(p2).all(|(a, b)| self.fits(b, a)) && self.gives_back_fits(r1, r2)
             }
             // A member goes where its union is wanted, and so does a union of some of its members.
-            (Type::Union(members), Type::Union(others)) => others.iter().all(|other| members.contains(other)),
+            (Type::Union(members), Type::Union(others)) => {
+                others.iter().all(|other| self.member_fits(members, other))
+            }
             // A function goes where a union's one function member is wanted, if it fits that, as a
             // named one does where `Router | (Request) -> Response` goes. With two, which one an
             // arrow is can't be told.
@@ -265,7 +267,25 @@ impl Checker {
                     None => false,
                 }
             }
-            (Type::Union(members), other) => members.contains(other),
+            (Type::Union(members), other) => self.member_fits(members, other),
+            _ => false,
+        }
+    }
+
+    /// Whether a type is one of a union's members, settling what a call is still to work out from
+    /// it: a `list[int]` given where a `list[T] | str` goes says that `T` is an `int`. Which member
+    /// it is has to be plain, so only one of its kind may have something to work out.
+    fn member_fits(&mut self, members: &[Type], other: &Type) -> bool {
+        if members.contains(other) {
+            return true;
+        }
+        let alike = |member: &&Type| match (member, other) {
+            (Type::Generic(name, _), Type::Generic(given, _)) => name == given,
+            (member, other) => std::mem::discriminant(*member) == std::mem::discriminant(other),
+        };
+        let mut open = members.iter().filter(|member| !member.is_known()).filter(alike);
+        match (open.next(), open.next()) {
+            (Some(member), None) => self.fits(member, other) && self.holds_the_same(member, other),
             _ => false,
         }
     }

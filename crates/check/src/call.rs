@@ -482,6 +482,7 @@ impl FnCx<'_> {
         let declared = signature.params.clone();
         let (signature, chosen, given) = self.instantiate(key, &signature, None, types, span);
         if !chosen.is_empty() {
+            self.note_given(key, &given, span);
             let (names, types) = given.into_iter().unzip();
             let call = crate::generic_copies::Call {
                 caller: self.key.clone(),

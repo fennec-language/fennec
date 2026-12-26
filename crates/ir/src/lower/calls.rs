@@ -1155,8 +1155,10 @@ impl Lowering<'_> {
             }
         }
         let written = std::mem::take(&mut self.written_types);
-        let (function, signature) =
-            self.resolve_written(&key, &written, &types, keep).ok_or_else(|| self.unresolved(&key))?;
+        let told = self.told_at(span, &self.context.base_key(&key));
+        let (function, signature) = self
+            .resolve_written(&key, (&written, told), &types, keep)
+            .ok_or_else(|| self.unresolved(&key))?;
         // The checker writes what a call leaves out into the program's own code; the standard
         // library's runs as it's written, so its calls take their defaults here.
         let defaulted = with_defaults(args, &signature.params, first);

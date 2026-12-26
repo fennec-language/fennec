@@ -4,6 +4,10 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **A function that can fail can give back a dict or a set keyed by lists, sets, dicts, `bytes` or a type holding itself,** as `pack.loads[dict[list[str], int]](data)?` does. It passed `fennec check`, and the build stopped with "this is a bug in the compiler".
+- **Saving a union whose types' names don't tell them apart is refused by `std.pack` too,** as it is by JSON and TOML: `list[int] | str`, `u8 | str` or `Pair[int] | int`. It passed `fennec check`, and couldn't be built. The error says to save an enum with a case for each type.
+- **A type parameter inside a union is worked out from what's given:** `size([1, 2])` where `def size[T](items: list[T] | str)`. It was refused, as `items` "should be a `list[value] | str`". And where nothing given says what a type parameter is, as in `size("text")`, the check says so, where only the build did.
+- **A dict's `u64` keys past the largest `int` load from JSON,** as they're saved. `json.loads[dict[u64, str]]` failed with "has the key …, which isn't an int" on what `json.dumps` had written.
 - **A timeout covers a whole read.** In a program without tasks, `conn.read_line(timeout=500ms)` began the time again with each byte that came, so the other side could hold it as long as it liked, and so could a request or a connection over TLS, or a big upload taken slowly.
 - **A program stopped with Ctrl-Z goes on waiting after `fg`.** On Linux a request, `conn.read` or `udp.receive` that was waiting then failed with "Interrupted system call".
 - **`process.run` fails where the system won't start another thread,** as in a container at its limit, and says so. It ended the whole program.

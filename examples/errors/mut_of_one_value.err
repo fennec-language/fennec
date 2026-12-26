@@ -1,7 +1,0 @@
-error: `mut` declares one name at a time
- --> examples/errors/mut_of_one_value.fen:5:12
-  |
-5 |     mut low, high = limits()
-  |            ^
-  |
-  = help: take the value apart first, as `low, high = limits()`, then give the one that changes a name, as `mut count = low`

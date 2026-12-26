@@ -83,6 +83,7 @@ const LEX_CASES: &[(&str, &str)] = &[
 
 /// Small sources that reach the parser's error paths, and one that uses every construct.
 const PARSE_CASES: &[(&str, &str)] = &[
+    ("mut_of_one_value", "def main():\n    mut low, high = limits()\n"),
     ("top_level_statement", "x = 1\n"),
     (
         "assigning_forms",

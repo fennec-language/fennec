@@ -513,6 +513,12 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
         "len" if matches!(ty, Type::Iterator(..)) => {
             diagnostic.with_help("its items are made as they're asked for: make a list of them first, as `len(list(items))`")
         }
+        "abs" if matches!(ty, Type::Sized(num) if num.is_unsigned()) => {
+            diagnostic.with_help(format!("{} is never below zero: use it as it is", a(ty)))
+        }
+        "abs" if matches!(ty, Type::Sized(_)) => {
+            diagnostic.with_help("make it an int first, which holds every answer: `abs(int(x))`")
+        }
         "length" | "size" | "count" => diagnostic.with_help("use `len(x)`"),
         "add" if matches!(ty, Type::Dict(key, _) if !key.is_known()) => {
             diagnostic.with_help("`{}` is an empty dict: start an empty set as `set[int]()`")
@@ -748,12 +754,30 @@ fn always_fits(wanted: &Type, given: &Type) -> bool {
     if wanted_signed == given_signed { wanted >= given } else { wanted_signed && wanted > given }
 }
 
-/// `1 << count` where a sized integer goes: what's shifted says the size, so that's what's
-/// converted. Converting the whole, as `u64(1 << 63)`, would stop the program, since it's a
-/// negative int by then.
-pub(crate) fn shifted_as(diagnostic: Diagnostic, wanted: &Type, shifted: Span) -> Diagnostic {
-    let help = format!("a shift keeps the size of what it shifts: convert that, as `{wanted}(1) << count`");
-    wrapped(diagnostic.with_help(help), wanted, shifted, "the number shifted")
+/// `1 << count` or `~1` where a sized integer goes: the number written out says the size, so that's
+/// what's converted. Converting the whole, as `u64(1 << 63)` or `u8(~1)`, would stop the program,
+/// since it's a negative int by then.
+pub(crate) fn sized_inside(diagnostic: Diagnostic, wanted: &Type, inside: Inside) -> Diagnostic {
+    let (help, at, named) = match inside {
+        Inside::Shifted(at) => {
+            let help =
+                format!("a shift keeps the size of what it shifts: convert that, as `{wanted}(1) << count`");
+            (help, at, "the number shifted")
+        }
+        Inside::Flipped(at) => {
+            let help = format!("`~` keeps the size of what it flips: convert that, as `~{wanted}(1)`");
+            (help, at, "the number flipped")
+        }
+    };
+    wrapped(diagnostic.with_help(help), wanted, at, named)
+}
+
+/// A whole number written out whose size is that of the bit work around it, by its span: the `1` of
+/// `1 << count`, and of `~1`.
+#[derive(Clone, Copy)]
+pub(crate) enum Inside {
+    Shifted(Span),
+    Flipped(Span),
 }
 
 /// The change that writes a conversion to `wanted` around what's at `span`, which `named` names.

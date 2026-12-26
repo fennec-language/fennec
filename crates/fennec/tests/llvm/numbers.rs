@@ -448,6 +448,29 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// A number written out beside a `u64` in `max` and `min` is a `u64`, first or last, and compared
+/// as one past `int`'s top too.
+#[test]
+fn a_number_written_out_beside_a_u64_in_max_is_one() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "literal_beside_u64",
+        "LIMIT: u64 = 5
+
+def held(count: u64) -> (u64, u64, u64, u64):
+    return max(count, 1), max(1, count), min(count, 9, 4), max(LIMIT, 3) + min(LIMIT, count)
+
+def main(stdout: Stdout):
+    zero: u64 = 0
+    stdout.print(held(zero), held(~zero - 5), [min(each, 2) for each in [zero, 7]])
+",
+    )?;
+    assert_eq!(printed, "(1, 1, 0, 5) (18446744073709551610, 18446744073709551610, 4, 10) [0, 2]\n");
+    Ok(())
+}
+
 /// `**` on `u64`s, worked out by squaring and checked: `0 ** 0` is 1, `2 ** 63` is past `int`'s top,
 /// `3 ** 40` takes most of the 64 bits, and `2 ** 64` doesn't fit, which stops the program.
 #[test]

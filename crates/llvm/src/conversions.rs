@@ -928,17 +928,15 @@ impl Emit<'_, '_, '_> {
         args: &[Operand],
         span: Span,
     ) -> Result<(), String> {
-        // A float written out beside an `f32`, as in `max(speed, 0.5)`, is the nearest `f32`.
-        let mut f32_given = false;
-        for arg in args {
-            f32_given |= !matches!(arg, Operand::Float(_)) && self.operand(arg)?.1 == Kind::F32;
-        }
+        // A number written out is of the size the others are: beside an `f32`, as in `max(speed, 0.5)`,
+        // the nearest `f32`, and beside a `u64`, as in `max(count, 1)`, a `u64`.
+        let size = self.kind_of(dest)?.clone();
         let given = |cx: &mut Self, arg: &Operand| -> Result<(String, Kind), String> {
             let (value, kind) = cx.operand(arg)?;
-            Ok(if f32_given && matches!(arg, Operand::Float(_)) {
-                (cx.rounded_to_f32(&value), Kind::F32)
-            } else {
-                (value, kind)
+            Ok(match arg {
+                Operand::Float(_) if size == Kind::F32 => (cx.rounded_to_f32(&value), Kind::F32),
+                Operand::Int(_) if size == Kind::U64 => (value, Kind::U64),
+                _ => (value, kind),
             })
         };
         let (first, others) = args.split_first().ok_or("no argument")?;

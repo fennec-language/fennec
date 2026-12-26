@@ -6,7 +6,7 @@ use fennec_syntax::{BinOp, CompKind, Diagnostic, Edit, Expr, ExprKind, FStrPart,
 use crate::builtins;
 use crate::function::FnCx;
 use crate::infer::Hole;
-use crate::messages::{bad_spec, describe, might_be_none, unhandled_result, unknown_name};
+use crate::messages::{Inside, bad_spec, describe, might_be_none, unhandled_result, unknown_name};
 use crate::parallel::Rounds;
 use crate::program::TypeKind;
 use crate::stmt::path;
@@ -115,7 +115,7 @@ impl FnCx<'_> {
             ExprKind::Binary { op, lhs, rhs } => {
                 let (left, right) = self.operator_operands(*op, lhs, rhs);
                 if *op == BinOp::ShiftLeft && matches!(lhs.kind, ExprKind::Int(_)) {
-                    self.shifted.insert((span.start, span.end), lhs.span);
+                    self.sizing.insert((span.start, span.end), Inside::Shifted(lhs.span));
                 }
                 if let Some(joined) = self.text_joined(*op, (lhs, &left), (rhs, &right), span) {
                     self.error(joined);
@@ -1355,11 +1355,11 @@ impl FnCx<'_> {
             if left == right || *right == Type::Unknown || shift {
                 return left.clone();
             }
-            self.error(self.shift_converted(mixed_sizes(op, left, right, span), left, spans.1));
+            self.error(self.inside_converted(mixed_sizes(op, left, right, span), left, spans.1));
             return Type::Unknown;
         }
         if *left == Type::Int && matches!(right, Type::Sized(num) if !num.is_float()) {
-            self.error(self.shift_converted(mixed_sizes(op, left, right, span), right, spans.0));
+            self.error(self.inside_converted(mixed_sizes(op, left, right, span), right, spans.0));
             return Type::Unknown;
         }
         for side in [left, right] {
@@ -1522,6 +1522,9 @@ impl FnCx<'_> {
 
     pub(crate) fn unary(&mut self, op: UnaryOp, inner: &Expr, span: Span) -> Type {
         let ty = self.expr(inner);
+        if op == UnaryOp::BitNot && matches!(inner.kind, ExprKind::Int(_)) {
+            self.sizing.insert((span.start, span.end), Inside::Flipped(inner.span));
+        }
         match (op, &ty) {
             (_, Type::Unknown)
             | (UnaryOp::Not, Type::Bool)

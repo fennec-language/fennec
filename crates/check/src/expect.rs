@@ -804,7 +804,7 @@ impl FnCx<'_> {
                 diagnostic = diagnostic.with_help(crate::messages::CHECK_FOR_NONE);
             }
             diagnostic = crate::messages::converted(diagnostic, item, &got, each.span);
-            self.error(self.shift_converted(diagnostic, item, each.span));
+            self.error(self.inside_converted(diagnostic, item, each.span));
         }
     }
 
@@ -817,7 +817,7 @@ impl FnCx<'_> {
                 let message = format!("this array holds {}, not {}", a(item), a(&got));
                 let diagnostic = Diagnostic::new(message, each.span);
                 let diagnostic = crate::messages::converted(diagnostic, item, &got, each.span);
-                self.error(self.shift_converted(diagnostic, item, each.span));
+                self.error(self.inside_converted(diagnostic, item, each.span));
             }
         }
         let written = u64::try_from(items.len()).unwrap_or(u64::MAX);

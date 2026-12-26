@@ -638,6 +638,16 @@ fn a_number_where_another_size_goes_says_what_converts_it() {
     assert_eq!(helps("def f(n: int):\n    mut bits = u64(0)\n    bits |= 1 << n\n"), [shift]);
     assert_eq!(helps("def f(n: int, bits: u64) -> bool:\n    return (1 << n) & bits != 0\n"), [shift]);
 
+    let flip = "`~` keeps the size of what it flips: convert that, as `~u8(1)`";
+    assert_eq!(given("u8", "~4"), [flip]);
+    assert_eq!(helps("def f(byte: u8) -> u8:\n    return byte & ~1\n"), [flip]);
+    assert_eq!(
+        helps("def f(byte: u8) -> u8:\n    return abs(byte)\n"),
+        ["a u8 is never below zero: use it as it is"]
+    );
+    let signed = "make it an int first, which holds every answer: `abs(int(x))`";
+    assert_eq!(helps("def f(small: i16) -> i16:\n    return abs(small)\n"), [signed]);
+
     assert_eq!(helps("def f(n: int):\n    a: list[u8] = [n, 1]\n"), [can_stop("u8")]);
     assert_eq!(helps("def f(n: int):\n    a: array[u8, 2] = [n, 1]\n"), [can_stop("u8")]);
     assert_eq!(

@@ -1010,6 +1010,11 @@ def not_a_field(name: str, next: Tok, after: Tok) -> (str, str)?:
                 )
             if name in ["struct", "enum", "interface", "error", "import", "from"]:
                 return f"`{name}` doesn't go inside a type", "move it out, to the top of the file"
+            if name == "where":
+                return (
+                    "a `where` rule goes on its field's own line",
+                    f"write it after the field's type, as `{meant}: int where {meant} > 0`. It looks only at that field, so check several in a function that builds the value",
+                )
         case _: pass
     if name in ["for", "if", "while", "with", "match", "return", "fail"] and next != .Newline:
         help = "a type holds only its fields and its methods: put what's to be done in a method"

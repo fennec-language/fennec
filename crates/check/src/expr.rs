@@ -2571,6 +2571,10 @@ fn operator_help(op: BinOp, left: &Type, right: &Type) -> &'static str {
         (Type::List(_), _) if op == BinOp::Mul => {
             "work on a list's items, as `[item * 2 for item in items]`, or repeat it, as `items * 3`"
         }
+        (Type::Bytes, Type::Int) if op == BinOp::Mul => {
+            "repeat them as a list, as `bytes(list(data) * 3)`"
+        }
+        (Type::Bytes, Type::Bytes) => "join bytes with `+`, or go through their numbers with `for`",
         (Type::Int, Type::List(_) | Type::Str) if op == BinOp::Mul => {
             "put the number after what it repeats, as `[0] * 3`"
         }

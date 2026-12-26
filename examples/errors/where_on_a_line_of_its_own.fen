@@ -1,0 +1,7 @@
+struct Span:
+    low: int
+    high: int
+    where low < high
+
+def main(stdout: Stdout):
+    stdout.print(Span(low=1, high=2))

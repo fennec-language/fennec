@@ -12,11 +12,11 @@ What changes for programs between releases, newest first. A line goes in with th
 - **A constant worked out from sized numbers is right.** With `FULL: u64 = 5`, the constant `~FULL > FULL` was false and `f"{~FULL}"` was `-6`, and a `u8`'s could pass 255, since what works constants out while compiling took every number for an `int` or a `float`.
 - **A constant worked out from others keeps its type.** With the same `FULL`, `[~FULL]` printed `[-6]`, and `ALIAS = FULL` was an `int`, so using it stopped the build after `fennec check` had passed. So did `FIRST = found(...)` where `found` may give `None`.
 - **`pair["a"]` is refused where `pair` is a tuple,** as it is for a list. Where the items were all of one type it passed `fennec check`, and couldn't be built.
-- **`max(count, 1)` builds where `count` is a `u64`,** as it does for every other size. It passed `fennec check`, and couldn't be built.
+- **`max(count, 1)` builds where `count` is a `u64`,** as it does for every other size. So does `max(3 if fast else 4, speed)` where `speed` is an `f32`. Both passed `fennec check`, and couldn't be built.
 - **A number where one of another size goes says what converts it,** and offers the change: `bits: u64 = 1 << at` is told to write `u64(1) << at`, `byte & ~1` to write `~u8(1)`, and `level: u8 = count` to write `u8(count)`.
 - **One wrong operand is one mistake.** `began - 60s` was told "`earlier` should be a Time", and each line that used what it gave had a mistake of its own. Now it's "the right side of `-` should be a Time", once.
 - **More slips in a `case` say what to write:** `case else:`, `case > 5:`, `case not None:`, `case (int as n):`, `case int(n):` and a range written with dots.
-- **So do two values side by side, and a case without its dot:** `match left, right:`, `if left, right == 1, 2:`, and `seat == Free` where `Free` is a case of `Seat`.
+- **So do two values side by side, and a case without its dot:** `match left, right:`, `yield key, value`, `if left, right == 1, 2:`, and `seat == Free` where `Free` is a case of `Seat`.
 - **`fennec run`, `build` and `test` go on with the threads they get.** Where the system wouldn't start another, they crashed. Now the thread that asked does the work.
 - **`@hot` allows ordinary lines that allocate nothing.** It refused `for letter in text:`, `for name, age in ages.items():`, `for at, unit in enumerate(units):`, `names.pop()`, `max(names)` and a tuple or a case held in place, saying each may allocate, though none does.
 - **Three things no longer allocate:** comparing a short text with a long one with `<`, `max(units, key=(unit) => unit.hp)` where the key is a number, and `clear()` on a dict or a set, which keeps its room, as a list does.

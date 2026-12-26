@@ -244,6 +244,8 @@ def in_case(near: Near, expected: str) -> (str, str)?:
             "a `case` has no range",
             "name the value and ask with `if`, as `case count if 1 <= count < 5:`",
         )
+    if here == "," and near.line == "yield" and expected == "the end of the line":
+        return "`yield` gives one value", "put several in brackets, as `yield (name, age)`"
     if here == "," and expected == "`:`":
         if near.line == "match":
             return (

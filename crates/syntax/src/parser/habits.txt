@@ -367,6 +367,9 @@ match pair:\n    case (1 as one, _): pass
 match pair:\n    case (int(left), _): pass
     a `case` doesn't test for a built-in type
     take the value by a name and ask with `is`, as `case (left, right) if left is int:`
+yield 1, 2
+    `yield` gives one value
+    put several in brackets, as `yield (name, age)`
 match left, right:\n    case (1, 2): pass
     a `match` takes one value
     put several in brackets, as `match (left, right):`, with `case (1, 2):` under it

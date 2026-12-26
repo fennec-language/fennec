@@ -322,6 +322,9 @@ fn in_case(near: &Near<'_>, expected: &str) -> Habit {
             "a `case` has no range".to_owned(),
             "name the value and ask with `if`, as `case count if 1 <= count < 5:`",
         ),
+        "," if expected == "the end of the line" && near.line == "yield" => {
+            ("`yield` gives one value".to_owned(), "put several in brackets, as `yield (name, age)`")
+        }
         "," if expected == "`:`" && near.line == "match" => (
             "a `match` takes one value".to_owned(),
             "put several in brackets, as `match (left, right):`, with `case (1, 2):` under it",

@@ -439,11 +439,12 @@ def main(stdout: Stdout):
     speed: f32 = 0.1
     fast = Velocity(x=1.5) * (1.0 / 3.0)
     stdout.print(fast.x, max(speed, 1.0 / 3.0), min(-(0.5 + 0.25), speed), picked(None))
+    stdout.print(max(3 if speed > 1 else 0.3, speed), min(1, 2 if speed > 1 else 3, speed))
 ",
     )?;
     assert_eq!(
         printed,
-        "1.7777778 -7.0 249 -33 10.5 0.5925926\n[1.7777778, 0.25] 1.7777777777777777\n0.5 0.33333334 -0.75 1.7777778\n"
+        "1.7777778 -7.0 249 -33 10.5 0.5925926\n[1.7777778, 0.25] 1.7777777777777777\n0.5 0.33333334 -0.75 1.7777778\n0.3 0.1\n"
     );
     Ok(())
 }

@@ -7,7 +7,8 @@
 use fennec_syntax::{Diagnostic, Span};
 
 use super::heap::{
-    TEXT_HEADER_WORDS, block_text, mark_owner, release, retain, text_address, text_from_bytes,
+    TEXT_HEADER_WORDS, block_text, mark_owner, release, retain, text_address, text_from_bytes, text_header,
+    text_room,
 };
 use super::{State, attempt, span, with};
 use crate::packed::Element;
@@ -66,12 +67,11 @@ pub extern "C" fn concat(a: i64, b: i64) -> i64 {
         // Each word with bytes in it is written below, and only an empty string's one word is left
         // to be zero.
         let mut joined = state.heap.fresh_written(words, TEXT_HEADER_WORDS + bytes.div_ceil(8));
-        let number = |n: usize| u64::try_from(n).unwrap_or(0);
-        let room = number((words - TEXT_HEADER_WORDS) * 8);
-        let header = [1, state.tables.str_shape, number(bytes), first_chars + second_chars, room, 0];
+        let header = text_header((1, state.tables.str_shape), (0, 0), words - TEXT_HEADER_WORDS);
         if let Some(start) = joined.get_mut(..TEXT_HEADER_WORDS) {
             start.copy_from_slice(&header);
         }
+        set_lengths(&mut joined, bytes, first_chars + second_chars);
         add_text(&mut joined, 0, text_block(state, a));
         add_text(&mut joined, first, text_block(state, b));
         state.heap.insert(joined)
@@ -88,7 +88,7 @@ pub extern "C" fn with_room(bytes: i64) -> i64 {
         if let Some([count, shape, _, _, room, _cursor]) = block.get_mut(..TEXT_HEADER_WORDS) {
             *count = 1;
             *shape = state.tables.str_shape;
-            *room = u64::try_from(words * 8).unwrap_or(0);
+            *room = text_room(words);
         }
         state.heap.insert(block)
     })
@@ -151,9 +151,10 @@ pub(super) fn grow_by(
     mark_owner(&mut grown, state.heap.owner_bits());
     put_words(&mut grown, length, added, extra);
     set_lengths(&mut grown, total, chars + extra_chars);
-    if let Some([count, _, _, _, bytes, _cursor]) = grown.get_mut(..TEXT_HEADER_WORDS) {
+    if let Some([count, _, _, _, has_room, cursor]) = grown.get_mut(..TEXT_HEADER_WORDS) {
         *count = 1;
-        *bytes = u64::try_from(room * 8).unwrap_or(0);
+        // The place native code kept in the old block starts in the room's word, so it goes whole.
+        (*has_room, *cursor) = (text_room(room), 0);
     }
     let joined = state.heap.insert(grown);
     release(state, at);
@@ -998,9 +999,9 @@ pub(super) fn ascii_part_of(
     let words = kept.div_ceil(8);
     // Every word is written below, the header's and the text's, so a reused block isn't zeroed first.
     let mut part = state.heap.fresh_written(TEXT_HEADER_WORDS + words, TEXT_HEADER_WORDS + words);
-    let number = |n: usize| u64::try_from(n).unwrap_or(0);
-    let header = [1, state.tables.str_shape, number(kept), chars, number(words * 8), 0];
+    let header = text_header((1, state.tables.str_shape), (0, 0), words);
     part.get_mut(..TEXT_HEADER_WORDS)?.copy_from_slice(&header);
+    set_lengths(&mut part, kept, chars);
     let source = state.heap.block(address)?.get(TEXT_HEADER_WORDS + from / 8..)?;
     let shift = u32::try_from(from % 8 * 8).ok()?;
     let text = part.get_mut(TEXT_HEADER_WORDS..)?;
@@ -1082,8 +1083,8 @@ fn join_headers(state: &mut State, separator: i64, list: i64) -> Option<i64> {
     {
         return i64::try_from(*address).ok();
     }
-    let room = u64::try_from(joined.len() - TEXT_HEADER_WORDS).unwrap_or(0) * 8;
-    let header = [1, state.tables.str_shape, 0, 0, room, 0];
+    let words = joined.len() - TEXT_HEADER_WORDS;
+    let header = text_header((1, state.tables.str_shape), (0, 0), words);
     if let Some(start) = joined.get_mut(..TEXT_HEADER_WORDS) {
         start.copy_from_slice(&header);
     }
@@ -1122,8 +1123,8 @@ pub extern "C" fn join(separator: i64, list: i64) -> i64 {
             let (length, count) = add_text(&mut joined, at, part);
             (at, chars) = (at + length, chars + count);
         }
-        let room = u64::try_from(joined.len() - TEXT_HEADER_WORDS).unwrap_or(0) * 8;
-        let header = [1, state.tables.str_shape, 0, 0, room, 0];
+        let words = joined.len() - TEXT_HEADER_WORDS;
+        let header = text_header((1, state.tables.str_shape), (0, 0), words);
         if let Some(start) = joined.get_mut(..TEXT_HEADER_WORDS) {
             start.copy_from_slice(&header);
         }
@@ -1532,7 +1533,7 @@ fn long_part_of_words(
     let number = |n: usize| u64::try_from(n).unwrap_or(0);
     let chars =
         if ascii { length } else { chars_before(block.get(TEXT_HEADER_WORDS..).unwrap_or_default(), length) };
-    let header = [1, state.tables.str_shape, number(length), number(chars), number(count * 8), 0];
+    let header = text_header((1, state.tables.str_shape), (length, chars), count);
     if let Some(start) = block.get_mut(..TEXT_HEADER_WORDS) {
         start.copy_from_slice(&header);
     }

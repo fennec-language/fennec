@@ -610,6 +610,115 @@ def main(stdout: Stdout):
     )
 }
 
+/// Runs of ASCII around 255 characters, the most a run has in a program with one thread, and text
+/// that's all ASCII, read in every order. Then the same text read by several threads at once, where
+/// each moves the run the others are reading by, so all of it is in one word there.
+#[test]
+fn long_runs_of_ascii_are_read_right_on_one_thread_and_shared_by_several() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = |places: &str| {
+        format!(
+            r#"def wrong_at(text: str, chars: list[str], step: int) -> int:
+    n = len(text)
+    mut wrong = 0
+    for at in range(n):
+        place = at * step % n
+        if text[place] != chars[place] or text[place - n] != chars[place]:
+            wrong += 1
+        if place >= 3 and text[place - 3:place] != "".join(chars[place - 3:place]):
+            wrong += 1
+    return wrong
+
+def main(stdout: Stdout):
+    letters = "abcdefghijklmnopqrstuvwxyz0123456789" * 10
+    for text in [
+        "é" + letters[:254] + "日" + letters[:255] + "🦊" + letters[:256] + "ñ" + letters[:300],
+        letters[:63] + "é" + letters[:64] + "é" + letters[:65],
+        letters,
+    ]:
+        chars = [c for c in text]
+        stdout.print(len(text), sum(wrong_at(text, chars, step) for step in {places}))
+"#
+        )
+    };
+    let said = "1069 0\n194 0\n360 0\n";
+    let steps = "[1, 1, 7, 31, 1068, 2]";
+    prints_built_checking_proofs_too("long_runs", &source(steps), said)?;
+    prints_built_checking_proofs_too("long_runs_shared", &source(&format!("parallel({steps} * 20)")), said)
+}
+
+/// A slice taken from far behind where a text is being read leaves the reading where it was: finding
+/// the slice's start may move the text's run of ASCII there, and all of it is put back.
+#[test]
+fn slicing_far_from_where_a_text_is_read_leaves_the_reading_where_it_was() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too(
+        "slicing_far_behind",
+        r#"def main(stdout: Stdout):
+    text = "日é" * 45 + "abcdefghijklmnopqrstuvwxyz" * 2 + "🦊" * 9
+    chars = [c for c in text]
+    mut wrong = 0
+    for at in range(0, len(text) - 3, 5):
+        for start in range(0, len(text) - 21, 3):
+            for size in [2, 15, 21]:
+                if text[at] != chars[at]:
+                    wrong += 1
+                if text[start:start + size] != "".join(chars[start:start + size]):
+                    wrong += 1
+                if text[at + 3] != chars[at + 3]:
+                    wrong += 1
+    stdout.print(len(text), wrong)
+"#,
+        "151 0\n",
+    )
+}
+
+/// A text read while it grows, where it is and into a bigger block: what was known of its ASCII
+/// stays right once a wider character is on its end, and a block it moves to starts with nothing
+/// known.
+#[test]
+fn a_text_read_as_it_grows_gives_the_characters_added() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too(
+        "read_as_it_grows",
+        r#"def wrong_in(text: str, chars: list[str]) -> int:
+    n = len(chars)
+    mut wrong = 0 if len(text) == n else 1
+    for at in [0, n // 2, n - 2, n - 1, n // 3]:
+        if at >= 0 and text[at] != chars[at]:
+            wrong += 1
+    return wrong
+
+def main(stdout: Stdout):
+    for wide in [1000, 40, 7, 2]:
+        mut text = ""
+        mut words = ""
+        mut joined = ""
+        mut wrong = 0
+        mut chars: list[str] = []
+        for at in range(400):
+            c = "é" if at % wide == wide - 1 else "🦊" if at % 97 == 96 else "abcdefg"[at % 7]
+            chars.append(c)
+            text += c
+            joined = joined + c
+            words += f"{c}"
+            wrong += wrong_in(text, chars) + wrong_in(words, chars) + wrong_in(joined, chars)
+        kept = text
+        text += "ü end"
+        if kept[-1] != chars[-1] or text[-5] != "ü" or text[-1] != "d" or text[399] != chars[399]:
+            wrong += 1
+        stdout.print(wide, len(text), wrong)
+"#,
+        "1000 405 0\n40 405 0\n7 405 0\n2 405 0\n",
+    )
+}
+
 /// A loop over a string's characters: a text all ASCII takes a byte at a time with nothing to
 /// test, and any other its characters' bytes, whether it's inline or a block's, and the body
 /// breaking, going on, or looping over text of its own.

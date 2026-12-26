@@ -1831,17 +1831,33 @@ pub(super) fn is_text(state: &State, block: &[u64]) -> bool {
 }
 
 /// Words a string's block starts with: its owner count, shape, length in bytes, length in
-/// characters, how many bytes its block has room for, and a cursor native code keeps (see
-/// `layout::TEXT_CURSOR`).
+/// characters, how many words of text its block has room for, and a place native code keeps in it,
+/// which starts in the room's upper half (see `layout::TEXT_CURSOR`).
 pub const TEXT_HEADER_WORDS: usize = 6;
+
+/// The words a string's block starts with, for `bytes` bytes of text in `chars` characters, in a
+/// block owned `count` times with `words` words for its text.
+pub(super) fn text_header(
+    (count, shape): (u64, u64),
+    (bytes, chars): (usize, usize),
+    words: usize,
+) -> [u64; TEXT_HEADER_WORDS] {
+    let number = |n: usize| u64::try_from(n).unwrap_or(0);
+    [count, shape, number(bytes), number(chars), text_room(words), 0]
+}
+
+/// What a string's block says of its room, `words` words of text. The word's upper half is 0, as the
+/// place native code keeps is at first.
+pub(super) fn text_room(words: usize) -> u64 {
+    u64::from(u32::try_from(words).unwrap_or(u32::MAX))
+}
 
 /// A string's block: owned `count` times, its bytes packed eight to a word.
 pub fn text_block(shape: u64, text: &str, count: u64) -> Box<[u64]> {
     let bytes = text.as_bytes();
-    let length = |n: usize| u64::try_from(n).unwrap_or(0);
     let words = bytes.len().div_ceil(8).max(1);
     let mut block = Vec::with_capacity(TEXT_HEADER_WORDS + words);
-    block.extend([count, shape, length(bytes.len()), length(text.chars().count()), length(words * 8), 0]);
+    block.extend(text_header((count, shape), (bytes.len(), text.chars().count()), words));
     // Native code reads the first word of text without checking the length.
     if bytes.is_empty() {
         block.push(0);
@@ -1868,8 +1884,7 @@ pub(super) fn text_from_bytes(state: &mut State, bytes: &[u8], chars: usize) -> 
     // word is left to be zero.
     let mut block =
         state.heap.fresh_written(TEXT_HEADER_WORDS + words, TEXT_HEADER_WORDS + bytes.len().div_ceil(8));
-    let number = |n: usize| u64::try_from(n).unwrap_or(0);
-    let header = [1, state.tables.str_shape, number(bytes.len()), number(chars), number(words * 8), 0];
+    let header = text_header((1, state.tables.str_shape), (bytes.len(), chars), words);
     if let Some(start) = block.get_mut(..TEXT_HEADER_WORDS) {
         start.copy_from_slice(&header);
     }

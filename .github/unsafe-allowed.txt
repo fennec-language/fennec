@@ -20,6 +20,7 @@
 # a disk of this machine's, and renaming a written file into its place.
 crates/fennec/tests/selfhost.rs: 2
 crates/parked/src/current.rs: 1
+crates/parked/src/tsan.rs: 1
 crates/runtime/src/allocator.rs: 11
 crates/runtime/src/lib.rs: 15
 crates/syntax/src/token.rs: 1

@@ -548,6 +548,24 @@ fn stop_the_process(how: &str) {
     }
 }
 
+/// `ThreadSanitizer` has room for 65,536 calls on a thread, and each ended task left it one, so a
+/// thread that had run more crashed it (see `tsan`).
+#[test]
+fn a_thread_runs_more_tasks_than_a_sanitizer_keeps_calls() {
+    let mut scheduler = Scheduler::new(STACK);
+    let mut parked = 0;
+    for turn in 0..70_000 {
+        let task = scheduler.spawn(move || i64::from(turn % 100 == 0 && park(1).is_none())).unwrap();
+        let mut step = scheduler.resume(task, Wake::Ready(0));
+        if step == Step::Parked(1) {
+            parked += 1;
+            step = scheduler.resume(task, Wake::Ready(1));
+        }
+        assert_eq!(step, Step::Done(0));
+    }
+    assert_eq!((parked, scheduler.len()), (700, 0));
+}
+
 #[test]
 fn a_broken_invariant_a_dropped_parked_task_or_a_panic_stops_the_process() {
     if let Some(how) = std::env::var_os(STOP) {

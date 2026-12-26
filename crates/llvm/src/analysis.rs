@@ -6595,6 +6595,16 @@ pub(crate) fn analysis_key(analysis: &Analysis) -> Key {
     state.key()
 }
 
+/// What's known of one of a program's functions, for the tests of what reads it.
+#[cfg(all(test, not(windows)))]
+pub(crate) fn analyzed_alone(program: &Program, function: &Function) -> Analysis {
+    let changes = |name: &str| {
+        let called = program.functions.iter().find(|function| function.name == name);
+        called.map(|called| called.mut_params.clone()).unwrap_or_default()
+    };
+    analyze(function, &changes, &|_, _| false, &[], &|_| false)
+}
+
 #[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;

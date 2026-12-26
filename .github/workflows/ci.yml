@@ -1557,12 +1557,12 @@ jobs:
           - name: ThreadSanitizer
             # crossbeam's deques use a fence ThreadSanitizer can't see without this (fennec#1990).
             flags: -Zsanitizer=thread --cfg crossbeam_sanitize_thread
-            features: ""
+            features: --features tsan
             options: TSAN_OPTIONS=halt_on_error=1
             std: std
           - name: ThreadSanitizer, panic=abort
             flags: -Zsanitizer=thread --cfg crossbeam_sanitize_thread -Cpanic=abort -Zpanic-abort-tests
-            features: ""
+            features: --features tsan
             options: TSAN_OPTIONS=halt_on_error=1
             std: std,panic_abort
     env:
@@ -1625,7 +1625,7 @@ jobs:
           env TSAN_OPTIONS=halt_on_error=1:report_signal_unsafe=0 \
             RUSTFLAGS="-Zsanitizer=thread --cfg crossbeam_sanitize_thread" \
             cargo "+$NIGHTLY" test --locked -Zbuild-std --target x86_64-unknown-linux-gnu \
-            -p fennec-rt --features threads --lib -- embed::serve embed::parallel | tee server-tsan.txt
+            -p fennec-rt --features threads,tsan-tasks --lib -- embed::serve embed::parallel | tee server-tsan.txt
           # The filters name modules, so a rename leaving them matching nothing would run no test.
           .github/scripts/floor.sh --tests ci-server-tsan server-tsan.txt
 

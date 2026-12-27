@@ -135,7 +135,7 @@ socket2 = { version = "=0.6.7", default-features = false }
 # Windows' own calls, as Microsoft writes them out for Rust. fennec-winfile makes three of them, to
 # open and rename files beneath a folder by the handle held on it, which nothing safe offers in one
 # call. cap-std, mio and socket2 are built on it already. Under MIT or Apache-2.0.
-windows-sys = { version = "=0.61.2", default-features = false, features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_SystemServices", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO"] }
+windows-sys = { version = "=0.101.0", default-features = false, features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_SystemServices", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 # Where a thread's stack is now, for how deep native calls and the runtime's reads may go: its real
 # stack pointer, as compiled code's own check reads it. A local's address isn't that under
 # AddressSanitizer, which keeps a local whose address is taken on a stack of its own, elsewhere.

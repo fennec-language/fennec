@@ -4,4 +4,4 @@ error: expected the end of the line, found `,`
 2 |     x: int,
   |           ^
   |
-  = help: each field goes on a line of its own, with nothing after it
+  = help: each field goes on a line of its own, with nothing after it. Line 3 has the same mistake

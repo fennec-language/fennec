@@ -12,6 +12,7 @@ pub mod fuse;
 pub mod joining;
 mod lexer;
 mod modules;
+mod more_mistakes;
 mod parser;
 pub mod read;
 pub mod rename;
@@ -40,6 +41,7 @@ pub use modules::{
     python_module, short_index, short_module, short_text, std_import, std_module, std_private_type,
     written_type,
 };
+pub use more_mistakes::all_mistakes;
 pub use parser::{
     NESTING_LIMIT, nests_too_deep, parse, parse_at, parse_prelude, parse_prelude_at, parse_written,
 };

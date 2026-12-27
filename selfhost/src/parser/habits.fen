@@ -42,13 +42,15 @@ extend Parser:
                 span=self.span(),
                 help="write `+` between them",
             )
-        found = self.number_or_quoted_type(expected) else in_type(near, expected) else made(
+        found = self.number_or_quoted_type(expected) else self.default_after_in(
+            expected,
+        ) else in_type(near, expected) else made(near, expected) else in_case(
             near,
             expected,
-        ) else in_case(near, expected) else names(near, expected) else values(
+        ) else names(near, expected) else values(near, expected) else defined(
             near,
             expected,
-        ) else defined(near, expected) else mark(near, expected)
+        ) else mark(near, expected)
         if found is not None: return Diagnostic(message=found[0], span=self.span(), help=found[1])
         if not near.goes_on or expected != "the end of the line": return None
         # `mut` and a type may come between: `let mut count`, `final int count`.
@@ -79,6 +81,29 @@ extend Parser:
     ## The token `back` before this one, as text.
     def written_before(self, back: int) -> str:
         return written_token(self.tokens[self.pos - back].tok) if self.pos >= back else ""
+
+    ## `[name for name in found else []]`: an `else` after a `for` in brackets, with no `if` since.
+    def default_after_in(self, expected: str) -> (str, str)?:
+        if written_token(self.peek()) != "else" or expected not in ["`]`", "`}`", "`)`"]:
+            return None
+        mut closed = 0
+        mut at = self.pos
+        while at > 0:
+            at -= 1
+            word = written_token(self.tokens[at].tok)
+            if word in [")", "]", "}"]:
+                closed += 1
+            elif word in ["(", "[", "{"]:
+                if closed == 0: return None
+                closed -= 1
+            elif closed == 0 and word == "if":
+                return None
+            elif closed == 0 and word == "for":
+                break
+        return (
+            "a default for what a `for` goes over needs brackets of its own",
+            "write `[name for name in (found else [])]`",
+        )
 
     ## The word the line being read starts with, or nothing.
     def line_word(self) -> str:
@@ -149,6 +174,8 @@ def at_line_start(near: Near, expected: str) -> (str, str)?:
     if here == "//" or here == "/": return "a comment starts with `#`", "write `# what it says`"
     if here == "+" and near.next == "+": return no("++"), "write `count += 1`"
     if here == "else" and near.next == "if": return no("else if"), "write `elif`"
+    # A name that can't be one, which is told as any other keyword is.
+    if here in ["else", "elif", "import", "from"] and near.next == "=": return None
     if here == "else":
         return (
             "this `else` has no `if` above it",
@@ -354,6 +381,16 @@ def made(near: Near, expected: str) -> (str, str)?:
         return (
             "an import names each thing it brings in",
             "write `from std.math import sqrt, floor`, or `from std import math` and `math.sqrt(x)`",
+        )
+    if expected == "a name to import" and here == "(":
+        return (
+            "an import's names have no brackets around them",
+            "take them out: write `from std import json, toml` on one line, or import some on a second line",
+        )
+    if here == "," and expected == "the end of the line" and near.line == "import":
+        return (
+            "each file is imported on a line of its own",
+            "write `import shapes`, then `import units` under it",
         )
     if here == "where" and expected == "`:`" and near.line == "def":
         return (

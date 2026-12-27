@@ -4,4 +4,4 @@ error: expected the end of the line, found `:`
 2 |     Circle: float
   |           ^
   |
-  = help: what a case holds goes in brackets, as `Circle(radius: float)`
+  = help: what a case holds goes in brackets, as `Circle(radius: float)`. Line 3 has the same mistake

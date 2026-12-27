@@ -211,6 +211,9 @@ import json
 from std import json
     an import goes at the top of the file
     move it above everything that isn't an import
+from = 3
+    expected a name, found `from`
+    `from` is a keyword, so it can't be a name
 }
     Fennec doesn't put a block in `{` and `}`
     end the line that starts the block with `:`, and indent the lines in it 4 spaces more
@@ -640,3 +643,18 @@ page = await net.get("a")
 while line = next_line():\n        pass
     `=` gives a name its value, and `==` compares
     write `==` to compare, or give a name its value inside the loop: `while True:`, then `line = ...`, and `break` where there's no more
+names = sorted([1, 2]\nfor name in names:\n    pass
+    this `(` is never closed
+    write its `)`: the lines after it are read as a part of what's in it
+^from std import (json, toml)
+    an import's names have no brackets around them
+    take them out: write `from std import json, toml` on one line, or import some on a second line
+^import shapes, units
+    each file is imported on a line of its own
+    write `import shapes`, then `import units` under it
+names = [name for name in found else []]
+    a default for what a `for` goes over needs brackets of its own
+    write `[name for name in (found else [])]`
+names = [name for name in [1 if a else 2] else []]
+    a default for what a `for` goes over needs brackets of its own
+    write `[name for name in (found else [])]`

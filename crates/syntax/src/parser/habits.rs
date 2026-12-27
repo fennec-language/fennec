@@ -56,6 +56,7 @@ impl Parser {
         }
         let odd = self.number_or_quoted_type(expected);
         if let Some((message, help)) = odd
+            .or_else(|| self.default_after_in(expected))
             .or_else(|| in_type(&near, expected))
             .or_else(|| made(&near, expected))
             .or_else(|| in_case(&near, expected))
@@ -105,6 +106,27 @@ impl Parser {
             _ => return None,
         };
         Some((message.to_owned(), help.to_owned()))
+    }
+
+    /// `[name for name in found else []]`: an `else` after a `for` in brackets, with no `if` since.
+    fn default_after_in(&self, expected: &str) -> Habit {
+        if written(self.peek()) != "else" || !matches!(expected, "`]`" | "`}`" | "`)`") {
+            return None;
+        }
+        let mut closed = 0_usize;
+        for token in self.tokens.get(..self.pos)?.iter().rev() {
+            match written(&token.tok) {
+                ")" | "]" | "}" => closed += 1,
+                "(" | "[" | "{" => closed = closed.checked_sub(1)?,
+                "if" if closed == 0 => return None,
+                "for" if closed == 0 => break,
+                _ => {}
+            }
+        }
+        Some((
+            "a default for what a `for` goes over needs brackets of its own".to_owned(),
+            "write `[name for name in (found else [])]`".to_owned(),
+        ))
     }
 
     /// The word the line being read starts with, or nothing.
@@ -164,6 +186,8 @@ fn at_line_start(near: &Near<'_>, expected: &str) -> Habit {
         ("//" | "/", _) => ("a comment starts with `#`".to_owned(), "write `# what it says`"),
         ("+", "+") => (no("++"), "write `count += 1`"),
         ("else", "if") => (no("else if"), "write `elif`"),
+        // A name that can't be one, which is told as any other keyword is.
+        ("else" | "elif" | "import" | "from", "=") => return None,
         ("else", _) => (
             "this `else` has no `if` above it".to_owned(),
             "put it right after the `if`'s lines, as far in as the `if` is; a loop has none, so a name set before its `break` says which way it ended",
@@ -299,6 +323,15 @@ fn made(near: &Near<'_>, expected: &str) -> Habit {
             "an import names each thing it brings in",
             "write `from std.math import sqrt, floor`, or `from std import math` and `math.sqrt(x)`"
                 .to_owned(),
+        ),
+        (_, _, "(") if expected == "a name to import" => (
+            "an import's names have no brackets around them",
+            "take them out: write `from std import json, toml` on one line, or import some on a second line"
+                .to_owned(),
+        ),
+        (_, _, ",") if expected == "the end of the line" && near.line == "import" => (
+            "each file is imported on a line of its own",
+            "write `import shapes`, then `import units` under it".to_owned(),
         ),
         (_, _, "where") if expected == "`:`" && near.line == "def" => (
             "a type parameter says what it has to be where it's declared",

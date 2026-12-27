@@ -4,4 +4,4 @@ error: expected the end of the line, found `=`
 2 |     Red = 1
   |         ^
   |
-  = help: a case has no number of its own: take it off, and write a method that gives one where it's needed
+  = help: a case has no number of its own: take it off, and write a method that gives one where it's needed. Line 3 has the same mistake

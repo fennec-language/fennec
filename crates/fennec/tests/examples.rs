@@ -4,7 +4,9 @@
 //! the compiler can't drift apart.
 
 use std::fs;
+use std::num::NonZero;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn examples_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
@@ -22,11 +24,32 @@ fn programs(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
+/// What `found` gives for each of `paths`, in order, on as many threads as there are CPUs.
+fn of_each<T: Send>(paths: &[PathBuf], found: impl Fn(&Path) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, NonZero::get);
+    let mut all: Vec<(usize, T)> = std::thread::scope(|scope| {
+        let work = || {
+            let turns = std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed));
+            turns.map_while(|at| Some((at, found(paths.get(at)?)))).collect::<Vec<_>>()
+        };
+        let workers: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+        let done = workers.into_iter().map(std::thread::ScopedJoinHandle::join);
+        done.flat_map(|done| done.unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
+    });
+    all.sort_by_key(|(at, _)| *at);
+    all.into_iter().map(|(_, one)| one).collect()
+}
+
 /// What the checker says of a program, rendered, or `None` when it passes.
 fn check_errors(source: &str, shown_as: &str) -> Option<String> {
     let mut module = match fennec_syntax::parse(source) {
         Ok(module) => module,
-        Err(diagnostic) => return Some(diagnostic.render(shown_as, source)),
+        Err(first) => {
+            let mut sources = fennec_syntax::Sources::new();
+            let base = sources.add(shown_as, source);
+            return Some(sources.render_all(&fennec_syntax::all_mistakes(source, base, first)));
+        }
     };
     let diagnostics = if let Err(diagnostics) = fennec_check::check_and_resolve(&mut module) {
         diagnostics
@@ -52,16 +75,17 @@ fn check_errors(source: &str, shown_as: &str) -> Option<String> {
 fn error_examples_the_checker_catches_fail_with_their_expected_message() {
     let paths = programs(&examples_dir().join("errors")).unwrap();
     assert!(!paths.is_empty(), "no error examples found");
-    let mut caught = 0;
-    for path in paths {
+    let caught = of_each(&paths, |path| {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let source = fs::read_to_string(&path).unwrap();
+        let source = fs::read_to_string(path).unwrap();
         let expected = fs::read_to_string(path.with_extension("err")).unwrap();
-        if let Some(actual) = check_errors(&source, &format!("examples/errors/{name}")) {
-            assert_eq!(actual, expected, "{name} failed with a different message");
-            caught += 1;
+        let actual = check_errors(&source, &format!("examples/errors/{name}"));
+        if let Some(actual) = &actual {
+            assert_eq!(*actual, expected, "{name} failed with a different message");
         }
-    }
+        actual
+    });
+    let caught = caught.iter().flatten().count();
     assert!(caught > 100, "only {caught} error examples were caught by the checker");
 }
 
@@ -80,11 +104,11 @@ const CHANGES_THAT_DONT_WORK_YET: &[&str] = &[];
 fn every_error_examples_changes_give_a_program_that_checks() {
     let dir = std::env::temp_dir().join(format!("fennec-error-changes-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    let (mut tried, mut failing, mut working_now) = (0, Vec::new(), Vec::new());
-    for path in programs(&examples_dir().join("errors")).unwrap() {
+    let paths = programs(&examples_dir().join("errors")).unwrap();
+    let changed = of_each(&paths, |path| {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-        let source = fs::read_to_string(&path).unwrap();
-        let Some(mut changed) = changes_made(&source) else { continue };
+        let source = fs::read_to_string(path).unwrap();
+        let mut changed = changes_made(&source)?;
         // A failure passed up leaves each caller with a failure of its own, whose change passes
         // it up again: made round by round, as `fennec fix` makes them, up to its eight.
         for _ in 1..8 {
@@ -101,6 +125,10 @@ fn every_error_examples_changes_give_a_program_that_checks() {
             .arg(&changed_path)
             .output()
             .unwrap();
+        Some((name, changed, checked))
+    });
+    let (mut tried, mut failing, mut working_now) = (0, Vec::new(), Vec::new());
+    for (name, changed, checked) in changed.into_iter().flatten() {
         tried += 1;
         let listed = CHANGES_THAT_DONT_WORK_YET.contains(&name.as_str());
         if checked.status.success() && listed {
